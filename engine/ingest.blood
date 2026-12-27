@@ -38,7 +38,7 @@ priv fn stage_media(path: str, staged: str, limit: u64, folder_key: str = "", di
     if folder_import_key(path, std.sys.Fs.stat_fd(input)?) != stamp {
         return shatter.refuse("busy", "The file changed during import.")
     }
-    let reply = "{\"bytes\":${stat.len}}"
+    let reply = "{\"bytes\":${stat.len},\"stamp\":\"$stamp\"}"
     if digest { shatter.put_text(reply, "digest", std.enc.hex_32(hash.finish())) } else { reply }
 }
 
@@ -54,6 +54,7 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
     let dir = "${home()}/captures/$id"
     let dry = shatter.flag(request, "dry")
     let folder_key = shatter.text(request, "folder_key")
+    let individual = !video && folder_key.is_empty() && shatter.text(request, "ask") == "import" && !path.starts_with("${home()}/") && !shatter.guarded_path(path)
     let staged = "$stage/source"
     let using_stage = !dry || !folder_key.is_empty()
     if using_stage { std.sys.Fs.create_dir_mode(stage, 448)? }
@@ -61,6 +62,7 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
     if using_stage {
         let snapshot = stage_media(path, staged, if video { 34_359_738_368 } else { 536_870_912 }, folder_key)?
         if !shatter.text(snapshot, "code").is_empty() { return snapshot }
+        if individual { folder_key = shatter.text(snapshot, "stamp") }
     }
     let input = shatter.put_text("{}", "path", if using_stage { staged } else { path })
     let info = shatter.native.call(if video { "video.info" } else { "image.info" }, input)
@@ -124,12 +126,17 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
         std.sys.Fs.rename(stage, dir)?
         size_change(["watch-seen/$key"])
     } else if !folder_key.is_empty() {
+        if individual { library_dir("${home()}/watch-seen")? }
         let marker = watch_marker(folder_key)
-        if folder_imported(marker)? { return r#"{"changed":false,"skipped":true}"# }
-        std.sys.Fs.write_atomic(marker, capture.id)?
-        errdefer { std.sys.Fs.remove(marker) ?? () }
-        std.sys.Fs.rename(stage, dir)?
-        size_change(["watch-seen/$folder_key"])
+        if folder_imported(marker)? {
+            if !individual { return r#"{"changed":false,"skipped":true}"# }
+            std.sys.Fs.rename(stage, dir)?
+        } else {
+            std.sys.Fs.write_atomic(marker, capture.id)?
+            errdefer { std.sys.Fs.remove(marker) ?? () }
+            std.sys.Fs.rename(stage, dir)?
+            size_change(["watch-seen/$folder_key"])
+        }
     } else if discarded || !refused.is_empty() {
         std.sys.Fs.rename(stage, "${home()}/trash/${capture.id}")?
         size_change(["trash/${capture.id}"])

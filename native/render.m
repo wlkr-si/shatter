@@ -1506,6 +1506,10 @@ void ShatterOpenRender(void) {
     for (NSDictionary *mark in input[@"marks"]) {
       if (![mark[@"kind"] isEqual:@"text"] && ![mark[@"kind"] isEqual:@"callout"]) continue;
       CGRect bounds = Label(NULL, mark, [mark[@"size"] doubleValue], ShatterColor(mark[@"color"]));
+      if ([input[@"bodies"] boolValue]) {
+        sizes[mark[@"id"]] = @{@"w":@(bounds.size.width), @"h":@(bounds.size.height)};
+        continue;
+      }
       if (mark[@"tip"] && ![mark[@"tail"] isEqual:@NO])
         bounds = CGRectUnion(bounds, (CGRect){ReadPoint(mark[@"tip"]), {1,1}});
       CGRect r = ShatterRect(mark);

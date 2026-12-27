@@ -325,7 +325,7 @@ void ShatterOpenSystem(void) {
       quitReason = reason;
       [NSApp replyToApplicationShouldTerminate:reason.length == 0];
     });
-    return @{@"accepted":@(reason.length == 0)};
+    return @{@"accepted":reason.length == 0 ? @YES : @NO};
   });
   ShatterRegister(@"system.pick", CopiedPick);
   ShatterRegister(@"system.release", ^NSDictionary *(NSDictionary *input, ShatterError error) {

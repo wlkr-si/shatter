@@ -1848,7 +1848,7 @@ static void RegisterScrolling(void) {
   ShatterRegister(@"scroll.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @synchronized (gate) {
       if ([input[@"auto"] boolValue] || [input[@"top"] boolValue]) {
-        return @{@"active": @(activeSession != nil), @"available": @([input[@"auto"] boolValue] && CanScroll()),
+        return @{@"active": activeSession ? @YES : @NO, @"available": [input[@"auto"] boolValue] && CanScroll() ? @YES : @NO,
                  @"front_pid": @(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier),
                  @"input_count": @(ScrollInputCount())};
       }

@@ -69,6 +69,7 @@ pub struct Editor {
     id: String,
     name: String,
     doc: Value,
+    label_sizes: Value,
     revision: Option<u64>,
     directory: Option<u64>,
     image: Option<Picture>,
@@ -426,6 +427,7 @@ impl Editor {
         self.font = None;
         self.review = inspector::Review::default();
         self.doc = reply["edit"].clone();
+        self.label_sizes = reply["label_sizes"].clone();
         self.revision = reply["revision"].as_u64();
         self.directory = directory;
         self.before_effects = plain;

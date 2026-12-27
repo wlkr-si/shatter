@@ -233,11 +233,24 @@ fn screen_access(reply: Value) -> Option<(bool, bool)> {
     Some((!reply["granted"].as_bool()?, reply["restriction"].is_string()))
 }
 
-impl Library {
+impl Window {
     fn set_screen_access(&mut self, (denied, files_only): (bool, bool)) {
-        self.denied = denied;
-        self.files_only = files_only;
+        self.library.denied = denied;
+        self.library.files_only = files_only;
+        if denied {
+            self.capture_menu = false;
+        }
     }
+}
+
+impl Library {
+    fn reveal_import(&mut self) {
+        self.query = TextEdit::new("");
+        self.filters = Default::default();
+        self.completing = false;
+        self.submit_query = None;
+    }
+
     pub fn picture(&self) -> Option<&Value> {
         self.selected.as_ref().or_else(|| self.visible.first().map(|&i| &self.items[i].meta))
     }
@@ -535,7 +548,7 @@ pub fn watch(handle: AppHandle<Window>) {
                     .and_then(screen_access);
                 if let Some(access) = access && last_screen != Some(access) {
                     last_screen = Some(access);
-                    handle.update(move |s, _| s.library.set_screen_access(access));
+                    handle.update(move |s, _| s.set_screen_access(access));
                 }
             }
             std::thread::sleep(Duration::from_millis(550));
@@ -619,6 +632,16 @@ impl Window {
         self.read_preferences(Some(self.editor_generation()))
     }
     fn read_preferences(&mut self, opening: Option<u64>) {
+        if rune::is_headless() {
+            self.run_quietly(
+                || ask(json!({"ask":"screen.permission"})),
+                |s, reply| {
+                    if let Some(access) = screen_access(reply) {
+                        s.set_screen_access(access);
+                    }
+                },
+            );
+        }
         let generation = self.library.prefs_generation;
         self.dispatch(
             || ask(json!({"ask":"settings.list"})),
@@ -648,16 +671,6 @@ impl Window {
         self.load_library()
     }
     fn load_library(&mut self) {
-        if rune::is_headless() {
-            self.run_quietly(
-                || ask(json!({"ask":"screen.permission"})),
-                |s, reply| {
-                    if let Some(access) = screen_access(reply) {
-                        s.library.set_screen_access(access);
-                    }
-                },
-            );
-        }
         self.search();
         self.shared()
     }
@@ -1433,6 +1446,74 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
     }
     bar
 }
+fn accepts_files(s: &Window) -> bool {
+    let l = &s.library;
+    s.page == "Library" && s.words.is_none() && !s.capture_menu && !s.tools.menu
+        && l.viewer.is_none() && l.compare.is_none() && !l.large && l.draft.is_none() && l.tag.is_none()
+        && !l.choose_columns && l.menu.is_none() && !(l.completing && !l.suggestions.is_empty())
+}
+
+fn import_files(s: &mut Window, paths: &[PathBuf], tx: &mut Tx) {
+    if paths.is_empty() || !accepts_files(s) {
+        return;
+    }
+    tx.blur();
+    if let [path] = paths && path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return viewer::drop_folder(s, path, tx);
+    }
+    let paths = paths.to_vec();
+    let n = paths.len();
+    let page = s.editor_generation();
+    let picked = s.library.picks.clone();
+    let query = s.library.query.text.clone();
+    let filters = s.library.filters.clone();
+    s.run(
+        move || {
+            let mut ids = BTreeSet::new();
+            let mut last = None;
+            let mut failure = None;
+            for path in paths {
+                let reply = match path.to_str() {
+                    Some(path) => line::file_command(&["import", path]),
+                    None => Err("Choose a file with a readable name.".into()),
+                };
+                match reply {
+                    Ok(item) => {
+                        ids.insert(field(&item, "id").to_owned());
+                        last = Some(item);
+                    }
+                    Err(why) => {
+                        failure.get_or_insert(why);
+                    }
+                }
+            }
+            Ok((ids, last, failure))
+        },
+        move |s, (ids, last, failure)| {
+            if s.page != "Library" || s.editor_generation() != page {
+                return;
+            }
+            let count = ids.len();
+            if let Some(item) = last {
+                if accepts_files(s) && s.library.picks == picked && s.library.query.text == query && s.library.filters == filters {
+                    let l = &mut s.library;
+                    l.anchor = field(&item, "id").to_owned();
+                    l.picks = ids;
+                    l.selected = Some(item);
+                    if count > 1 {
+                        l.details = false;
+                    }
+                    l.reveal_import();
+                }
+                s.search();
+            }
+            if let Some(why) = failure {
+                s.fail(if n == 1 { why } else { format!("Imported {count} of {n}. {why}") });
+            }
+        },
+    );
+}
+
 fn screen_settings(k: Look) -> El {
     button(k, "screen-settings", "Open System Settings", true, |s, _| {
         if !s.focused || rune::is_headless() {
@@ -1506,8 +1587,12 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
             )
             .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
     }
+    let mut page = col().key("library").grow(1.).min_h(0.).w_full();
+    if accepts_files(s) {
+        page = page.on_drop_files(import_files).drop_feedback(|_: &Window, _| rune::DropFeedback::copy());
+    }
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {
-        let page = library_alerts(col().w_full().grow(1.), l, k, leading);
+        let page = library_alerts(page, l, k, leading);
         let title = if l.files_only {
             "This build works with files only"
         } else if l.denied {
@@ -1587,7 +1672,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     } else if !l.items.is_empty() || s.pending == 0 {
         heading = heading.child(k.label(&l.visible.len().to_string(), k.soft, 14., 400.).pl(10.));
     }
-    let mut page = col().key("library").grow(1.).min_h(0.).w_full().on_any_press(|s: &mut Window, button, p, tx| {
+    page = page.on_any_press(|s: &mut Window, button, p, tx| {
         if button == rune::PointerButton::Primary {
             s.library.drag_press.set(false);
             s.library.press_start = Some((p.window_x, p.window_y));

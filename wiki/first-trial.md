@@ -127,3 +127,15 @@ I used the quick help, skill, catalog and replies before opening the implementat
 Separate dry-run refusals suggested workflow approval, upload deletion, capture removal and uninstall before the fix. An unknown option also appeared verbatim in its error. The replay suppressed all of those, rejected an option from a neighboring subcommand, and kept useful corrections for `--otu`, `--men` and `--workflo`. Twenty-three paired successes kept their top-level JSON keys. The refusal shape and exit mapping match 89688d9.
 
 The offscreen Library rendered its empty file-only state and a single receipt in both themes. Settings changed from dark to light and the saved value read back as light. The System Settings request refused without explicit foreground permission and reported no change on a dry run. The live Library now checks access while visible. Grant, refusal, revocation and the installed window's response still need a live check.
+
+## December 27, dragging a screenshot
+
+Three fresh runs tried the selection, Library and editor in separate homes. Three more repeated those paths after repairs. The test pictures came from `examples/`. The Mac kept its foreground app, regular shortcuts and clipboard.
+
+The installed selection panel sent 0 and 1 for modifier keys. The engine expected JSON booleans and refused every mouse down, drag and release before changing the selection. The command already sent booleans, which explains how a command-only check missed this. Sending real AppKit mouse events to the hidden selection view reproduced the fault. Switching just the four values to booleans made the old engine accept the same drag.
+
+After the repair, the Mac view's down, drag and up reached the resident and produced the requested 240 × 150 region. All 36,000 pixels matched a separate crop. Dragging in reverse and selecting a scaled picture worked too. A Command release kept the area open. Choosing Arrow and drawing it with the mouse and then with commands gave identical 760 × 181 pictures. Redact and Copy used a private pasteboard. A separate Mac reader opened a file offered by the draggable preview and all 150,282 pixels matched.
+
+The window trials covered a first drop, multiple pictures, an invalid file followed by a valid one, Details, search, list columns and reopening an edit. A three-line text mark could be moved from its last line and stayed put when dragged outside it. The window export and command export matched. New callouts pointed outside the text even close to a crop edge. The [physical checks](gaps.md#live-checks-still-needed) include a real keyboard, trackpad, full-screen apps and mixed displays.
+
+Dropping a folder initially showed an empty panel. After the repair a folder with two new pictures, a previously dropped picture and a broken file offered exactly the two new pictures. Both arrows skipped the other files. Cancel left the Library at one item. Confirm brought it to three and a repeat after a restart added none. Replacing one input made just that file eligible. An explicit import could still make another copy.

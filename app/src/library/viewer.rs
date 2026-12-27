@@ -14,7 +14,8 @@ pub(super) struct Viewer {
     origin: [f32; 2],
     wheel: f32,
     moved: bool,
-    importing: Option<(String, u64)>,
+    importing: Option<ImportPreview>,
+    dropped: bool,
     import_socket: Option<UnixStream>,
     pub(super) progress: String,
 }
@@ -26,6 +27,23 @@ impl Drop for Viewer {
         }
     }
 }
+
+struct ImportPreview {
+    folder: String,
+    names: Vec<String>,
+    index: usize,
+}
+
+impl ImportPreview {
+    fn neighbor(&self, next: bool) -> Option<usize> {
+        if next { (self.index + 1 < self.names.len()).then_some(self.index + 1) } else { self.index.checked_sub(1) }
+    }
+
+    fn path(&self, index: usize) -> String {
+        Path::new(&self.folder).join(&self.names[index]).to_string_lossy().into_owned()
+    }
+}
+
 struct FilePicture {
     path: String,
     name: String,
@@ -63,13 +81,16 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
     if viewer.loading {
         return;
     }
-    let path = if direction.is_empty() {
-        viewer.path.text.trim().to_owned()
+    let (path, step) = if direction.is_empty() {
+        (viewer.path.text.trim().to_owned(), None)
+    } else if let Some(plan) = &viewer.importing {
+        let Some(index) = plan.neighbor(direction == "--next") else { return };
+        (plan.path(index), Some(index))
     } else if let Some(current) = &viewer.picture {
         if direction == "--previous" && !current.previous || direction == "--next" && !current.next {
             return;
         }
-        current.path.clone()
+        (current.path.clone(), None)
     } else {
         return;
     };
@@ -84,7 +105,7 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
     viewer.loading = true;
     let ticket = s.library.viewer_ticket;
     s.run(
-        move || Ok(picture(&path, direction)),
+        move || Ok(picture(&path, if step.is_some() { "" } else { direction })),
         move |s, result| {
             if s.library.viewer_ticket != ticket {
                 return;
@@ -97,7 +118,9 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
                         viewer.zoom = 1.;
                     }
                     viewer.pan = [0.; 2];
-                    viewer.importing = None;
+                    if let (Some(plan), Some(index)) = (&mut viewer.importing, step) {
+                        plan.index = index;
+                    }
                     viewer.path = TextEdit::new(&picture.path);
                     viewer.entering_path = false;
                     viewer.picture = Some(picture);
@@ -129,15 +152,35 @@ pub(super) fn button_open(k: Look, compact: bool) -> El {
     }
 }
 
+pub(super) fn drop_folder(s: &mut Window, path: &Path, tx: &mut Tx) {
+    let Some(path) = path.to_str() else { return s.fail("Choose a folder with a readable name.".into()) };
+    start(s, tx);
+    if let Some(v) = &mut s.library.viewer {
+        v.path = TextEdit::new(path);
+        v.dropped = true;
+        import(s, tx);
+    }
+}
+
 fn close(s: &mut Window, tx: &mut Tx) {
     tx.focus_when_shown("browse-folder", true);
     s.library.viewer = None;
 }
 
+fn cancel_import(s: &mut Window, tx: &mut Tx) {
+    if let Some(v) = &mut s.library.viewer {
+        if v.dropped {
+            return close(s, tx);
+        }
+        v.importing = None;
+        tx.focus_when_shown("import-folder", true);
+    }
+}
+
 pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(viewer) = &mut s.library.viewer else { return false };
     match event.key {
-        Key::Escape if viewer.importing.take().is_some() => tx.focus_when_shown("import-folder", true),
+        Key::Escape if viewer.importing.is_some() => cancel_import(s, tx),
         Key::Escape if viewer.entering_path && viewer.picture.is_some() => {
             viewer.entering_path = false;
             tx.focus_when_shown("folder-edit-path", true);
@@ -185,10 +228,12 @@ fn import(s: &mut Window, tx: &mut Tx) {
     tx.blur();
     let confirm = v.importing.take();
     let dry = confirm.is_none();
-    let path = if let Some((path, _)) = confirm {
-        path
-    } else if let Some(pic) = &v.picture {
+    let path = if let Some(plan) = confirm {
+        plan.folder
+    } else if let Some(pic) = v.picture.as_ref().filter(|_| !v.entering_path) {
         Path::new(&pic.path).parent().unwrap_or(Path::new("")).to_string_lossy().into_owned()
+    } else if v.dropped {
+        v.path.text.clone()
     } else {
         v.path.text.trim().to_owned()
     };
@@ -203,18 +248,30 @@ fn import(s: &mut Window, tx: &mut Tx) {
         return s.fail("Shatter is not running. Open it and try again.".into());
     };
     v.loading = true;
+    let preferred = v.picture.as_ref().filter(|_| !v.entering_path).map(|pic| pic.name.clone());
     let ticket = s.library.viewer_ticket;
     s.run(
         move || {
             let request = json!({"ask":"history.folder","folder":path,"dry":dry});
-            let result = line::ask_on(socket, request, Duration::from_secs(1800));
-            Ok((path, result))
+            let result = line::ask_on(socket, request, Duration::from_secs(1800)).and_then(|data| {
+                let names: Vec<_> = line::strings(&data, "eligible").map(str::to_owned).collect();
+                let preview = if dry && !names.is_empty() {
+                    let index = names.iter().position(|name| Some(name) == preferred.as_ref()).unwrap_or_default();
+                    let plan = ImportPreview { folder: path, names, index };
+                    let pic = picture(&plan.path(index), "")?;
+                    Some((plan, pic))
+                } else {
+                    None
+                };
+                Ok((data, preview))
+            });
+            Ok(result)
         },
-        move |s, (path, result)| {
-            if !dry {
-                s.search()
-            }
-            if s.library.viewer_ticket != ticket {
+        move |s, result| {
+            if s.library.viewer_ticket != ticket || s.library.viewer.is_none() {
+                if !dry {
+                    s.search();
+                }
                 return;
             }
             let Some(v) = &mut s.library.viewer else { return };
@@ -222,23 +279,45 @@ fn import(s: &mut Window, tx: &mut Tx) {
             v.import_socket = None;
             v.progress.clear();
             match result {
-                Ok(data) => {
+                Ok((data, preview)) => {
                     let n = data["count"].as_u64().unwrap_or_default();
-                    let skipped = line::items(&data, "failed").len();
-                    if dry && n > 0 {
-                        v.importing = Some((path, n));
-                    } else if dry && data["skipped"].as_u64().unwrap_or_default() > 0 {
-                        s.notice = "These pictures are already imported".into();
-                    }
-                    if !dry {
+                    let seen = data["skipped"].as_u64().unwrap_or_default();
+                    let failed = line::items(&data, "failed").len();
+                    let dropped = v.dropped;
+                    if let Some((plan, pic)) = preview {
+                        v.zoom = 1.;
+                        v.pan = [0.; 2];
+                        v.path = TextEdit::new(&pic.path);
+                        v.picture = Some(pic);
+                        v.entering_path = false;
+                        v.importing = Some(plan);
+                    } else if !dry || dropped {
                         s.library.viewer = None;
-                        s.notice = format!("Imported {n} {}", if n == 1 { "picture" } else { "pictures" });
                     }
-                    if skipped > 0 {
-                        s.notice = format!("{} of {} pictures · {skipped} unreadable", n, data["total"]);
+                    let mut notice = Vec::new();
+                    if !dry {
+                        if dropped && n > 0 {
+                            s.library.reveal_import();
+                        }
+                        notice.push(format!("Imported {n} {}", if n == 1 { "picture" } else { "pictures" }));
                     }
+                    if seen > 0 {
+                        notice.push(format!("{seen} already imported"));
+                    }
+                    if failed > 0 {
+                        notice.push(format!("{failed} unreadable"));
+                    }
+                    s.notice = notice.join(" · ");
                 }
-                Err(why) => s.fail(why),
+                Err(why) => {
+                    if v.dropped {
+                        s.library.viewer = None;
+                    }
+                    s.fail(why)
+                }
+            }
+            if !dry {
+                s.search();
             }
         },
     );
@@ -288,19 +367,19 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
         })
         .disabled(viewer.loading),
     );
-    if let Some((path, count)) = &viewer.importing {
+    if let Some(plan) = &viewer.importing {
+        let count = plan.names.len();
+        let shown = viewer.picture.as_ref().map_or(&plan.folder, |pic| &pic.path);
         controls = row()
             .w_full()
             .gap(8.)
             .center_y()
-            .child(k.label(&library_text(&place(path)), k.soft, 13., 500.).truncate_middle().grow(1.).help_when_truncated(library_text(path)))
-            .child(button(k, "cancel-import", "Cancel", false, |s, tx| {
-                tx.focus_when_shown("import-folder", true);
-                if let Some(v) = &mut s.library.viewer {
-                    v.importing = None
-                }
-            }))
-            .child(button(k, "confirm-import", &format!("Import {count} {}", if *count == 1 { "picture" } else { "pictures" }), true, import));
+            .child(k.label(&library_text(&place(shown)), k.soft, 13., 500.).truncate_middle().grow(1.).help_when_truncated(library_text(shown)))
+            .child(button(k, "cancel-import", "Cancel", false, cancel_import))
+            .child(
+                button(k, "confirm-import", &format!("Import {count} {}", if count == 1 { "picture" } else { "pictures" }), true, import)
+                    .disabled(viewer.loading),
+            );
     } else if viewer.import_socket.is_some() {
         let progress = if viewer.progress.is_empty() { "Reading…" } else { &viewer.progress };
         controls = controls.child(k.status(progress, 13.).w(104.).truncate());
@@ -324,16 +403,21 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
                 .child(glyph(k, "zoom-out", "Zoom out", &icons::MINUS, |s, tx| zoom(s, 0.8, tx)).disabled(viewer.zoom <= 1.))
                 .child(button(k, "zoom-fit", &format!("{:.0}%", viewer.zoom * 100.), false, |s, tx| zoom(s, 0., tx)).help("Fit picture").w(64.))
                 .child(glyph(k, "zoom-in", "Zoom in", &icons::PLUS, |s, tx| zoom(s, 1.25, tx)).disabled(viewer.zoom >= 8.))
-                .child(glyph(k, "folder-full-screen", "Toggle full screen", &icons::FOCUS, |_, tx| tx.toggle_full_screen()))
+                .child(glyph(k, "folder-full-screen", "Toggle full screen", &icons::FOCUS, |_, tx| tx.toggle_full_screen()));
+        }
+        if !viewer.entering_path {
+            let previous = viewer.importing.as_ref().map_or(picture.previous, |plan| plan.neighbor(false).is_some());
+            let next = viewer.importing.as_ref().map_or(picture.next, |plan| plan.neighbor(true).is_some());
+            controls = controls
                 .child(
                     glyph(k, "folder-previous", "Previous picture", &icons::CHEVRONLEFT, |s, tx| open(s, "--previous", tx))
-                        .disabled(!picture.previous || viewer.loading)
-                        .opacity(if picture.previous { 1. } else { 0.32 }),
+                        .disabled(!previous || viewer.loading)
+                        .opacity(if previous { 1. } else { 0.32 }),
                 )
                 .child(
                     glyph(k, "folder-next", "Next picture", &icons::CHEVRONRIGHT, |s, tx| open(s, "--next", tx))
-                        .disabled(!picture.next || viewer.loading)
-                        .opacity(if picture.next { 1. } else { 0.32 }),
+                        .disabled(!next || viewer.loading)
+                        .opacity(if next { 1. } else { 0.32 }),
                 );
         }
         let [w, h] = viewer.size;

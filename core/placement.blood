@@ -517,6 +517,45 @@ pub fn insert_picture(mut doc: EditDocument, w: u64, h: u64, side: str, path: st
     doc.outset = .Some(edge)
 }
 
+pub fn place_callout_tips(mut doc: EditDocument, w: u64, h: u64, first: u64, labels: str, expand: bool) fails { EditError } {
+    let page = Reading { w: w.to_i64(), h: h.to_i64(), text: "", lines: [] }
+    let place = placement(page, doc)
+    let sizes = parse_json(labels)
+    let sides = [MarkSide { x: 0.0, y: 1.0 }, MarkSide { x: 0.0, y: -1.0 }, MarkSide { x: 1.0, y: 0.0 }, MarkSide { x: -1.0, y: 0.0 }]
+    for mark in mut doc.marks {
+        if mark_text(mark, "kind") != "callout" { continue }
+        let id = mark_text(mark, "id")
+        if mark_number(id)? < first { continue }
+        let body = sizes.get(id) ?? .Null
+        let width = (body.get("w") ?? .Null).as_f64() ?? 0.0
+        let height = (body.get("h") ?? .Null).as_f64() ?? 0.0
+        if width <= 0.0 || height <= 0.0 { fail EditError { code: "failed", message: "Could not measure the callout." } }
+        let r = mark_box(mark)
+        let bubble = MarkBox { left: r.left, top: r.top, right: r.left + width, bottom: r.top + height }
+        let cx = (r.left + r.right) / 2.0
+        let cy = (r.top + r.bottom) / 2.0
+        let angle = number(mark, "rotate") * 0.017453292519943295
+        let cosine = angle.cos()
+        let sine = angle.sin()
+        let best: f64 = -1.0
+        for i in 0..8 {
+            let gap = number(mark, "size") * (if i < 4 { 1.5 } else { 0.75 })
+            let tip = anchor(bubble, sides[i % 4], 0.75, gap)
+            let point = MarkPoint {
+                x: cx + cosine * (tip.x - cx) - sine * (tip.y - cy)
+                y: cy + sine * (tip.x - cx) + cosine * (tip.y - cy)
+            }
+            let area = margin(segment_box(point, point), 1.0)
+            let outside = overflow(place.frame, area) + (if perspective_contains(place.corners, area) { 0.0 } else { 1.0 })
+            if best < 0.0 || outside < best {
+                best = outside
+                mark.insert("tip", parse_json("{\"x\":${tip.x},\"y\":${tip.y}}"))
+            }
+            if expand || best == 0.0 { break }
+        }
+    }
+}
+
 pub fn expand_canvas(mut doc: EditDocument, w: u64, h: u64, labels: str) fails { EditError } {
     let page = Reading { w: w.to_i64(), h: h.to_i64(), text: "", lines: [] }
     let place = placement(page, doc)

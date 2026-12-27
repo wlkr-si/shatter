@@ -355,7 +355,8 @@ priv fn desk_action(input: str) -> str needs { World } {
     }
     let front = shatter.flag(input, "front")
     if name == "region" || name == "record" || name == "text" || name == "scroll" {
-        return overlay("overlay.open", shatter.put_text(input, "purpose", name))
+        let pick = shatter.put_text(input, "purpose", name)
+        return overlay("overlay.open", shatter.put_text(pick, "after_select", "setting"))
     }
     if event == "tray" && name == "record-audio" {
         let device = shatter.text(input, "microphone_id")

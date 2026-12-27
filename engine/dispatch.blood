@@ -215,7 +215,12 @@ pub fn event(json: str) needs { World } {
         "key" | "tray" => desk_event(json),
         "pin.input" => pin_input(json),
         "overlay.done" => { if !shatter.flag(json, "confirmed") { clear_pick_assets(shatter.text(json, "session")) } }
-        "overlay.input" => { let _ = overlay("overlay.act", json, true) }
+        "overlay.input" => {
+            let reply = overlay("overlay.act", json, true)
+            if shatter.text(json, "action") != "move" && !shatter.reply_text(reply, "code").is_empty() {
+                log_reply(r#"{"ask":"overlay.act"}"#, reply)
+            }
+        }
         _ => {}
     }
 }

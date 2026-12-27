@@ -2,7 +2,7 @@
 
 ## Take a picture
 
-Press **Command–Shift–2**, drag around what you need and release. Shatter keeps the capture in the Library. By default it also copies it and saves a file in Pictures → Shatter. Drag the corner preview into another app, or choose **Edit**, **Copy**, **Pin** or **Close**.
+Press **Command–Shift–2**, let go of the keys and drag around what you need. Release the mouse or trackpad to take the picture. You can also choose **Capture Area** in the menu bar or **Capture → Area** in the Library. Shatter keeps the capture in the Library. By default it also copies it and saves a file in Pictures → Shatter. Drag the corner preview into another app, or choose **Edit**, **Copy**, **Pin** or **Close**.
 
 ![Capture preview with its four actions](pictures/toast.png)
 
@@ -15,6 +15,8 @@ For a long page, choose **Capture Scrolling Area**, select the area, scroll and 
 ![The saved page alongside Shatter's list of joined frames](pictures/scroll.png)
 
 ## Find and read a capture
+
+Drag a picture or video onto the **Library** to import a copy. Drop a local folder to preview a picture and see how many are new. Use the arrows to browse, then choose **Import** or press **Escape** to cancel. Shatter skips unchanged files you already imported from that folder.
 
 Use the **Library** search to find names, apps, tags, words or codes. Try `tag:work yesterday` or `kind:video last week`. Press **Space** to preview a capture or **Return** to open it. Switch to **List** to choose and resize columns.
 

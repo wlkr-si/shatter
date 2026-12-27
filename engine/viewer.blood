@@ -117,6 +117,7 @@ priv fn folder_import(request: str, disconnected: || -> bool) -> str needs { Wor
     if paths.is_empty() { return shatter.refuse("not-found", "There are no pictures in this folder.") }
     let dry = shatter.flag(request, "dry")
     let ids: Vec<str> = []
+    let eligible: Vec<str> = []
     let failed: Vec<u64> = []
     let total = paths.len()
     let skipped: u64 = 0
@@ -132,8 +133,10 @@ priv fn folder_import(request: str, disconnected: || -> bool) -> str needs { Wor
         if shatter.flag(result, "skipped") { skipped += 1 }
         else if shatter.text(result, "id").is_empty() { failed.push(i+1) }
         else if !dry { ids.push(shatter.text(result, "id")) }
+        else { eligible.push(std.path.file_name(path) ?? "") }
     }
-    "{\"changed\":${!ids.is_empty()},\"dry\":$dry,\"total\":$total,\"count\":${total-failed.len()-skipped},\"skipped\":$skipped,\"failed\":${std.json.encode(failed)},\"ids\":${std.json.encode(ids)}}"
+    let reply = "{\"changed\":${!ids.is_empty()},\"dry\":$dry,\"total\":$total,\"count\":${total-failed.len()-skipped},\"skipped\":$skipped,\"failed\":${std.json.encode(failed)},\"ids\":${std.json.encode(ids)}}"
+    if dry { shatter.put(reply, "eligible", std.json.encode(eligible)) } else { reply }
 }
 
 pub fn import_folder(request: str, disconnected: || -> bool) -> str needs { World } {

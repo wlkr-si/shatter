@@ -198,7 +198,7 @@ impl Window {
                         }
                         let edit = TextEdit::new(setting_text(&key, &value));
                         Some(Setting {
-                            search: format!("{title}\n{meaning}").to_lowercase(),
+                            search: format!("{group}\n{title}\n{meaning}\n{key}").to_lowercase(),
                             title: title.to_owned(),
                             key,
                             meaning,
@@ -1344,7 +1344,15 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let mut list = col().w_full().gap(18. + k.space());
     let sound = s.settings.fields.iter().any(|field| field.key == "sound" && field.value == true);
     let w = column(width);
-    let query = s.settings.search.text.trim().to_lowercase();
+    let query = s.settings.search.text.to_lowercase();
+    let terms: Vec<_> = query
+        .split_whitespace()
+        .map(|word| match word {
+            "screenshot" | "screenshots" => "capture",
+            "ocr" => "words",
+            _ => word,
+        })
+        .collect();
     let mut header = row().gap(10.).center_y();
     if let Some((index, _)) = s.settings.undo.as_ref() {
         let title = s.settings.fields.get(*index).map_or("Default uploader", |item| &item.title);
@@ -1365,13 +1373,12 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             }),
     );
     for title in ["After capture", "Selection", "Recording", "Editor", "Words", "Library", "Uploads", "Menu", "Sounds", "Appearance", "Advanced"] {
-        let group_matches = query.is_empty() || title.to_lowercase().contains(&query);
         let fields = s.settings.fields.iter().enumerate().filter(|(_, item)| {
             item.group == title
-                && (!query.is_empty() || title != "Sounds" || sound || item.key == "sound")
-                && (group_matches || item.search.contains(&query) || item.key.contains(&query))
+                && (!terms.is_empty() || title != "Sounds" || sound || item.key == "sound")
+                && terms.iter().all(|term| item.search.contains(*term))
         });
-        let show_uploader = (group_matches || "default uploader".contains(&query)) && title == "Uploads";
+        let show_uploader = title == "Uploads" && terms.iter().all(|term| "uploads default uploader".contains(*term));
         let mut fields = fields.peekable();
         if !show_uploader && fields.peek().is_none() {
             continue;

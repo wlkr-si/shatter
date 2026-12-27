@@ -59,11 +59,6 @@ pub fn bounds(m: &Value) -> Bounds {
         "step" => Bounds([x - size / 2., y - size / 2.], [x + size / 2., y + size / 2.]),
         "emoji" => Bounds([x, y], [x + size, y + size]),
         "cursor" => Bounds([x, y], [x + size * 0.7, y + size]),
-        "text" | "callout" => {
-            let width = if w > 0. { w } else { size * 0.58 * field(m, "text").chars().count() as f32 };
-            let rows = (size * 0.54 * field(m, "text").chars().count() as f32 / width.max(1.)).ceil().max(1.);
-            Bounds([x, y], [x + width, y + h.max(size * 1.25 * rows)])
-        }
         _ => Bounds([x, y], [x + w, y + h]),
     }
 }
@@ -135,8 +130,7 @@ pub fn shaft(m: &Value, b: Bounds) -> Vec<Point> {
         .collect()
 }
 
-pub fn handles(m: &Value, f: Frame) -> Vec<Point> {
-    let b = f.bounds(m);
+pub fn handles(m: &Value, b: Bounds) -> Vec<Point> {
     let points = match kind(m) {
         "line" | "arrow" => vec![b.0, b.1, midpoint(m, b)],
         "step" | "cursor" | "emoji" => vec![b.1],
@@ -144,7 +138,7 @@ pub fn handles(m: &Value, f: Frame) -> Vec<Point> {
             let [x, y, w, h] = b.rect();
             if m["x"].is_number() { vec![[x, y + h / 2.], [x + w, y + h / 2.]] } else { vec![[x + w / 2., y], [x + w / 2., y + h]] }
         }
-        "callout" => [b.corners().to_vec(), vec![[n(&m["tip"], "x"), n(&m["tip"], "y")]]].concat(),
+        "callout" if m["tip"].is_object() && m["tail"] != false => [b.corners().to_vec(), vec![[n(&m["tip"], "x"), n(&m["tip"], "y")]]].concat(),
         "magnify" => [b.corners().to_vec(), vec![[n(&m["to"], "x"), n(&m["to"], "y")]]].concat(),
         _ => b.corners().to_vec(),
     };
@@ -159,11 +153,10 @@ fn distance(p: Point, a: Point, b: Point) -> f32 {
     (x - t * u).hypot(y - t * v)
 }
 
-pub fn hit(m: &Value, p: Point, margin: f32, f: Frame) -> bool {
+pub fn hit(m: &Value, p: Point, margin: f32, b: Bounds) -> bool {
     if m["hidden"] == true || m["locked"] == true {
         return false;
     }
-    let b = f.bounds(m);
     let rotation = Rotation::new(m, b);
     let p = rotation.inverse(p);
     if kind(m) == "magnify" {
@@ -190,8 +183,7 @@ pub fn strip(columns: bool, a: Point, b: Point) -> Value {
     if columns { json!({"x":start,"w":length}) } else { json!({"y":start,"h":length}) }
 }
 
-pub fn resize(m: &Value, index: usize, p: Point) -> Value {
-    let b = bounds(m);
+pub fn resize(m: &Value, b: Bounds, index: usize, p: Point) -> Value {
     let rotation = Rotation::new(m, b);
     if matches!(kind(m), "line" | "arrow") && index == 2 {
         let [x, y] = rotation.inverse(p);
@@ -233,16 +225,16 @@ pub fn resize(m: &Value, index: usize, p: Point) -> Value {
         return json!({"points":path});
     }
     let mut patch = new.patch();
+    if kind(m) == "text" {
+        let scale = (new.rect()[3] / b.rect()[3].max(1.)).clamp(0.1, 20.);
+        patch.as_object_mut().unwrap().remove("h");
+        patch["size"] = json!((n(m, "size") * scale).max(4.));
+    }
     if n(m, "rotate") != 0. && kind(m) != "magnify" {
         let next = Rotation::new(&preview(m, patch.clone()), new).center;
         let [cx, cy] = rotation.apply(next);
         patch["x"] = json!(n(&patch, "x") + cx - next[0]);
         patch["y"] = json!(n(&patch, "y") + cy - next[1]);
-    }
-    if kind(m) == "text" {
-        let scale = (new.rect()[3] / b.rect()[3].max(1.)).clamp(0.1, 20.);
-        patch.as_object_mut().unwrap().remove("h");
-        patch["size"] = json!((n(m, "size") * scale).max(4.));
     }
     patch
 }
@@ -320,17 +312,22 @@ impl Frame {
             pan[i].clamp(-limit, limit)
         })
     }
-    pub fn bounds(self, m: &Value) -> Bounds {
+    pub fn bounds(self, e: &Editor, m: &Value) -> Bounds {
         let mut b = bounds(m);
-        if kind(m) == "cut" {
+        if matches!(kind(m), "text" | "callout") {
+            let size = &e.label_sizes[field(m, "id")];
+            if size.is_object() {
+                b.1 = [b.0[0] + n(size, "w"), b.0[1] + n(size, "h")];
+            }
+        } else if kind(m) == "cut" {
             let across = usize::from(m["x"].is_number());
             b.0[across] = self.crop.0[across];
             b.1[across] = self.crop.1[across];
         }
         b
     }
-    pub fn snap_bounds(self, m: &Value) -> Bounds {
-        let b = self.bounds(m);
+    pub fn snap_bounds(self, e: &Editor, m: &Value) -> Bounds {
+        let b = self.bounds(e, m);
         Rotation::new(m, b).bounds(m, b)
     }
     pub fn map(self, p: Point) -> Point {

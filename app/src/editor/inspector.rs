@@ -198,7 +198,14 @@ pub(super) fn number(e: &Editor, k: Look, key: &'static str, title: &'static str
     };
     let width = 58. * k.scale;
     let text = value.to_string();
-    let display = format!("{text}{suffix}");
+    let precision = if value < 1000. {
+        100.
+    } else if value < 10000. {
+        10.
+    } else {
+        1.
+    };
+    let display = format!("{}{suffix}", (value * precision).round() / precision);
     if let Some(input) = number_input(e, k, key, title, width) {
         let apply = move |s: &mut Window| {
             let Some((_, edit)) = &s.editor.number else { return false };
@@ -815,7 +822,7 @@ fn layer(e: &Editor, k: Look, m: &Value) -> El {
     let hidden = m["hidden"] == true;
     let locked = m["locked"] == true;
     let on = e.selected == id;
-    let title = caption(m["text"].as_str().unwrap_or(name));
+    let title = caption(&m["text"].as_str().unwrap_or(name).replace(['\n', '\r'], " "));
     let select = id.to_owned();
     let show = select.clone();
     let label = format!("{name} {id}");

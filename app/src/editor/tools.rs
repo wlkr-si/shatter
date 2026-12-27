@@ -569,7 +569,7 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
             let found = if !inside || (e.before_effects.is_some() && !e.editing_marks()) {
                 None
             } else {
-                e.marks().iter().rev().find(|m| hit(m, pos, 5. / frame.scale, frame)).map(|m| field(m, "id").to_owned())
+                e.marks().iter().rev().find(|m| hit(m, pos, 5. / frame.scale, frame.bounds(e, m))).map(|m| field(m, "id").to_owned())
             };
             if let Some(id) = found {
                 e.select(&id);

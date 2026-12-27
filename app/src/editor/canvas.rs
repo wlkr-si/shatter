@@ -63,7 +63,7 @@ fn snap(e: &Editor, f: Frame, source: Bounds, skip: &str) -> (Point, [Option<f32
     let mut shift = [0.; 2];
     let mut distance = [4. / f.scale; 2];
     let anchors = |b: Bounds, i: usize| [b.0[i], (b.0[i] + b.1[i]) / 2., b.1[i]];
-    let others = e.marks().iter().filter(|m| m["hidden"] != true && field(m, "id") != skip).map(|m| f.snap_bounds(m));
+    let others = e.marks().iter().filter(|m| m["hidden"] != true && field(m, "id") != skip).map(|m| f.snap_bounds(e, m));
     for target in std::iter::once(f.crop).chain(others) {
         for i in 0..2 {
             for to in anchors(target, i) {
@@ -109,11 +109,6 @@ fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
             }
             v
         }
-        "callout" => {
-            let mut v = Bounds(g.start, g.end).patch();
-            v["tip"] = json!({"x":x2,"y":y.max(y2)+8.*e.width});
-            v
-        }
         "magnify" => {
             let source = Bounds(g.start, g.end).ordered();
             let Bounds([left, top], [right, bottom]) = frame.crop;
@@ -139,8 +134,8 @@ fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
     m
 }
 
-fn targets(m: &Value, frame: Frame) -> Vec<Point> {
-    let mut targets = handles(m, frame).into_iter().map(|p| frame.map(p)).collect::<Vec<_>>();
+fn targets(m: &Value, frame: Frame, b: Bounds) -> Vec<Point> {
+    let mut targets = handles(m, b).into_iter().map(|p| frame.map(p)).collect::<Vec<_>>();
     if let [a, b, rest @ ..] = targets.as_mut_slice()
         && rest.len() <= 1
     {
@@ -159,7 +154,6 @@ fn targets(m: &Value, frame: Frame) -> Vec<Point> {
             }
         }
     } else {
-        let b = frame.bounds(m);
         let [_, _, w, h] = b.rect();
         if w.min(h) * frame.scale < 20. {
             let [cx, cy] = b.center();
@@ -191,20 +185,20 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
     match e.tool {
         "select" => {
             if let Some(m) = e.current().filter(|m| m["locked"] != true && m["hidden"] != true)
-                && let Some((i, _)) = targets(m, frame)
+                && let Some((i, _)) = targets(m, frame, frame.bounds(e, m))
                     .iter()
                     .enumerate()
                     .map(|(i, q)| (i, (d.x - q[0]).hypot(d.y - q[1])))
                     .filter(|(_, distance)| *distance <= 8.)
                     .min_by(|a, b| a.1.total_cmp(&b.1))
             {
-                return Some(Operation::Resize(m.clone(), i, frame.map(handles(m, frame)[i])));
+                return Some(Operation::Resize(m.clone(), i, frame.map(handles(m, frame.bounds(e, m))[i])));
             }
             if !Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]).contains([d.x, d.y], 5.) {
                 e.selected.clear();
                 return (e.zoom > 1.).then(|| Operation::Pan(frame.clamp_pan(e.pan)));
             }
-            let found = e.marks().iter().rev().find(|m| hit(m, p, 5. / frame.scale, frame)).cloned();
+            let found = e.marks().iter().rev().find(|m| hit(m, p, 5. / frame.scale, frame.bounds(e, m))).cloned();
             tx.scroll_to_instant("inspector", 0., 0.);
             e.selected = found.as_ref().map(|m| field(m, "id").to_owned()).unwrap_or_default();
             if let Some(m) = found {
@@ -270,7 +264,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
     if moved && snapping {
         let target = match &g.op {
             Operation::Move(m) if kind(m) != "cut" => {
-                let Bounds(a, b) = frame.snap_bounds(m);
+                let Bounds(a, b) = frame.snap_bounds(e, m);
                 let translate = |q: Point| std::array::from_fn(|i| q[i] + delta[i]);
                 Some((Bounds(translate(a), translate(b)), field(m, "id")))
             }
@@ -295,7 +289,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
     }
     g.mark = match &g.op {
         Operation::Move(m) => shift(m, delta),
-        Operation::Resize(m, i, _) => preview(m, resize(m, *i, p)),
+        Operation::Resize(m, i, _) => preview(m, resize(m, frame.bounds(e, m), *i, p)),
         Operation::Draw => {
             if matches!(e.tool, "pen" | "marker" | "freeform") && g.path.last() != Some(&p) {
                 g.path.push(p)
@@ -330,7 +324,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
     }
     let action = match g.op {
         Operation::Move(_) if moved => json!({"ask":"edit.move","mark_id":e.selected,"dx":delta[0],"dy":delta[1]}),
-        Operation::Resize(m, i, _) if moved => json!({"ask":"edit.set","mark_id":e.selected,"mark":resize(&m,i,p)}),
+        Operation::Resize(m, i, _) if moved => json!({"ask":"edit.set","mark_id":e.selected,"mark":resize(&m,frame.bounds(e, &m),i,p)}),
         Operation::Draw => {
             if !moved && !matches!(e.tool, "emoji" | "step" | "cursor" | "text" | "callout") {
                 return;
@@ -341,11 +335,14 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
             match e.tool {
                 "crop" => json!({"ask":"edit.crop","crop":Bounds(g.start,p).patch()}),
                 "emoji" | "image" | "text" | "callout" => {
-                    if !moved && e.tool == "callout" {
+                    if e.tool == "callout" {
                         let size = (e.short_side / 30.).round().max(14.);
-                        g.mark["w"] = json!(8. * size);
-                        g.mark["h"] = json!(2.5 * size);
-                        g.mark["tip"] = json!({"x":p[0]+6.*size,"y":p[1]+4.*size})
+                        if !moved || n(&g.mark, "w") < 3. * size {
+                            g.mark["w"] = json!((8. * size).min(frame.crop.rect()[2].max(1.)));
+                        }
+                        if !moved {
+                            g.mark["h"] = json!(2.5 * size);
+                        }
                     }
                     let picture = e.tool == "image";
                     e.edit_field(if picture { "path" } else { "text" }, Some(g.mark), "", tx);
@@ -404,8 +401,7 @@ fn key(s: &mut Window, frame: Frame, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
-    let b = f.bounds(m);
+fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
     let rotation = Rotation::new(m, b);
     let map = |p| f.map(rotation.apply(p));
     let color = rune::hex(field(m, "color")).unwrap_or_else(|| {
@@ -495,13 +491,24 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
             if field(m, "id") == e.selected && e.drag.is_some() {
                 continue;
             }
-            let b = f.bounds(m);
+            let b = f.bounds(e, m);
             shape = shape.rect(Bounds(f.map(b.0), f.map(b.1)).rect(), k.danger.alpha(0.24));
         }
     }
     let live = e.drag.as_ref().map(|g| &g.mark).filter(|m| !m.is_null()).or(e.pending_mark.as_ref()).or_else(|| e.input.as_ref()?.draft.as_ref());
-    if let Some(m) = live {
-        shape = stroke(shape, m, f, k)
+    let live = live.map(|m| {
+        let mut b = f.bounds(e, m);
+        if let Some(Operation::Resize(start, 0..=3, _)) = e.drag.as_ref().map(|g| &g.op) {
+            if kind(m) == "text" {
+                b.1 = [b.0[0] + n(m, "w"), b.0[1] + b.rect()[3] * n(m, "size") / n(start, "size").max(1.)];
+            } else if kind(m) == "callout" {
+                b = bounds(m);
+            }
+        }
+        (m, b)
+    });
+    if let Some((m, b)) = live {
+        shape = stroke(shape, m, b, f, k)
     }
     if let Some(g) = &e.drag {
         for (axis, pos) in g.guides.iter().enumerate() {
@@ -517,9 +524,9 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
     if e.drag.as_ref().is_some_and(|g| matches!(g.op, Operation::Draw)) {
         return shape;
     }
-    if let Some(m) = live.or_else(|| e.current()).filter(|m| m["hidden"] != true && m["locked"] != true) {
-        let b = f.bounds(m);
-        let handles = targets(m, f);
+    let selected = live.or_else(|| e.current().map(|m| (m, f.bounds(e, m))));
+    if let Some((m, b)) = selected.filter(|(m, _)| m["hidden"] != true && m["locked"] != true) {
+        let handles = targets(m, f, b);
         let [_, _, w, h] = b.rect();
         if let [a, b, c, d, ..] = handles.as_slice()
             && w.min(h) * f.scale < 20.

@@ -12,12 +12,12 @@ pub(super) fn toggle(s: &mut Window, tx: &mut Tx) {
 }
 
 pub fn button_bar(s: &Window, k: Look) -> El {
-    if s.library.denied && s.page == "Library" {
-        return rune::el();
-    }
     let mut actions = row().center_y().gap(12.);
-    if s.pending > 0 {
+    if s.pending > 0 && !(s.library.denied && s.page == "Library") {
         actions = actions.child(k.working())
+    }
+    if s.library.denied {
+        return actions;
     }
     actions.child(
         ui::control(k, "capture", "Capture", toggle)

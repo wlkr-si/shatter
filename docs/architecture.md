@@ -246,6 +246,8 @@ Conversions, rendered edits and effect output share one writer. ImageIO reports 
 
 `view FILE` finds the picture and its neighbors in filename order. It skips hidden files and symlinks. The command lists the folder of an explicitly chosen file with the caller’s access, then sends just the selected picture to the resident for `image.view.file`. The Library viewer uses this route for its fitted preview. Direct `image.view` requests use the resident’s file access.
 
+Dropping files on the Library uses `import` for each file. A dropped local folder first runs `history folder DIR --dry-run`. The window uses the returned `eligible` names with `view FILE` and only starts importing on confirmation. An unchanged picture already imported from that folder is skipped. The marker hashes the path, file identity, size and modification time and points to the capture ID. Explicitly importing the same file again still makes a separate copy.
+
 ## Movie files
 
 `video keyframes` reads sync samples in presentation time. `video trim --lossless` starts at the last sync sample at or before the requested start. The reply gives the actual playback interval. A cut can end earlier if a later video packet is needed to decode the requested last frame. Only whole audio packets inside the kept range are copied. A range without a usable keyframe or without packets for every audio track is refused. Discontinuous or retimed edit lists need a rendered trim. The engine renders edited captures before cutting or converting and checks the revision again before publication.

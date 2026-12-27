@@ -14,6 +14,7 @@ Read [docs/architecture.md](docs/architecture.md) before changing code, [docs/ed
 - **Network and secrets.** Uploads use NSURLSession and secrets live in Keychain, never in files, logs, errors or arguments. Never use Blood's `tls`. Never upload to a public host while testing; use `tools/mock-host`.
 - **Privacy.** Never commit a picture of the real screen, a home folder path, or a real person's text. Make pictures from `examples/`.
 - No comments in code. No automated test suites. Prove work on the real app with command output or a picture.
+- For capture changes, run a fresh first-use pass through the Mac controls. Follow mouse-down, drag and release from the AppKit view to the resulting picture. A successful command alone missed a broken mouse path.
 - Try things in your own home: `tools/dev up` starts your build beside the installed one. Only `tools/install` touches `/Applications/Shatter.app`.
 - Heavy builds go through `tools/slot`, which allows two at a time and stops below 5% free on the build volume. Measure the bundle and build files separately. Keep temporary batch limits out of normal builds. Land with `tools/land`, which checks, rebases and pushes to `main`.
 - Use plain words in the interface. No helper text to explain a confusing screen, no ornaments, no ticket notches or dashed dividers. Give every control a plain, lasting key.

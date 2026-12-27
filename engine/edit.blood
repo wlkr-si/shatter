@@ -56,7 +56,16 @@ priv fn review_render(mut report: shatter.EditPlacement, item: shatter.Capture, 
     report.incomplete = shatter.flag(scan, "incomplete")
 }
 
-priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture, grow: bool = false, saved: str = "", client: i32 = -1) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
+priv fn label_sizes(doc: shatter.EditDocument) -> str needs { World } {
+    let labels = doc.marks.filter { mark =>
+        let kind = shatter.mark_text(mark, "kind")
+        kind == "text" || kind == "callout"
+    }
+    if labels.is_empty() { return "{}" }
+    shatter.native.call("render.measure", "{\"bodies\":true,\"marks\":${std.json.encode(labels)}}")
+}
+
+priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture, grow: bool = false, saved: str = "", client: i32 = -1, adding: bool = false) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
     let report = shatter.EditPlacement {}
     if (doc.marks.any { mark => mark.contains("on") }) {
         let input = "{\"path\":${shatter.quote(item.original)},\"accurate\":true}"
@@ -72,8 +81,24 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
         report = shatter.edit_place(mut doc, raw)?
         if edited { review_render(mut report, item, prior, client) }
     }
+    let first = history.next
+    let automatic_tip = false
+    if adding {
+        for mark in mut doc.marks {
+            if !mark.contains("id") && !mark.contains("tip") && shatter.mark_text(mark, "kind") == "callout" {
+                mark.insert("tip", shatter.parse_json(r#"{"x":0,"y":0}"#))
+                automatic_tip = true
+            }
+        }
+    }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
-    if grow && doc.crop.is_none() && (setting_value("auto_grow_canvas").as_bool() ?? false) {
+    let expand = grow && doc.crop.is_none() && (setting_value("auto_grow_canvas").as_bool() ?? false)
+    if automatic_tip {
+        let sizes = label_sizes(doc)
+        shatter.place_callout_tips(mut doc, item.w, item.h, first, sizes, expand)?
+        shatter.edit_validate(mut doc, mut history, item.w, item.h)?
+    }
+    if expand {
         let labels = shatter.native.call("render.measure", std.json.encode(doc))
         shatter.expand_canvas(mut doc, item.w, item.h, labels)?
         shatter.edit_validate(mut doc, mut history, item.w, item.h)?
@@ -387,7 +412,7 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         }
         let next = history.next
         let grow = action == "add" || action == "apply" || action == "duplicate" || action == "move" || action == "set"
-        report = prepare_edit(mut doc, mut history, item, grow, saved, client)?
+        report = prepare_edit(mut doc, mut history, item, grow, saved, client, action == "add")?
         let supplied_id = if action == "add" || action == "insert" { "m$next" }
             else if action == "set" && !shatter.field(shatter.field(request, "mark").encode(), "path").is_null() { shatter.text(request, "mark_id") } else { "" }
         let problem = edit_assets(mut doc, dir, if dry { .Check } else { .Save }, action, supplied_id, assets)?
@@ -421,6 +446,8 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         }
     }
     let reply = "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edited\":${!empty},\"edit\":$after,\"next\":${history.next},\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
+    let sizes = label_sizes(doc)
+    if sizes != "{}" && shatter.reply_text(sizes, "error").is_empty() { reply = shatter.put(reply, "label_sizes", sizes) }
     if shatter.edit_redacted(doc) { reply = shatter.put(reply, "redacted", "true") }
     shatter.filter_advice(shatter.placement_reply(reply, report), doc, item.w, item.h, words)
 }

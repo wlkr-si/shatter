@@ -13,6 +13,7 @@ priv struct PickState {
     session: str
     revision: u64
     selection_scale: i64 = 1
+    file_scale: i64 = 0
     displays: Vec<PickDisplay> = []
     purpose: str = ""
     after_select: str = ""
@@ -194,7 +195,16 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
         return result
     }
     defer { clear_pick_assets(state.session) }
-    std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", std.json.encode(bounds)) ?? ()
+    let last = std.json.encode(bounds)
+    let factor = state.file_scale
+    if factor > 0 && (factor != 1 || s.bounds.x != 0 || s.bounds.y != 0) {
+        let pixels = shatter.PickBox {
+            x: (bounds.x - s.bounds.x) * factor, y: (bounds.y - s.bounds.y) * factor
+            w: bounds.w * factor, h: bounds.h * factor
+        }
+        last = shatter.put(shatter.put(last, "file_pixels", std.json.encode(pixels)), "file_scale", "$factor")
+    }
+    std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", last) ?? ()
     let parts = shatter.field(result, "pictures")
     let captures: Vec<str> = []
     let problem = ""
@@ -469,6 +479,21 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
     if !session.is_empty() && session != state.session { return shatter.refuse("conflict", "This selection has ended.") }
     let token = "{\"session\":${shatter.quote(state.session)},\"revision\":${state.revision}}"
     let marking = state.purpose == "" || state.purpose == "region"
+    if !human && !state.selection.dragging && (action == "down" || action == "move" || action == "up") &&
+        (shatter.field(request, "button").as_str() ?? "left") == "left" {
+        let hit = shatter.field(current, "bar_key").as_str()
+        let held = state.selection.bar_down.clone()
+        if hit.is_some() || held.is_some() {
+            if action == "down" { state.selection.bar_down = hit.clone() }
+            if action == "up" { state.selection.bar_down = .None }
+            state.selection.x = shatter.field(current, "pointer_x").as_i64() ?? state.selection.x
+            state.selection.y = shatter.field(current, "pointer_y").as_i64() ?? state.selection.y
+            let released = pick_update(mut state, current, request, token, false, false)
+            if action != "up" || held != hit || (held ?? "").is_empty() || !shatter.text(released, "error").is_empty() { return released }
+            let key = shatter.put_text(shatter.put_text(token, "action", "key"), "key", held ?? "")
+            return act_pick(shatter.copy_fields(key, request, ["pasteboard"]), false)
+        }
+    }
     let raw = shatter.text(request, action)
     if action == "down" || action == "up" || action == "move" && !shatter.field(request,"button").is_null() {
         let field = shatter.field(request,"button")

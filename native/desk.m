@@ -143,7 +143,7 @@ static OSStatus HotKey(EventHandlerCallRef next, EventRef event, void *context) 
       key.signature != 'Shtr' || !actions[@(key.id)]) return eventNotHandledErr;
   return ShatterCallback(^{
     InterruptToast();
-    ShatterEmit(@"key",@{@"name":actions[@(key.id)],@"front":@YES,@"after_select":@"setting"});
+    ShatterEmit(@"key",@{@"name":actions[@(key.id)],@"front":@YES});
   }) ? noErr : eventNotHandledErr;
 }
 
@@ -388,7 +388,6 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
   }
   NSMutableDictionary *event = [item mutableCopy];
   event[@"front"] = @YES;
-  event[@"after_select"] = @"setting";
   ShatterEmit(@"tray",event);
 }
 @end
@@ -419,7 +418,7 @@ static NSDictionary *TrayState(void) {
       [choices addObject:@{@"name":child[@"name"],@"title":child[@"title"],@"child":@YES}];
     }
   }
-  return @{@"visible":@(statusItem != nil),@"items":items,@"actions":actions,@"choices":choices,
+  return @{@"visible":statusItem ? @YES : @NO,@"items":items,@"actions":actions,@"choices":choices,
     @"hidden":deskOptions[@"tray_hidden"] ?: @[],@"spacing":Roomy() ? @"roomy" : @"compact",
     @"quit_reason":ShatterQuitReason()};
 }

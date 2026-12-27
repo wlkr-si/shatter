@@ -100,7 +100,7 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30` unless n
 | `pen` | `points` as `[[x, y], ...]`, `width`, `dash`, optional `heads` and `radius` as for arrow | A smoothed freehand stroke |
 | `marker` | `points` or `x y w h`, `width` | A highlighter at 32% opacity on both light and dark pictures, default `#FFE600` |
 | `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `underline`, `align`, `fill`, `outline`, `vertical`, `colors` | Text on a contrasting plate, wrapped at `w` when given or at 24 times the font size |
-| `callout` | as `text` with optional `h`, `radius`, `tail` and a required `tip` as `{x, y}`. Set `tail:false` to hide the pointer | A speech bubble pointing at `tip` |
+| `callout` | as `text` with optional `h`, `radius` and `tail`. Each saved mark has a `tip` as `{x, y}`. Omit it on `edit.add` for automatic placement. Set `tail:false` to hide the pointer | A speech bubble pointing at `tip` |
 | `step` | `x y`, `n`, `size`, `style`, `bold`, optional `tip` as `{x,y}` for a pointer (`tail:false` hides it) | A disc counting from the last step when `n` is omitted. Use `decimal` (default, zero allowed), `letters`, `lower-letters`, `roman` or `lower-roman`. Letters start at 1 and continue past Z. Roman numerals take 1–3999 |
 | `redact` | `x y w h`, `color` default `#000000` | A solid cover. The way to hide something for certain |
 | `pixelate` | `x y w h`, `size` | Coarse blocks, each a single average, with slight noise |

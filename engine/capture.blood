@@ -134,7 +134,17 @@ priv fn capture_area(request: str, kind: str) -> str needs { World } {
     }
     let box = std.json.decode<shatter.PickBox>(rect) ?? shatter.PickBox {}
     if !box.valid() { return shatter.refuse("usage", "Give a positive area width and height.") }
-    shatter.put(shatter.put_text(request, "kind", "region"), "rect", std.json.encode(box))
+    let input = shatter.put(shatter.put_text(request, "kind", "region"), "rect", std.json.encode(box))
+    if kind == "last" && !shatter.text(request, "from").is_empty() && !shatter.field(rect, "file_pixels").is_null() {
+        let pixels = std.json.decode<shatter.PickBox>(shatter.field(rect, "file_pixels").encode()) ?? shatter.PickBox {}
+        let scale = shatter.field(rect, "file_scale").as_i64() ?? 0
+        if !pixels.valid() || pixels.x < 0 || pixels.y < 0 || scale < 1 || scale > 8 ||
+            pixels.w % scale != 0 || pixels.h % scale != 0 || pixels.w / scale != box.w || pixels.h / scale != box.h {
+            return shatter.refuse("not-found", "Select the area again.")
+        }
+        input = shatter.put(shatter.put(input, "file_pixels", std.json.encode(pixels)), "file_scale", "$scale")
+    }
+    input
 }
 
 priv fn take_picture(request: str, path: str) -> str needs { World } {
@@ -144,9 +154,10 @@ priv fn take_picture(request: str, path: str) -> str needs { World } {
     if !shatter.text(input, "error").is_empty() { return input }
     if from.is_empty() { return shatter.native.call("screen.capture", shatter.put_text(input, "out", path)) }
     let rect = std.json.encode(shatter.field(request, "rect"))
-    let result = shatter.native.call("render", "{\"path\":${shatter.quote(from)},\"out\":${shatter.quote(path)},\"edit\":{\"crop\":$rect}}")
+    let crop = if shatter.field(request, "file_pixels").is_object() { shatter.field(request, "file_pixels").encode() } else { rect.clone() }
+    let result = shatter.native.call("render", "{\"path\":${shatter.quote(from)},\"out\":${shatter.quote(path)},\"edit\":{\"crop\":$crop}}")
     if !shatter.text(result, "error").is_empty() { return result }
-    shatter.put(rect, "scale", "1")
+    shatter.put(rect, "scale", "${shatter.field(request, "file_scale").as_i64() ?? 1}")
 }
 
 pub fn capture_defaults(request: str) -> bool {
@@ -314,7 +325,8 @@ priv fn capture_frame(input: str, previous: str, front: bool = false) -> str nee
     if !shatter.text(record, "error").is_empty() { return record }
     if is_area {
         let rect = std.json.encode(shatter.field(input, "rect"))
-        std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", rect) ?? ()
+        let last = shatter.copy_fields(rect, input, ["file_pixels", "file_scale"])
+        std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", last) ?? ()
         record = shatter.put(record, "rect", rect)
     }
     record = shatter.copy_fields(record, frame, ["window", "pointer", "shadow"])

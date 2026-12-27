@@ -68,6 +68,7 @@ static NSRect DesktopRect(NSRect r) {
 @end
 
 static NSArray *Buttons(SHFrozen *f, NSRect screen);
+static NSString *ButtonAt(NSArray *buttons, NSPoint point);
 static SHFrozen *frozen;
 static NSUInteger displayGeneration;
 
@@ -218,6 +219,7 @@ static NSUInteger displayGeneration;
     @"rect":_selection[@"rect"] ?: @{}, @"color":[self colorAt:pixel], @"scale":@(_scale),
     @"session":_token, @"revision":@(_revision), @"purpose":_purpose, @"after_select":_afterSelect} mutableCopy];
   if (_drawMS > 0) reply[@"draw_ms"] = @(_drawMS);
+  if (_source) reply[@"file_scale"] = @((NSInteger)_scale);
   reply[@"selection_scale"] = @((NSInteger)MAX(1,[self scaleFor:_extent]));
   if (_displays) reply[@"displays"] = _displays;
   reply[@"marks"] = _marks ?: @[];
@@ -229,7 +231,15 @@ static NSUInteger displayGeneration;
   reply[@"options"] = _options;
   if (!NSIsEmptyRect(_restriction)) reply[@"pointer_bounds"] = Coordinates(_restriction);
   NSMutableArray *buttons = [NSMutableArray array];
-  for (NSDictionary *display in _displays) [buttons addObjectsFromArray:Buttons(self,Box(display[@"rect"]))];
+  BOOL hitTest = !input[@"event"] && Coordinate(input[@"x"]) && Coordinate(input[@"y"]);
+  for (NSDictionary *display in _displays) {
+    NSArray *cells = Buttons(self,Box(display[@"rect"]));
+    [buttons addObjectsFromArray:cells];
+    if (hitTest) {
+      NSString *key = ButtonAt(cells,[self limited:NSMakePoint([input[@"x"] doubleValue],[input[@"y"] doubleValue])]);
+      if (key) reply[@"bar_key"] = key;
+    }
+  }
   reply[@"buttons"] = buttons;
   reply[@"mode"] = _selection[@"mode"] ?: @"capture";
   if ([input[@"fit"] boolValue] && [_selection[@"fixed"] boolValue] && ![_selection[@"dragging"] boolValue])
@@ -448,8 +458,8 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
       [[other stringByReplacingOccurrencesOfString:@"shift+" withString:@"⇧"] uppercaseString]];
     [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":shortcut,
       @"bounds":Coordinates(rect),@"active":@(selected),@"enabled":@(enabled),
-      @"focused":@(enabled && [key isEqual:f.focusedTool] && NSEqualRects(screen,f.focusDisplay)),
-      @"pressed":@(enabled && [key isEqual:f.pressedTool] && NSPointInRect(f.barPointer ? f.barPointer.pointValue : pointer,rect))}];
+      @"focused":enabled && [key isEqual:f.focusedTool] && NSEqualRects(screen,f.focusDisplay) ? @YES : @NO,
+      @"pressed":enabled && [key isEqual:f.pressedTool ?: s[@"bar_down"]] && NSPointInRect(f.barPointer ? f.barPointer.pointValue : pointer,rect) ? @YES : @NO}];
   }
   return buttons;
 }
@@ -458,6 +468,14 @@ static NSRect BarBounds(NSArray *buttons) {
   NSRect bounds = NSZeroRect;
   for (NSDictionary *b in buttons) bounds = NSUnionRect(bounds,Box(b[@"bounds"]));
   return NSIsEmptyRect(bounds) ? bounds : NSInsetRect(bounds,-4,-4);
+}
+
+static NSString *ButtonAt(NSArray *buttons, NSPoint point) {
+  if (!NSPointInRect(point,BarBounds(buttons))) return nil;
+  for (NSDictionary *button in buttons) {
+    if ([button[@"enabled"] boolValue] && NSPointInRect(point,Box(button[@"bounds"]))) return button[@"key"];
+  }
+  return @"";
 }
 
 static void DrawName(NSDictionary *button, NSRect bar, NSRect screen, NSRect avoid, BOOL below) {
@@ -1183,12 +1201,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       NSString *key = frame.pressedTool;
       frame.pressedTool = nil;
       frame.barPointer = nil;
-      if (key) for (NSDictionary *item in Buttons(frame,_desktop)) {
-        if ([key isEqual:item[@"key"]] && [item[@"enabled"] boolValue] && NSPointInRect(p,Box(item[@"bounds"]))) {
-          [self sendKey:key shift:NO];
-          break;
-        }
-      }
+      if (key.length && [key isEqual:ButtonAt(Buttons(frame,_desktop),p)]) [self sendKey:key shift:NO];
     }
     return;
   }
@@ -1199,21 +1212,19 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   _frameSource.barPointer = nil;
   if (left && [action isEqual:@"down"]) {
     _barClick = NO;
-    NSArray *buttons = Buttons(_frameSource,_desktop);
-    if (NSPointInRect(p,BarBounds(buttons))) {
+    NSString *key = ButtonAt(Buttons(_frameSource,_desktop),p);
+    if (key) {
       _barClick = YES;
       frame.barPointer = [NSValue valueWithPoint:p];
-      for (NSDictionary *b in buttons) {
-        if (NSPointInRect(p,Box(b[@"bounds"])) && [b[@"enabled"] boolValue]) frame.pressedTool = b[@"key"];
-      }
+      frame.pressedTool = key;
       return;
     }
   }
   NSMutableDictionary *input = [@{@"session":_frameSource.token, @"action":action, @"x":@(p.x), @"y":@(p.y),
-    @"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0),
-    @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0),
-    @"control":@((e.modifierFlags & NSEventModifierFlagControl) != 0),
-    @"command":@((e.modifierFlags & NSEventModifierFlagCommand) != 0)} mutableCopy];
+    @"shift":ShatterModifier(e,NSEventModifierFlagShift),
+    @"option":ShatterModifier(e,NSEventModifierFlagOption),
+    @"control":ShatterModifier(e,NSEventModifierFlagControl),
+    @"command":ShatterModifier(e,NSEventModifierFlagCommand)} mutableCopy];
   if (button) input[@"button"] = button;
   if ([action isEqual:@"move"]) {
     frame.pendingMove = input;
@@ -1240,7 +1251,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   _wheel -= steps;
   [_frameSource flushPointer];
   ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"wheel",@"steps":@(MAX(-100,MIN(100,steps))),
-    @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0),@"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0)});
+    @"option":ShatterModifier(e,NSEventModifierFlagOption),@"shift":ShatterModifier(e,NSEventModifierFlagShift)});
 }
 - (void)mouseMoved:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (void)mouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }
@@ -1310,9 +1321,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       [@[@"left",@"right",@"up",@"down"] containsObject:key]) {
     [_frameSource flushPointer];
     ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"key",@"key":key,
-      @"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0),
-      @"control":@((e.modifierFlags & NSEventModifierFlagControl) != 0),
-      @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0)});
+      @"shift":ShatterModifier(e,NSEventModifierFlagShift),
+      @"control":ShatterModifier(e,NSEventModifierFlagControl),
+      @"option":ShatterModifier(e,NSEventModifierFlagOption)});
     return;
   }
   [self sendKey:key shift:(e.modifierFlags & NSEventModifierFlagShift) != 0];
@@ -1824,7 +1835,7 @@ SHSelection SHFilmSelection(CGImageRef image) {
   return ^(NSRect rect, NSPoint cursor, BOOL dragging) {
     f.extent = rect;
     f.selection = @{@"x":@(cursor.x), @"y":@(cursor.y), @"rect":Coordinates(rect), @"bounds":Coordinates(f.bounds),
-      @"tool":@"select", @"dragging":@(dragging), @"fixed":@(!NSIsEmptyRect(rect)), @"shape":@"rectangle"};
+      @"tool":@"select", @"dragging":@(dragging), @"fixed":NSIsEmptyRect(rect) ? @NO : @YES, @"shape":@"rectangle"};
     DrawSelection(f,f.bounds,NO);
   };
 }

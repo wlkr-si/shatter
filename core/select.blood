@@ -216,6 +216,7 @@ pub struct Selection {
     pub preset: PickBox = PickBox {}
     pub snapped: bool = false
     pub toolbar: str = "normal"
+    @std.Json(omit_empty: true) pub bar_down: Option<str> = .None
     pub untrimmed: PickBox = PickBox {}
     pub trimmed: PickBox = PickBox {}
     pub shape: str = "rectangle"
@@ -587,7 +588,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         let resize_started = !s.start.valid() || moved || s.rect != s.start || s.snapped
         let snap_size = mods.option && resize_started && s.preset.valid() && s.preset.w <= b.w && s.preset.h <= b.h &&
             s.edge_x != 0 && s.edge_y != 0 && (s.x != s.anchor_x || s.y != s.anchor_y)
-        if moved || release && !s.fixed || snap_size || s.snapped {
+        if resize_started && (moved || release || s.fixed || snap_size) {
             s.rect = reshape(s, mods.shift, mods.control)
             s.snapped = snap_size
             if snap_size {

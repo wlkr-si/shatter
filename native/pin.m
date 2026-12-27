@@ -293,7 +293,7 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
   if (!steps) return;
   _wheel -= steps;
   ShatterEmit(@"pin.input", @{@"id":pin.identifierKey,@"action":@"wheel",@"steps":@(MAX(-100,MIN(100,steps))),
-                              @"option":@((event.modifierFlags & NSEventModifierFlagOption) != 0)});
+                              @"option":ShatterModifier(event,NSEventModifierFlagOption)});
 }
 @end
 

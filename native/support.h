@@ -1,5 +1,9 @@
 #import "bridge.h"
 
+static inline NSNumber *ShatterModifier(NSEvent *event, NSEventModifierFlags flag) {
+  return (event.modifierFlags & flag) ? @YES : @NO;
+}
+
 static inline id ShatterFail(ShatterError error, NSString *code, NSString *message) {
   if (error) *error = ShatterRefusal(code, message);
   return nil;

@@ -174,7 +174,7 @@ On `3cdb9c9`, `tools/dev rough --files-only --mock-port 64177 --seed 5002 --paus
 
 ## Full disk and interrupted writes, 26 December 2026
 
-For [#61](https://github.com/wlkr-si/shatter/issues/61) I used signed development builds, private launchd jobs, the dashboard example, generated recordings and one loopback receiver. The measurement logs and example pictures are in the Mac scratch folder `2026-12-25-shatter/work/61`.
+For [#61](https://github.com/wlkr-si/shatter/issues/61) I used signed development builds, private launchd jobs, the dashboard example, generated recordings and one loopback receiver. The measurement logs remain in `2026-12-25-shatter/work/61`. The generated pictures were discarded.
 
 ### Disk space
 
@@ -368,7 +368,7 @@ The Vision regions go away when the resident exits. A fresh signed build after #
 | Worker candidate | 0 KiB | 0 KiB | 0 KiB | 0 KiB | 401.3 ms |
 | Worker confirmation | 0 KiB | 0 KiB | 0 KiB | 0 KiB | 363.4 ms |
 
-The helper and paired proof are saved with the issue's scratch files. To repeat the paired run from either signed build, use `nice -n 15 python3 "$proof/ocr-proof.py" "$proof/new-run" --rounds 12`. The confirmation measured 430.1 ms for its first read and a warm median of 362.2 ms. Its explicit English read at 125%, fast read, look and shaped copy matched the corresponding resident replies.
+The helper is in `work/85`. To repeat the paired run from either signed build, use `nice -n 15 python3 "$proof/ocr-proof.py" "$proof/new-run" --rounds 12`. The confirmation measured 430.1 ms for its first read and a warm median of 362.2 ms. Its explicit English read at 125%, fast read, look and shaped copy matched the corresponding resident replies.
 
 That first version of the helper stayed out of main. A second version, measured below, was merged at `68311ec` the same afternoon. The first comparison was 11.7% slower at the median, over the 10% limit. The first explicit English read at 125% returned `TextRecognition.CRImageReaderError` 1 after the worker logged `Vision retry 1` from the existing CPU fallback branch. The confirmation read succeeded and matched the resident, so the failure's cause remains unknown. Astra also found that shutdown waited without a deadline after killing the helper while still holding a Vision slot. The confirmation stopped before the idle and interruption checks. The standalone reused-handler control was stopped after its first read took more than a minute. The earlier handler-reuse measurements still apply.
 
@@ -389,6 +389,6 @@ The helper opened a new PID on read 26 and the old PID disappeared. After 59.9 s
 
 In a separate instrumented development build, signal delivery first failed and four stopped children stayed alive while their 500 ms reads returned `timeout` in 506–516 ms. New reads continued until the four-process cap. I killed the four children, verified that their PIDs disappeared and delayed notification of their exits for two seconds. New work was refused as `busy` during the delay and succeeded after notification. The same build forced an image-reader error inside the worker. The retry assigned a CPU device and recognized 28 lines. The fault injection is scratch-only.
 
-The serial driver and raw receipts are in the issue's scratch folder as `qualify-helper.py` and the `helper-v2-compare`, `helper-v2-lifecycle` and `helper-v2-fault` folders. The paired phase uses one driver, two private signed residents with indexing disabled and one outstanding reading at a time. The installed app and live capture were outside this comparison.
+The serial driver was `work/85/qualify-helper.py`. The raw output was discarded after the comparison. The paired phase uses one driver, two private signed residents with indexing disabled and one outstanding reading at a time. The installed app and live capture were outside this comparison.
 
 On the `d522b21` base, I repeated the 64 alternating pairs and ten fresh-start pairs, then ran 60 further pairs with about 18 seconds between reads on each resident. All 134 pairs matched and neither build reproduced `CRImageReaderError`. Warm medians on the persistent residents were 310.4 ms in-process and 305.7 ms with the helper. First-read medians were 334.2 and 379.1 ms. In the spaced series the warm medians were 325.3 and 300.9 ms. After the spaced series, the plain resident reported 9,600 KiB of untagged owned-unmapped VM across 120 regions and the helper resident reported zero. These are resident measurements. The worker was still alive at the last sample.

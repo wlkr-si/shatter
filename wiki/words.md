@@ -26,7 +26,7 @@ An arrow runs from before to after. A single score applies to both. Characters i
 
 We ran `tools/dev text view FILE --shape auto --json` serially after warming each resident. Three runs per build in alternating order gave identical copies within each build. We took the median for each picture, then the median across pictures. The largest increase for any picture was 148.2 ms (1.92×). Eight of 120 individual pairs exceeded 2×, with at most 200.7 ms added. The 900 ms budget covers the extra look. It cannot bound scheduling delays or the first read.
 
-The fixtures, intended text and logs are in `work/88/second`. The drawing program is `draw.py` and the SHA-256 of `fresh.json` is `103aeb71b918d2538284da006e7ca9b81eecf15de5b253b3ff8821c71efdaf36`. Run `python3 wiki/words.py read DIR OUTPUT` with `fresh.noindex` on each build. Use `python3 wiki/words.py report BEFORE AFTER` for a single pair and `python3 work/88/second/score.py` with the six saved runs for the table above, using the full scratch path.
+To regenerate the 40 pictures, copy `draw.py` and `frozen.sha` from `work/88/second` to an empty folder and run `python3 draw.py` there. The original SHA-256 of `fresh.json` was `103aeb71b918d2538284da006e7ca9b81eecf15de5b253b3ff8821c71efdaf36`. Run `python3 wiki/words.py read DIR OUTPUT` with `fresh.noindex` on each build. Compare a pair with `python3 wiki/words.py report BEFORE AFTER`. The original six runs were discarded after scoring.
 
 ### Earlier checks for #88
 
@@ -40,7 +40,7 @@ Against `9435597` the final build went from 7 to 16 exact on the earlier 30 revi
 
 The file-only review fixed unmarked uncertainty. Twenty-one baseline copies had a changed literal or a code or table error, and 16 of those pages had no **Check** mark anywhere. After the fixes, all 20 remaining pages with those errors showed **Check** on the affected line or the adjacent recognized line when a line or cell was missing. The three remaining text mismatches were whitespace. Vision still read `O018` as `0018` and JavaScript `&&` as `&`, dropped a table's `0` and missed closing braces. Code and table readings now flag uncorrected words for review even at full Vision confidence. Text also flags digits and signs. Missing material has no box of its own. Check the source picture before using the copy.
 
-The review fixtures are in `work/83/review/unseen.noindex` with their target text. The source is `draw.py` and the frozen manifest `unseen.json` has SHA-256 `d5c1912af893c194a6b030f44751dfdbe23422920f1bd3de740ab8a3f206d5a1`. Run `wiki/words.py read` from each build with that folder, then `report` on the two JSONL files. The 30 pictures cover tables, aligned lists in two columns, numbered and bulleted lists, Python, JavaScript, Rust, Ruby, terminal, chat and forms. The earlier scores below use different pictures.
+To recreate `unseen.noindex`, copy `work/83/review/draw.py` to a fresh directory and run it there. The original manifest `unseen.json` has SHA-256 `d5c1912af893c194a6b030f44751dfdbe23422920f1bd3de740ab8a3f206d5a1`. Run `wiki/words.py read` from each build with that folder, then `report` on the two JSONL files. The 30 pictures cover tables, aligned lists in two columns, numbered and bulleted lists, Python, JavaScript, Rust, Ruby, terminal, chat and forms. The earlier scores below use different pictures.
 
 ## Earlier review
 

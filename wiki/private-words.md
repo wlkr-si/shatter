@@ -107,7 +107,7 @@ tools/dev text "$picture" --on-pattern private --json
 
 The first command supplied the flattened PNG and review coordinates. A no-match refusal left all the value exposed. The second supplied line boxes for the alternative rules. Starting from the RGB difference mask, ignore pixels already black in the input, subtract pixels black in the output, then subtract the union of place warnings on that picture. A single pixel left counts as a failure. A general reminder, a refusal and a whole-picture warning get no credit. Any warning on a clean picture counts, including a whole-picture warning. We corrected the mask for pre-existing black pixels when bicubic tilt first produced one during the first run. The pictures and order stayed fixed.
 
-The wave scratch folder `work/91` holds the first draw, `second` the final one. Each has `freeze`, `draw.py`, `manifest.json`, `frozen-sample.sha`, `score.py`, `report.py`, `collect.py`, `curve.py` and the saved results in `unseen.noindex`. From the repository root, run each of the last four scripts in order with a new run name and the wave's Pillow environment. The final manifest SHA-256 starts with `9881fda067a5ecdb`. Real screens can differ from these invented pictures.
+The generators for the first and final sets are in `work/91` and `work/91/second`. Copy the scripts and both `freeze` files to a fresh directory, keeping the `second` subdirectory. Run the parent `draw.py` with Pillow first, then `second/draw.py` so it can check the first manifest. From the repository root, run `score.py`, `report.py`, `collect.py` and `curve.py` in order with a new run name. The final manifest SHA-256 starts with `9881fda067a5ecdb`. Real screens can differ from these invented pictures.
 
 ## First sight on the fourth set, 2026-12-26
 
@@ -402,7 +402,7 @@ A blank image returned `incomplete:true` in `text` and `look` and showed the inc
 
 ### Repeat the independent measurement
 
-The corpus, the masks, the per-picture replies, the exports and the Python scripts are in the wave's private scratch directory under `work/72/review`. Use the same `corpus.noindex` for both revisions. Run these from the corresponding repository checkout after starting an isolated development resident with `SHATTER_DEV_HOME="$review/home.noindex" tools/dev up --no-keys`.
+The generated corpus, masks, replies and exports were discarded after scoring. Copy the Python scripts from `work/72/review` to a fresh directory, set `review` to its path and run `python3 "$review/make_review.py"` with Pillow and the standard macOS fonts. Use the same regenerated `corpus.noindex` for both revisions. Run these from the corresponding repository checkout after starting an isolated development resident with `SHATTER_DEV_HOME="$review/home.noindex" tools/dev up --no-keys`.
 
 ```sh
 python3 "$review/score_review.py" RUN
@@ -410,4 +410,4 @@ python3 "$review/audit_pixels.py" 1 RUN
 python3 "$review/summarize.py" "$review/RUN-ink1.jsonl"
 ```
 
-The images can be regenerated with `python3 "$review/make_review.py"` using Pillow and the standard macOS fonts. Use a fresh output label for each run. The scorer uses `tools/dev prepare batch FILE --folder NEW --redact private --json` followed by `tools/dev text NEW/1.png --on-pattern private --json` for each export.
+Use a fresh output label for each run. The scorer uses `tools/dev prepare batch FILE --folder NEW --redact private --json` followed by `tools/dev text NEW/1.png --on-pattern private --json` for each export.

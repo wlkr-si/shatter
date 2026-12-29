@@ -73,6 +73,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "edit.flush" | "history.show" | "history.playback" | "restore" | "history.remove" | "edit.show" | "edit.redo" | "edit.undo" |
         "edit.reset" | "edit.finish-review" | "system.share" => "{\"id\":$id}",
         "edit.add" => "{\"id\":$id,\"mark\":{\"kind\":\"step\",\"x\":16,\"y\":20,\"n\":2}}",
+        "edit.align" => "{\"id\":$id,\"mark_ids\":[\"m1\",\"m2\"],\"alignment\":\"left\"}",
         "edit.move" | "edit.set" | "edit.order" | "edit.remove" => "{\"id\":$id,\"mark_id\":\"m1\",\"dx\":1,\"dy\":2,\"index\":0,\"mark\":{\"x\":42}}",
         "edit.crop" => "{\"id\":$id,\"crop\":{\"x\":0,\"y\":0,\"w\":80,\"h\":80}}",
         "edit.apply" => "{\"id\":$id,\"edit\":{\"version\":1,\"marks\":[]}}",

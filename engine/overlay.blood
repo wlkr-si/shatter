@@ -656,7 +656,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
     }
     let axis_key = action == "key" && state.selection.mode == "ruler" && (raw == "h" || mods.shift && raw == "v")
     if action == "key" && (key == "hide" || key == "\\") {
-        if !((state.options.get("overlay_allow_hide") ?? .Null).as_bool() ?? false) { return shatter.refuse("usage","Enable overlay_allow_hide before opening the overlay.") }
+        if !((state.options.get("overlay_allow_hide") ?? .Null).as_bool() ?? true) { return shatter.refuse("usage","Enable overlay_allow_hide before opening the overlay.") }
         state.selection.hidden = !state.selection.hidden
     } else if action == "wheel" {
         let steps = shatter.field(request, "steps").as_i64() ?? 0
@@ -813,6 +813,12 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             if marking && exits.contains(key) { return finish_pick(state, token, key, request, human) }
         }
         if action == "tool" || !state.selection.press(key, mods) {
+            if action == "key" && (key == "left" || key == "right" || key == "up" || key == "down") {
+                if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
+                if !state.selection.rect.valid() { return shatter.refuse("usage", "Select an area first.") }
+                if state.selection.size.valid() { return shatter.refuse("usage", "Unlock the selection size before resizing it.") }
+                return shatter.refuse("usage", "Use Control or Option with an arrow key to resize one edge.")
+            }
             if !marking { return shatter.refuse("usage", "Choose a selection key for this action.") }
             let problem = state.selection.choose(key)
             if !problem.is_empty() { return shatter.refuse(if key == "undo" || key == "redo" { "conflict" } else { "usage" }, problem) }

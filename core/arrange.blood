@@ -1,0 +1,158 @@
+namespace shatter
+
+@derive(Copy)
+priv struct Alignment {
+    index: u64
+    center: f64
+    extent: f64
+}
+
+priv fn alignment_issue(mode: str, count: u64) -> str {
+    match mode {
+        "left" | "center-x" | "right" | "top" | "center-y" | "bottom" => if count < 2 { "Select at least two marks to align." } else { "" },
+        "space-x" | "space-y" => if count < 3 { "Select at least three marks to space evenly." } else { "" },
+        _ => "Use left, center-x, right, top, center-y, bottom, space-x or space-y.",
+    }
+}
+
+priv fn alignment_axis(mark: Map<str, std.json.Value>, labels: std.json.Value, x_axis: bool, index: u64) -> Alignment fails { EditError } {
+    let kind = mark_text(mark, "kind")
+    if kind == "cut" { fail EditError { code: "refused", message: "Leave cut layers out of the alignment." } }
+    let angle = number(mark, "rotate") * 0.017453292519943295
+    let (a, b) = if x_axis { (angle.cos(), -angle.sin()) } else { (angle.sin(), angle.cos()) }
+    let x = number(mark, "x")
+    let y = number(mark, "y")
+    let w = number(mark, "w")
+    let h = number(mark, "h")
+    let px = x + w / 2.0
+    let py = y + h / 2.0
+    let size = number(mark, "size")
+    let points = mark.get("points") ?? .Null
+    if points.is_array() {
+        let line = std.json.decode<Vec<Vec<f64>>>(points.encode()) ?? []
+        if line.is_empty() { fail EditError { message: "Choose a path with points." } }
+        let left = line[0][0]
+        let right = left
+        let top = line[0][1]
+        let bottom = top
+        let low = a * left + b * top
+        let high = low
+        for p in line {
+            left = std.num.min(left, p[0])
+            right = std.num.max(right, p[0])
+            top = std.num.min(top, p[1])
+            bottom = std.num.max(bottom, p[1])
+            let v = a * p[0] + b * p[1]
+            low = std.num.min(low, v)
+            high = std.num.max(high, v)
+        }
+        px = (left + right) / 2.0
+        py = (top + bottom) / 2.0
+        let offset = (if x_axis { px } else { py }) - a * px - b * py
+        return Alignment { index, center: (low + high) / 2.0 + offset, extent: (high - low) / 2.0 }
+    }
+    if kind == "arrow" || kind == "line" {
+        let dx = number(mark, "x2") - x
+        let dy = number(mark, "y2") - y
+        let center = if x_axis { x + dx / 2.0 } else { y + dy / 2.0 }
+        let half = (a * dx + b * dy) / 2.0
+        let low = -half.abs()
+        let high = half.abs()
+        let bend = mark.get("bend") ?? .Null
+        if bend.is_object() {
+            let mx = (bend.get("x") ?? .Null).as_f64() ?? 0.0
+            let my = (bend.get("y") ?? .Null).as_f64() ?? 0.0
+            let rise = a * (mx - x - dx / 2.0) + b * (my - y - dy / 2.0)
+            if half.abs() < 2.0 * rise.abs() {
+                let extreme = rise + half * half / (4.0 * rise)
+                low = std.num.min(low, extreme)
+                high = std.num.max(high, extreme)
+            }
+        }
+        return Alignment { index, center: center + (low + high) / 2.0, extent: (high - low) / 2.0 }
+    }
+    if kind == "step" {
+        return Alignment { index, center: if x_axis { x } else { y }, extent: size / 2.0 }
+    }
+    if kind == "text" || kind == "callout" {
+        let body = labels.get(mark_text(mark, "id")) ?? .Null
+        let label = fields_from(body, "label")?
+        w = number(label, "w")
+        h = number(label, "h")
+    } else if kind == "emoji" || kind == "cursor" {
+        w = if kind == "cursor" { size * 0.65 } else { size }
+        h = size
+        if kind == "emoji" { px = x + size / 2.0; py = y + size / 2.0 }
+    } else if kind == "magnify" {
+        let to = mark.get("to") ?? .Null
+        px = (to.get("x") ?? .Null).as_f64() ?? 0.0
+        py = (to.get("y") ?? .Null).as_f64() ?? 0.0
+        w *= number(mark, "zoom", 1.0)
+        h *= number(mark, "zoom", 1.0)
+        x = px - w / 2.0
+        y = py - h / 2.0
+    }
+    let center = (if x_axis { px } else { py }) + a * (x + w / 2.0 - px) + b * (y + h / 2.0 - py)
+    let oval = kind == "ellipse" || (kind == "magnify" && mark_text(mark, "shape") == "ellipse")
+    let extent = if oval { (a * a * w * w + b * b * h * h).sqrt() } else { a.abs() * w + b.abs() * h }
+    Alignment { index, center, extent: extent / 2.0 }
+}
+
+priv fn align_shift(mut mark: Map<str, std.json.Value>, dx: f64, dy: f64) {
+    if mark_text(mark, "kind") == "magnify" {
+        let to = mark.get("to") ?? .Null
+        let center = std.json.object()
+        center.push("x", shift_value(to.get("x") ?? .Null, dx))
+        center.push("y", shift_value(to.get("y") ?? .Null, dy))
+        mark.insert("to", center.finish())
+        return
+    }
+    let tip = mark.remove("tip")
+    shift_mark(mut mark, dx, dy)
+    if tip is .Some(p) {
+        let angle = number(mark, "rotate") * 0.017453292519943295
+        let anchor = std.json.object()
+        anchor.push("x", shift_value(p.get("x") ?? .Null, dx - angle.cos() * dx - angle.sin() * dy))
+        anchor.push("y", shift_value(p.get("y") ?? .Null, dy + angle.sin() * dx - angle.cos() * dy))
+        mark.insert("tip", anchor.finish())
+    }
+}
+
+priv fn align_marks(mut doc: EditDocument, ids: Set<str>, mode: str, labels: std.json.Value) fails { EditError } {
+    let issue = alignment_issue(mode, ids.len())
+    if !issue.is_empty() { fail EditError { message: issue } }
+    let horizontal = mode == "left" || mode == "right" || mode == "center-x" || mode == "space-x"
+    let spacing = mode == "space-x" || mode == "space-y"
+    let items: Vec<Alignment> = []
+    for index in 0..doc.marks.len() {
+        let mark = doc.marks[index]
+        if ids.contains(mark_text(mark, "id")) { items.push(alignment_axis(mark, labels, horizontal, index)?) }
+    }
+    let low = items[0].center
+    let high = low
+    if spacing {
+        items.sort_by { l, r =>
+            if l.center < r.center { .Less } else if l.center > r.center { .Greater } else { std.Ord.cmp(l.index, r.index) }
+        }
+        low = items[0].center
+        high = items[items.len() - 1].center
+    } else {
+        for item in items {
+            low = std.num.min(low, item.center - item.extent)
+            high = std.num.max(high, item.center + item.extent)
+        }
+    }
+    for i in 0..items.len() {
+        let item = items[i]
+        let target = match mode {
+            "left" | "top" => low + item.extent,
+            "right" | "bottom" => high - item.extent,
+            "space-x" | "space-y" => low + (high - low) * i.to_f64() / (items.len() - 1).to_f64(),
+            _ => (low + high) / 2.0,
+        }
+        let delta = target - item.center
+        if delta.abs() < 0.000001 { continue }
+        if horizontal { align_shift(mut doc.marks[item.index], delta, 0.0) }
+        else { align_shift(mut doc.marks[item.index], 0.0, delta) }
+    }
+}

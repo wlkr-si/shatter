@@ -2,6 +2,16 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.10
+
+- Open the dashboard with `overlay open examples/dashboard.png --after-select adjust`. Press **F** and outline a large shape with a two-pixel notch. Drag the right handle to shrink the shape until the notch disappears. Start a new shape outside the first one, press **Delete** during the drag, then expand the old shape. Compare the result with the original outline. Add and undo a second area and repeat. Try Shift with the arrow keys and check the transparent pixels after `capture last --from examples/dashboard.png`.
+- Try the floating panels below. Check the area label and toolbar at both edges. Aim at the top and bottom handles from outside the selection, then draw a mark near the edge.
+- Import the settings example. Add three steps next to the switches. Select them in Layers, align their centers and space them vertically. Move and duplicate two together. Undo, redo and delete the copy. Repeat in a 720 × 500 window. Check that a locked or hidden mark stays put. With right-click removal on, right-click one selected number and check the others remain.
+- Put a straight line beside a bent line with the same endpoint heights. Choose **Align top** and compare the highest point of each line. Also try a rotated arrow and check that moving a numbered label keeps its pointer on the subject.
+- Import another picture. Start `shot` with the first ID, then use `--do 'press tab-library'` and `--do "press capture-$other"` to open the second. Compare the reply ID, the canvas title and the picture.
+
+In the signed build, the notched freehand capture matched the original pixel for pixel, and all five panel comparisons matched. The guide completed 137 commands with 5,000 example captures. All 19 pictures matched the previous run byte for byte. The local receiver got an identical PNG. The observer saw no desktop windows or activations.
+
 ## What ran in 0.0.9
 
 The selector used to discard every Mac window above the normal window level. To try the fix, put two panels over the dashboard, front to back. Move to a panel, check the outline and click.

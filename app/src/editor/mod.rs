@@ -10,7 +10,7 @@ use geometry::*;
 use icons::*;
 use line::{ask, field, rows};
 use rune::Pixels;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tools::{Palette, Panel};
@@ -71,7 +71,7 @@ fn no_captures() -> bool {
 
 struct PendingEdit {
     command: String,
-    target: String,
+    targets: Vec<String>,
     mark: Value,
     preview: bool,
     writing: bool,
@@ -108,6 +108,7 @@ pub struct Editor {
     name: String,
     doc: Value,
     label_sizes: Value,
+    step_labels: Value,
     revision: Option<u64>,
     directory: Option<u64>,
     image_version: String,
@@ -118,6 +119,7 @@ pub struct Editor {
     before_effects: Option<Picture>,
     editing: bool,
     selected: String,
+    others: HashSet<String>,
     tool: &'static str,
     palette: Palette,
     turns: u8,
@@ -217,6 +219,9 @@ impl Editor {
     fn current(&self) -> Option<&Value> {
         self.marks().iter().find(|v| field(v, "id") == self.selected)
     }
+    pub(super) fn step_label(&self, m: &Value) -> String {
+        self.step_labels[field(m, "id")].as_str().map(str::to_owned).unwrap_or_else(|| m["n"].as_u64().unwrap_or(1).to_string())
+    }
     fn repeating(&self) -> bool {
         matches!(self.tool, "arrow" | "step")
     }
@@ -269,7 +274,77 @@ impl Editor {
         self.palette.dismiss();
         self.input = None;
         self.selected = id.into();
+        self.others.clear();
         self.picked.clear()
+    }
+    fn editable(m: &Value) -> bool {
+        m["hidden"] != true && m["locked"] != true
+    }
+    fn includes(&self, id: &str) -> bool {
+        self.selected == id || self.others.contains(id)
+    }
+    fn multiple(&self) -> bool {
+        !self.others.is_empty()
+    }
+    fn members(&self) -> impl DoubleEndedIterator<Item = &Value> {
+        self.marks().iter().filter(|m| self.includes(field(m, "id")))
+    }
+    fn select_marks(&mut self, mut ids: Vec<String>) {
+        let primary = ids.pop().unwrap_or_default();
+        self.select(&primary);
+        self.others.extend(ids);
+        self.others.remove(&primary);
+    }
+    fn pick_layer(&mut self, id: &str, range: bool, toggle: bool) {
+        if !(range || toggle) || self.current().is_none_or(|m| !Self::editable(m)) {
+            self.select(id);
+            return;
+        }
+        if !self.marks().iter().any(|m| field(m, "id") == id && Self::editable(m)) {
+            return;
+        }
+        let mut ids = Vec::new();
+        if range {
+            let index = |key: &str| self.marks().iter().position(|m| field(m, "id") == key).unwrap_or_default();
+            let (a, b) = (index(&self.selected), index(id));
+            for (i, m) in self.marks().iter().enumerate() {
+                let key = field(m, "id");
+                if key != id && Self::editable(m) && ((a.min(b)..=a.max(b)).contains(&i) || toggle && self.includes(key)) {
+                    ids.push(key.to_owned());
+                }
+            }
+            ids.push(id.into());
+        } else {
+            ids.extend(self.members().map(|m| field(m, "id")).filter(|&key| key != id).map(str::to_owned));
+            if !self.includes(id) {
+                ids.push(id.into());
+            }
+        }
+        self.select_marks(ids);
+    }
+    fn for_selection(&self, mut request: Value) -> Value {
+        if self.multiple() {
+            request["mark_ids"] = self.members().map(|m| m["id"].clone()).collect();
+        } else {
+            request["mark_id"] = json!(self.selected);
+        }
+        request
+    }
+    fn can_order(&self, up: bool) -> bool {
+        self.marks().windows(2).any(|pair| self.includes(field(&pair[0], "id")) == up && self.includes(field(&pair[1], "id")) != up)
+    }
+    fn reconcile_selection(&mut self) {
+        if !self.multiple() {
+            return;
+        }
+        let mut ids: Vec<String> = self.members().filter(|m| Self::editable(m)).map(|m| field(m, "id").to_owned()).collect();
+        if ids.len() == self.others.len() + 1 {
+            return;
+        }
+        if !ids.iter().any(|id| id == &self.selected) {
+            self.selected = ids.pop().unwrap_or_default();
+        }
+        self.others = ids.into_iter().filter(|id| id != &self.selected).collect();
     }
     fn edit_field(&mut self, key: &'static str, draft: Option<Value>, text: &str, tx: &mut Tx) {
         self.number = None;
@@ -617,7 +692,9 @@ impl Editor {
         }
         self.review = self.review.at_reply(reply);
         self.doc = reply["edit"].clone();
+        self.reconcile_selection();
         self.label_sizes = reply["label_sizes"].clone();
+        self.step_labels = reply["step_labels"].clone();
         self.revision = reply["revision"].as_u64();
         self.directory = directory;
         self.image_version = field(reply, "image_version").into();
@@ -669,7 +746,11 @@ impl Window {
     pub fn open_editor(&mut self) {
         let generation = self.editor_generation();
         let active = self.editor_generation.clone();
-        let id = line::editor_target().unwrap_or_else(|| self.library.picture().map_or("latest", |v| field(v, "id")).to_owned());
+        let id = self
+            .initial_editor
+            .take()
+            .or_else(line::editor_target)
+            .unwrap_or_else(|| self.library.picture().map_or("latest", |v| field(v, "id")).to_owned());
         if let Some(meta) = self.library.picture().filter(|v| field(v, "id") == id) {
             self.editor.name = caption(library::name(meta));
             self.editor.poster_size = [n(meta, "w").max(1.), n(meta, "h").max(1.)];
@@ -751,7 +832,13 @@ impl Window {
         }
         let command = field(&action, "ask");
         let writing = text.is_some();
-        let target = field(&action, "mark_id");
+        let targets = action["mark_id"]
+            .as_str()
+            .into_iter()
+            .chain(line::items(&action, "mark_ids").iter().filter_map(Value::as_str))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let copies = if command == "edit.duplicate" { targets.len() } else { 1 };
         let add = matches!(command, "edit.add" | "edit.duplicate");
         let series = (command == "edit.add" && self.editor.repeating() && kind(&action["mark"]) == self.editor.tool).then_some(self.editor.tool);
         let drawing = series.is_some() || command == "edit.add" && matches!(kind(&action["mark"]), "pen" | "marker");
@@ -760,14 +847,16 @@ impl Window {
         let preview = !drawing && matches!(command, "edit.add" | "edit.set" | "edit.move");
         let ordered = match command {
             "edit.add" => kind(&action["mark"]) != "cut" && action["mark"]["on"].is_null() && action["mark"]["path"].is_null(),
-            "edit.move" | "edit.duplicate" | "edit.remove" | "edit.order" | "edit.set" => !target.is_empty() && action["mark"]["path"].is_null(),
+            "edit.move" | "edit.duplicate" | "edit.remove" | "edit.order" | "edit.align" | "edit.set" => {
+                !targets.is_empty() && action["mark"]["path"].is_null()
+            }
             _ => history,
         };
         let previous = self.editor.edits.back().filter(|_| ordered).map(|item| item.saved.clone());
         let submitted = ordered.then(|| {
             let saved = Arc::new(OnceLock::new());
             let mark = if drawing { action["mark"].clone() } else { Value::Null };
-            self.editor.edits.push_back(PendingEdit { command: command.into(), target: target.into(), mark, preview, writing, saved: saved.clone() });
+            self.editor.edits.push_back(PendingEdit { command: command.into(), targets, mark, preview, writing, saved: saved.clone() });
             self.editor.update_history();
             saved
         });
@@ -924,8 +1013,8 @@ impl Window {
                         e.selected.clear();
                     }
                 } else if add {
-                    let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
-                    e.select(&new);
+                    let new = e.marks().iter().rev().take(copies).rev().map(|m| field(m, "id").to_owned()).collect();
+                    e.select_marks(new);
                 } else if crop || e.current().is_none() {
                     e.select("")
                 }
@@ -1001,16 +1090,17 @@ impl Window {
 
     fn patch_mark(&mut self, changes: Value) {
         let e = &mut self.editor;
-        if (e.repeating()
-            || changes["color"].is_string()
-            || changes["width"].is_number()
-            || changes["size"].is_number()
-            || changes["zoom"].is_number())
+        if !e.multiple()
+            && (e.repeating()
+                || changes["color"].is_string()
+                || changes["width"].is_number()
+                || changes["size"].is_number()
+                || changes["zoom"].is_number())
             && let Some(m) = e.style()
         {
             e.pending_mark = Some(preview(m, changes.clone()));
         }
-        self.edit(json!({"ask":"edit.set","mark_id":self.editor.selected,"mark":changes}))
+        self.edit(self.editor.for_selection(json!({"ask":"edit.set","mark":changes})))
     }
     fn choose(&mut self, tool: &'static str, tx: &mut Tx) {
         if !self.finish_text() {
@@ -1290,7 +1380,7 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
             for _ in 0..s.editor.turns {
                 (dx, dy) = (dy, -dx);
             }
-            s.edit(json!({"ask":"edit.move","mark_id":s.editor.selected,"dx":dx,"dy":dy}))
+            s.edit(s.editor.for_selection(json!({"ask":"edit.move","dx":dx,"dy":dy})))
         }
         _ => return false,
     }

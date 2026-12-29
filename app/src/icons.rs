@@ -72,6 +72,14 @@ icons! {
 
 icons! {
     "line":
+    ALIGN_LEFT "align-left",
+    ALIGN_CENTER_X "align-center-x",
+    ALIGN_RIGHT "align-right",
+    ALIGN_TOP "align-top",
+    ALIGN_CENTER_Y "align-center-y",
+    ALIGN_BOTTOM "align-bottom",
+    SPACE_X "space-x",
+    SPACE_Y "space-y",
     SEARCH "search",
     INFO "info",
     X "x",

@@ -35,71 +35,233 @@ priv fn fields_from(v: std.json.Value, field_name: str) -> Map<str, std.json.Val
     }
 }
 
-priv fn mark_index(doc: EditDocument, id: str) -> u64 fails { EditError } {
-    for i in 0..doc.marks.len() {
-        if mark_text(doc.marks[i], "id") == id { return i }
+priv fn edit_targets(input: std.json.Value) -> (Vec<str>, Set<str>) fails { EditError } {
+    let list = input.get("mark_ids") ?? .Null
+    let single = input.get("mark_id") ?? .Null
+    if !single.is_null() && !list.is_null() { fail EditError { message: "Give mark_id or mark_ids once." } }
+    let keys: Vec<str> = if list.is_null() { [single.as_str() ?? ""] } else { std.json.decode<Vec<str>>(list.encode()) ?? [] }
+    if keys.is_empty() || keys.len() > 2000 { fail EditError { message: "Choose between 1 and 2000 marks." } }
+    let ids: Set<str> = Set.new()
+    for id in keys {
+        let _ = mark_number(id)?
+        if !ids.insert(id.clone()) { fail EditError { message: "Choose $id only once." } }
     }
-    fail EditError { code: "not-found", message: "No mark with id '$id'." }
+    (keys, ids)
 }
 
-priv fn change_one(mut doc: EditDocument, action: str, request: str) fails { EditError } {
-    let id = text(request, "mark_id")
-    let index = mark_index(doc, id)?
-    let m = doc.marks.remove(index) ?? Map.new()
-    let destination = index
-    let locked = (m.get("locked") ?? std.json.Value.Null).as_bool() ?? false
-    let patch = field(request, "mark")
-    if locked && !(action == "set" && patch.len() == 1 && (patch.get("locked") ?? std.json.Value.Null).as_bool() == .Some(false)) {
-        fail EditError { code: "refused", message: "Unlock $id before changing it." }
+priv fn order_marks(mut doc: EditDocument, ids: Set<str>, to: std.json.Value) fails { EditError } {
+    let last = doc.marks.len() - ids.len()
+    let direction = to.as_str() ?? ""
+    let one = direction == "up" || direction == "down"
+    let position = match direction {
+        "front" | "top" => last,
+        "back" | "bottom" | "up" | "down" => 0u64,
+        _ => to.as_u64() ?? (last + 1),
     }
-    match action {
-        "remove" => return,
-        "set" => {
-            let fields = fields_from(patch, "set")?
-            if fields.contains("id") || fields.contains("kind") { fail EditError { message: "A mark keeps its id and kind." } }
-            for key in fields.keys_view() {
-                let v = fields.get(key) ?? std.json.Value.Null
-                m.insert(key.clone(), v)
-            }
+    if position > last { fail EditError { message: "Use a layer index from 0 to $last, front, back, up or down." } }
+    let group: Vec<Map<str, std.json.Value>> = []
+    let before: Vec<Map<str, std.json.Value>> = []
+    let after: Vec<Map<str, std.json.Value>> = []
+    if direction != "down" { doc.marks.reverse() }
+    while !doc.marks.is_empty() {
+        let mark = doc.marks.pop() ?? Map.new()
+        if ids.contains(mark_text(mark, "id")) {
+            group.push(move mark)
+        } else if one {
+            before.push(move mark)
+            if !group.is_empty() { before.append_move(std.mem.take(mut group)) }
+        } else if before.len() < position {
+            before.push(move mark)
+        } else {
+            after.push(move mark)
         }
-        "duplicate" => {
-            let copy = m.clone()
-            let _ = copy.remove("id")
-            if !copy.contains("drawing") { copy.insert("drawing", std.json.Value.from_u64(1)) }
-            if mark_text(copy, "kind") != "cut" { shift_mark(mut copy, 12.0, 12.0) }
-            doc.marks.insert(index, m) catch { NotFound {} => fail EditError { message: "Invalid layer index." } }
-            doc.marks.push(copy)
-            return
-        }
-        "move" => {
-            let dx = field(request, "dx")
-            let dy = field(request, "dy")
-            if !coordinate(dx) || !coordinate(dy) { fail EditError { message: "Give move a finite dx and dy within 1000000 pixels." } }
-            shift_mark(mut m, dx.as_f64() ?? 0.0, dy.as_f64() ?? 0.0)
-        }
-        "order" => {
-            let to = field(request, "index")
-            let last = doc.marks.len()
-            destination = match to.as_str() ?? "" {
-                "front" | "top" => last,
-                "back" | "bottom" => 0,
-                "up" => std.num.min(last, index + 1),
-                "down" => if index == 0 { 0 } else { index - 1 },
-                _ => to.as_u64() ?? (last + 1),
-            }
-            if destination > last { fail EditError { message: "Use a layer index from 0 to $last, front, back, up or down." } }
-        }
-        _ => fail EditError { message: "Unknown edit action $action." },
     }
-    doc.marks.insert(destination, m) catch { NotFound {} => fail EditError { message: "Invalid layer index." } }
+    before.append_move(move group)
+    before.append_move(move after)
+    if direction == "down" { before.reverse() }
+    doc.marks = move before
 }
 
-pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str, request: str) fails { EditError } {
+@derive(Copy)
+priv struct StepDisc { center: MarkPoint, radius: f64 }
+
+priv fn step_discs(marks: Vec<Map<str, std.json.Value>>) -> Vec<StepDisc> {
+    let discs: Vec<StepDisc> = []
+    for mark in marks {
+        if mark_text(mark, "kind") != "step" || ((mark.get("hidden") ?? .Null).as_bool() ?? false) { continue }
+        let p = MarkPoint { x: number(mark, "x"), y: number(mark, "y") }
+        discs.push(StepDisc { center: p, radius: number(mark, "size") / 2.0 })
+    }
+    discs
+}
+
+priv fn duplicate_offsets(bounds: MarkBox, step: f64, group: bool) -> Vec<MarkPoint> {
+    let width = if group { std.num.max(step, (bounds.right - bounds.left).ceil()) } else { step }
+    let height = if group { std.num.max(step, (bounds.bottom - bounds.top).ceil()) } else { step }
+    let offsets: Vec<MarkPoint> = []
+    if group {
+        for pitch in [1.0f64, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0] {
+            offsets.push(if width >= height { MarkPoint { x: 0.0, y: height * pitch } } else { MarkPoint { x: width * pitch, y: 0.0 } })
+        }
+    }
+    for (x, y) in [(0.0f64, height), (width, 0.0f64), (0.0f64, -height), (-width, 0.0f64), (width, height), (-width, height), (width, -height), (-width, -height)] {
+        if group && ((width >= height && x == 0.0) || (width < height && y == 0.0)) { continue }
+        offsets.push(MarkPoint { x, y })
+    }
+    offsets
+}
+
+priv fn step_fits(outlines: Vec<CropOutline>, box: MarkBox) -> bool {
+    for outline in outlines {
+        if !contains(outline.area, box) { return false }
+        if outline.points.is_empty() {
+            let area = outline.area
+            let rx = (area.right - area.left) / 2.0
+            let ry = (area.bottom - area.top) / 2.0
+            let x = std.num.max(area.left + rx - box.left, box.right - area.left - rx) / rx
+            let y = std.num.max(area.top + ry - box.top, box.bottom - area.top - ry) / ry
+            if x * x + y * y > 1.0 { return false }
+        } else {
+            if !outline_intersects(outline, box) { return false }
+            let from = outline.points[outline.points.len() - 1]
+            for to in outline.points {
+                if crossing(from, to, box) > 0.0 { return false }
+                from = to
+            }
+        }
+    }
+    true
+}
+
+priv fn duplicate_shift(doc: EditDocument, copies: Vec<Map<str, std.json.Value>>, area: Option<PickBox>) -> MarkPoint fails { EditError } {
+    let usual = MarkPoint { x: 12.0, y: 12.0 }
+    let .Some(view) = area else { return usual }
+    let moving = step_discs(copies)
+    if moving.is_empty() { return usual }
+    let occupied = step_discs(doc.marks)
+    let frame = placement_word(view)
+    let place = Placement { frame, limit: frame, unit: 0.0, span: 0.0, words: [] }
+    for mark in copies { reserve_mark(mut place, mark) }
+    let bounds = place.ink[0]
+    for i in 1..place.ink.len() { bounds = placement_union(bounds, place.ink[i]) }
+    let size = 0.0f64
+    for disc in moving { size = std.num.max(size, disc.radius * 2.0) }
+    let step = (size + std.num.max(4.0, size / 4.0)).ceil()
+    let masks = crop_outlines(doc)
+    let corners = perspective_corners(doc)
+    let best: Option<MarkPoint> = .None
+    let best_gap: f64 = -1.0e12
+    for candidate in duplicate_offsets(bounds, step, copies.len() > 1) {
+        let delta = MarkPoint {
+            x: std.num.clamp(candidate.x, std.num.min(0.0, frame.left - bounds.left), std.num.max(0.0, frame.right - bounds.right)),
+            y: std.num.clamp(candidate.y, std.num.min(0.0, frame.top - bounds.top), std.num.max(0.0, frame.bottom - bounds.bottom)),
+        }
+        if delta.x == 0.0 && delta.y == 0.0 { continue }
+        let gap = step
+        for disc in moving {
+            let p = MarkPoint { x: disc.center.x + delta.x, y: disc.center.y + delta.y }
+            let box = margin(segment_box(p, p), disc.radius)
+            if !contains(frame, box) || !perspective_contains(corners, box) || !step_fits(masks, box) {
+                gap = -1.0e12
+                break
+            }
+            for other in occupied {
+                gap = std.num.min(gap, length(p, other.center) - disc.radius - other.radius)
+                if gap < 0.0 && gap <= best_gap { break }
+            }
+            if gap < 0.0 && gap <= best_gap { break }
+        }
+        if gap >= 0.0 && delta.x == candidate.x && delta.y == candidate.y { return delta }
+        if gap > best_gap {
+            best_gap = gap
+            best = .Some(delta)
+        }
+    }
+    let .Some(delta) = best else { fail EditError { code: "conflict", message: "Make room for another step inside the picture." } }
+    delta
+}
+
+priv fn change_marks(mut doc: EditDocument, action: str, request: str, area: Option<PickBox>, labels: str) fails { EditError } {
+    let (keys, ids) = edit_targets(parse_json(request))?
+    let dx = field(request, "dx")
+    let dy = field(request, "dy")
+    if action == "move" && (!coordinate(dx) || !coordinate(dy)) {
+        fail EditError { message: "Give move a finite dx and dy within 1000000 pixels." }
+    }
+    let fields = if action == "set" { fields_from(field(request, "mark"), "set")? } else { Map.new<str, std.json.Value>() }
+    if fields.contains("id") || fields.contains("kind") { fail EditError { message: "A mark keeps its id and kind." } }
+    if fields.contains("path") && !field(request, "mark_ids").is_null() { fail EditError { message: "Use mark_id to change a picture path." } }
+    let unlock = fields.len() == 1 && (fields.get("locked") ?? std.json.Value.Null).as_bool() == .Some(false)
+    let found: u64 = 0
+    let copies: Vec<Map<str, std.json.Value>> = []
+    for m in mut doc.marks {
+        let id = mark_text(m, "id")
+        if !ids.contains(id) { continue }
+        if !unlock && ((m.get("locked") ?? .Null).as_bool() ?? false) {
+            fail EditError { code: "refused", message: "Unlock $id before changing it." }
+        }
+        if ids.len() > 1 && ((m.get("hidden") ?? .Null).as_bool() ?? false) {
+            fail EditError { code: "refused", message: "Show $id before changing it with other marks." }
+        }
+        found += 1
+        match action {
+            "set" => {
+                for key in fields.keys_view() { m.insert(key.clone(), fields.get(key) ?? .Null) }
+            }
+            "duplicate" => {
+                let copy = m.clone()
+                let _ = copy.remove("id")
+                if mark_text(copy, "kind") == "step" { let _ = copy.remove("n") }
+                if !copy.contains("drawing") { copy.insert("drawing", std.json.Value.from_u64(1)) }
+                copies.push(move copy)
+            }
+            "move" => shift_mark(mut m, dx.as_f64() ?? 0.0, dy.as_f64() ?? 0.0),
+            _ => {}
+        }
+    }
+    if found != ids.len() {
+        let present: Set<str> = Set.new()
+        for m in doc.marks { let _ = present.insert(mark_text(m, "id")) }
+        for id in keys {
+            if !present.contains(id) {
+                fail EditError { code: "not-found", message: "No mark with id '$id'." }
+            }
+        }
+    }
+    if action == "duplicate" {
+        let delta = duplicate_shift(doc, copies, area)?
+        for copy in mut copies {
+            if mark_text(copy, "kind") != "cut" { shift_mark(mut copy, delta.x, delta.y) }
+        }
+        doc.marks.append_move(move copies)
+    }
+    if action == "align" { align_marks(mut doc, ids, text(request, "alignment"), parse_json(labels))? }
+    if action == "order" { order_marks(mut doc, ids, field(request, "index"))? }
+    if action == "remove" { doc.marks = doc.marks.filter { m => !ids.contains(mark_text(m, "id")) } }
+}
+
+priv fn continue_steps(mut m: Map<str, std.json.Value>, doc: EditDocument) {
+    if mark_text(m, "kind") != "step" || m.contains("style") || m.contains("n") { return }
+    let highest = 0u64
+    let style = ""
+    for prior in doc.marks {
+        if mark_text(prior, "kind") != "step" { continue }
+        let number = (prior.get("n") ?? .Null).as_u64() ?? 0
+        if number >= highest {
+            highest = number
+            style = mark_text(prior, "style")
+        }
+    }
+    if !style.is_empty() { m.insert("style", .Str { value: style }) }
+}
+
+pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str, request: str, area: Option<PickBox> = .None, labels: str = "{}") fails { EditError } {
     let preserve_alpha = doc.preserve_alpha
     match action {
         "add" => {
             let m = fields_from(field(request, "mark"), "add")?
             if m.contains("id") { fail EditError { message: "Leave id out when adding a mark." } }
+            continue_steps(mut m, doc)
             doc.marks.push(m)
         }
         "apply" => {
@@ -147,7 +309,7 @@ pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str,
             }
             doc.marks.clear()
         }
-        "duplicate" | "move" | "set" | "remove" | "order" => change_one(mut doc, action, request)?,
+        "duplicate" | "move" | "set" | "remove" | "order" | "align" => change_marks(mut doc, action, request, area, labels)?,
         _ => fail EditError { message: "Unknown edit action $action." },
     }
     if action != "undo" && action != "redo" && doc.preserve_alpha.is_none() { doc.preserve_alpha = preserve_alpha }

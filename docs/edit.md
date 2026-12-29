@@ -248,6 +248,37 @@ Choose Default, Sharing, Editing or Archiving with `video-purpose-default`, `vid
 
 ## Picture editor
 
+### Select and arrange marks
+
+With Select active, drag from empty space around the marks you want. When zoomed in, hold Shift to drag a selection box. Shift-drag adds marks. Command-click a mark or layer to toggle it. Shift-click a layer for a range. Command-A selects every visible, unlocked mark. You can reach a callout through the empty corner of an ellipse. A painted edge or tip takes priority over a hollow interior.
+
+Drag a selected mark to move the group. Hold Option to ignore guides. Arrow keys nudge the selection one pixel, or ten with Shift. Use **Align horizontal centers** to put step numbers in a column and **Space centers evenly down** to spread three or more between the first and last. The controls follow the view when rotated. Commands use the original picture axes.
+
+```sh
+shatter edit latest align m1,m2,m3 center-x --dry-run --json
+shatter edit latest align m1,m2,m3 center-x
+shatter edit latest align m1,m2,m3 space-y
+shatter edit latest move m1,m4 24 -10
+shatter edit latest duplicate m1,m4
+shatter edit latest undo
+```
+
+Move, set, remove, duplicate and order accept comma-separated IDs. A request uses `"mark_ids":["m1","m4"]` in place of `"mark_id":"m1"`. Align uses `"ask":"edit.align"`, `mark_ids` and `alignment`. Choose `left`, `center-x`, `right`, `top`, `center-y`, `bottom`, `space-x` or `space-y`. Aligning a label leaves its pointer on the original target. Aligning a magnifier moves the lens and keeps the same source. Leave cut layers out of the alignment. A hidden, locked or missing mark stops a group move before any change is saved.
+
+Each command creates at most one undo entry. Reordering keeps the selected marks in their original order. Duplicating steps continues from the highest number, even after the layers move. Select a step and use **Number** to set its value. Choose digits, uppercase or lowercase letters, or uppercase or lowercase Roman numerals. A new step continues from the highest numbered step in its style. `edit latest show` includes the displayed labels in `step_labels`.
+
+To select by ID, click the layer count, type `1,3,5` and press Return. To drive the same controls offscreen, target a capture with the marks in this example. These steps change the saved edit.
+
+```sh
+shatter shot arranged.png --page editor --id latest --tree \
+  --do 'press layer-m1' --do 'press --shift layer-m3' \
+  --do 'press align-center-x' --do 'press align-space-y'
+```
+
+Use `window scroll 200 layer-list` to scroll the layer list separately. Put `--command`, `--shift`, `--option` or `--control` before a press, drag, trace, click or double-click target to hold modifiers just for that gesture.
+
+### Draw and edit
+
 Draw with Pen, Marker or Freeform from the first press through release. Returning to the starting point keeps the loop. A new stroke can start over a previous one. Choose Select to move a mark. Shatter keeps long strokes within 4,096 points by thinning earlier points as the stroke grows.
 
 Text and Callout preview the pending words on the picture. Return, changing tools, switching pages and copying the picture finish a label. Escape discards the draft. Choosing another layer commits the change first. Each label is one edit. When text is selected in the field, Command–C copies that selection.

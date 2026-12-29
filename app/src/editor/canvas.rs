@@ -4,6 +4,8 @@ use rune::{Color, Drag, Phase, Shape, canvas, el};
 pub enum Operation {
     Draw,
     Move(Value),
+    Group { bounds: Bounds, ids: Vec<String>, integral: bool },
+    Marquee { items: Vec<(String, Bounds)>, extend: bool },
     Resize(Value, usize, Point),
     Pan(Point),
     Words,
@@ -65,7 +67,14 @@ fn snap(e: &Editor, f: Frame, source: Bounds, skip: &str) -> (Point, [Option<f32
     let mut shift = [0.; 2];
     let mut distance = [4. / f.scale; 2];
     let anchors = |b: Bounds, i: usize| [b.0[i], (b.0[i] + b.1[i]) / 2., b.1[i]];
-    let others = e.marks().iter().filter(|m| m["hidden"] != true && field(m, "id") != skip).map(|m| f.snap_bounds(e, m));
+    let others = e
+        .marks()
+        .iter()
+        .filter(|m| {
+            let id = field(m, "id");
+            m["hidden"] != true && id != skip && (skip.is_empty() || !e.multiple() || !e.includes(id))
+        })
+        .map(|m| f.snap_bounds(e, m));
     for target in std::iter::once(f.crop).chain(others) {
         for i in 0..2 {
             for to in anchors(target, i) {
@@ -184,12 +193,18 @@ fn targets(m: &Value, frame: Frame, b: Bounds) -> Vec<Point> {
     targets
 }
 
+pub(super) fn mark_at(e: &Editor, p: Point, frame: Frame) -> Option<&Value> {
+    let find = |margin| e.marks().iter().rev().find(|m| hit(m, p, margin, frame.bounds(e, m)));
+    find(0.).or_else(|| find(5. / frame.scale)).or_else(|| e.marks().iter().rev().find(|m| fallback_hit(m, p, 0., frame.bounds(e, m))))
+}
+
 fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Option<Operation> {
     if tx.button() == rune::PointerButton::Middle {
         return Some(Operation::Pan(frame.clamp_pan(e.pan)));
     }
     let picture = Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]);
-    let handle = if e.tool == "select" || e.repeating() {
+    let extend = d.press_mods().cmd || d.press_mods().shift;
+    let handle = if e.tool == "select" && !e.multiple() && !extend || e.repeating() {
         e.current().filter(|m| m["locked"] != true && m["hidden"] != true).and_then(|m| {
             let b = frame.bounds(e, m);
             targets(m, frame, b)
@@ -222,25 +237,44 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
     }
     match e.tool {
         "select" => {
-            if !picture.contains([d.x, d.y], 5.) {
-                e.selected.clear();
-                return (e.view_zoom() > e.fit_zoom(frame.viewport)).then(|| Operation::Pan(frame.clamp_pan(e.pan)));
-            }
-            let found = e.marks().iter().rev().find(|m| hit(m, p, 5. / frame.scale, frame.bounds(e, m))).cloned();
+            let inside = picture.contains([d.x, d.y], 5.);
+            let found = inside.then(|| mark_at(e, p, frame)).flatten().cloned();
             tx.scroll_to_instant("inspector", 0., 0.);
-            e.selected = found.as_ref().map(|m| field(m, "id").to_owned()).unwrap_or_default();
             if let Some(m) = found {
-                inspector::reveal(e, tx);
+                let id = field(&m, "id");
+                if extend {
+                    e.pick_layer(id, false, true);
+                    if !e.selected.is_empty() {
+                        inspector::reveal(e, tx);
+                    }
+                    return None;
+                }
                 if d.clicks >= 2 && matches!(kind(&m), "emoji" | "text" | "callout") {
+                    e.select(id);
                     e.edit_field("text", None, field(&m, "text"), tx);
                     return None;
                 }
-                Some(Operation::Move(m))
-            } else if e.view_zoom() > e.fit_zoom(frame.viewport) {
-                Some(Operation::Pan(frame.clamp_pan(e.pan)))
-            } else {
-                None
+                if e.multiple() && e.includes(id) {
+                    let bounds = Bounds::enclosing(e.members().flat_map(|m| selection_bounds(m, frame.bounds(e, m)).corners()));
+                    let ids = e.members().map(|m| field(m, "id").to_owned()).collect();
+                    let integral = e.members().any(|m| kind(m) == "cut");
+                    return Some(Operation::Group { bounds, ids, integral });
+                }
+                e.select(id);
+                inspector::reveal(e, tx);
+                return Some(Operation::Move(m));
             }
+            if e.view_zoom() > e.fit_zoom(frame.viewport) && !extend {
+                e.select("");
+                return Some(Operation::Pan(frame.clamp_pan(e.pan)));
+            }
+            let items = e
+                .marks()
+                .iter()
+                .filter(|m| Editor::editable(m))
+                .map(|m| (field(m, "id").to_owned(), selection_bounds(m, frame.bounds(e, m))))
+                .collect();
+            Some(Operation::Marquee { items, extend })
         }
         "words" => Some(Operation::Words),
         "hand" => Some(Operation::Pan(frame.clamp_pan(e.pan))),
@@ -310,10 +344,12 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
                 let translate = |q: Point| std::array::from_fn(|i| q[i] + delta[i]);
                 Some((Bounds(translate(a), translate(b)), field(m, "id")))
             }
-            Operation::Resize(m, _, _) if kind(m) != "cut" => Some((Bounds(p, p), field(m, "id"))),
-            Operation::Draw if e.snap_drawing() => {
-                Some((Bounds(p, p), ""))
+            Operation::Group { bounds, .. } => {
+                let translate = |q: Point| std::array::from_fn(|i| q[i] + delta[i]);
+                Some((Bounds(translate(bounds.0), translate(bounds.1)), e.selected.as_str()))
             }
+            Operation::Resize(m, _, _) if kind(m) != "cut" => Some((Bounds(p, p), field(m, "id"))),
+            Operation::Draw if e.snap_drawing() => Some((Bounds(p, p), "")),
             _ => None,
         };
         if let Some((source, skip)) = target {
@@ -328,12 +364,30 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
     if matches!(g.op, Operation::Draw) && e.tool == "crop" {
         p = frame.crop_point(p, e.source_size);
     }
-    g.end = p;
-    if matches!(&g.op,Operation::Move(m) if kind(m)=="cut") {
-        delta = delta.map(f32::round)
+    if matches!(&g.op,Operation::Move(m) if kind(m)=="cut") || matches!(g.op, Operation::Group { integral: true, .. }) {
+        delta = delta.map(f32::round);
+        p = std::array::from_fn(|i| g.start[i] + delta[i]);
     }
+    g.end = p;
     g.mark = match &g.op {
         Operation::Move(m) => shift(m, delta),
+        Operation::Group { .. } => Value::Null,
+        Operation::Marquee { items, extend } => {
+            if release.is_some() {
+                let area = Bounds(g.start, p);
+                let ids = items
+                    .iter()
+                    .filter(|(id, b)| *extend && e.includes(id) || moved && enclosed(area, *b, frame.scale))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                e.select_marks(ids);
+                if !e.selected.is_empty() {
+                    inspector::reveal(e, tx);
+                }
+                return;
+            }
+            Value::Null
+        }
         Operation::Resize(m, i, _) => preview(m, resize(m, frame.bounds(e, m), *i, p)),
         Operation::Draw => {
             if e.tracing() {
@@ -383,14 +437,29 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
         e.drag = Some(g);
         return;
     }
+    if moved && let Operation::Group { ids, .. } = &g.op {
+        if ids.len() != e.others.len() + 1
+            || ids.iter().any(|id| !e.includes(id))
+            || e.edits.iter().any(|edit| match edit.command.as_str() {
+                "edit.undo" | "edit.redo" => true,
+                "edit.remove" => edit.targets.iter().any(|id| e.includes(id)),
+                _ => false,
+            })
+        {
+            s.fail("The selection changed. Drag it again.".into());
+            return;
+        }
+        s.edit(json!({"ask":"edit.move","mark_ids":ids,"dx":delta[0],"dy":delta[1]}));
+        return;
+    }
     if moved && let Operation::Move(m) | Operation::Resize(m, ..) = &g.op {
         let id = field(m, "id");
         let absolute = matches!(g.op, Operation::Resize(..));
         if e.current().is_none_or(|current| field(current, "id") != id || absolute && current != m)
             || e.edits.iter().any(|edit| match edit.command.as_str() {
                 "edit.undo" | "edit.redo" => true,
-                "edit.remove" => edit.target == id,
-                "edit.move" | "edit.set" => absolute && edit.target == id,
+                "edit.remove" => edit.targets.iter().any(|target| target == id),
+                "edit.move" | "edit.align" | "edit.set" => absolute && edit.targets.iter().any(|target| target == id),
                 _ => false,
             })
         {
@@ -515,7 +584,7 @@ fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
         .unwrap()
     });
     let width = (n(m, "width") * f.scale).max(1.5);
-    let [x, y, w, h] = b.rect();
+    let w = b.rect()[2];
     if m["points"].is_array() {
         let path = outline(kind(m), points(m).into_iter().map(map).collect());
         if path.len() > 1 {
@@ -542,25 +611,7 @@ fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
             }
             shape
         }
-        "triangle" | "polygon" | "star" => {
-            let star = kind(m) == "star";
-            let sides = match kind(m) {
-                "triangle" => 3,
-                "polygon" => m["sides"].as_u64().unwrap_or(6),
-                _ => m["sides"].as_u64().unwrap_or(5) * 2,
-            };
-            shape.stroke(
-                (0..=sides)
-                    .map(|i| {
-                        let r = if star && i % 2 == 1 { 0.45 } else { 1. };
-                        let a = std::f32::consts::TAU * i as f32 / sides as f32;
-                        map([x + w * (1. + r * a.sin()) / 2., y + h * (1. - r * a.cos()) / 2.])
-                    })
-                    .collect::<Vec<_>>(),
-                width,
-                color,
-            )
-        }
+        "triangle" | "polygon" | "star" => shape.stroke(polygon_outline(m, b).into_iter().map(map).collect::<Vec<_>>(), width, color),
         "ellipse" => shape.stroke(oval(b.rect(), map), width, color),
         "step" if m["id"].is_null() => {
             let [cx, cy] = map(b.center());
@@ -577,6 +628,17 @@ fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
             shape.fill([a, b, c, d], k.focus.alpha(0.08)).stroke([a, b, c, d, a], 1.5, k.focus)
         }
     }
+}
+
+fn enclosed(area: Bounds, b: Bounds, scale: f32) -> bool {
+    let gap = 1.5 / scale;
+    area.contains(b.0, gap) && area.contains(b.1, gap)
+}
+
+fn selection_box(shape: Shape, b: Bounds, f: Frame, k: Look) -> Shape {
+    let [a, b, c, d] = b.corners().map(|p| f.map(p));
+    let outline = [a, b, c, d, a];
+    shape.stroke(outline, 2.5, Color::WHITE.alpha(0.85)).stroke(outline, 1., k.focus)
 }
 
 fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
@@ -655,6 +717,32 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
         }
     }
     if e.drag.as_ref().is_some_and(|g| matches!(g.op, Operation::Draw)) {
+        return shape;
+    }
+    if let Some(g) = &e.drag
+        && let Operation::Marquee { items, extend } = &g.op
+    {
+        let area = Bounds(g.start, g.end);
+        for (id, b) in items {
+            if *extend && e.includes(id) || enclosed(area, *b, f.scale) {
+                shape = selection_box(shape, *b, f, k);
+            }
+        }
+        let r = Bounds(f.map(g.start), f.map(g.end));
+        return selection_box(shape.rect(r.rect(), k.focus.alpha(0.10)), area, f, k);
+    }
+    if e.multiple() {
+        let drag = e.drag.as_ref().filter(|g| matches!(g.op, Operation::Group { .. }));
+        let delta: Point = drag.map_or([0., 0.], |g| std::array::from_fn(|i| g.end[i] - g.start[i]));
+        let translate = |q: Point| std::array::from_fn(|i| q[i] + delta[i]);
+        for m in e.members() {
+            let b = f.bounds(e, m);
+            if drag.is_some() && e.others.len() < 32 {
+                shape = stroke(shape, &shift(m, delta), Bounds(translate(b.0), translate(b.1)), f, k);
+            }
+            let b = selection_bounds(m, b);
+            shape = selection_box(shape, Bounds(translate(b.0), translate(b.1)), f, k);
+        }
         return shape;
     }
     let selected = live.or_else(|| e.current().map(|m| (m, f.bounds(e, m))));

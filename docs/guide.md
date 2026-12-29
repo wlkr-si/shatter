@@ -28,6 +28,8 @@ For an irregular shape, press **F** before dragging. Trace the outline and let g
 
 ![Freehand selection around three bars in the example chart](pictures/freehand.png)
 
+Hold **Command** as you release to adjust the outline. Drag inside to move it or pull a white handle to resize it. **Control** and the arrow keys adjust the lower right. **Option** and the arrow keys adjust the upper left. Hold **Shift** for ten points at a time. Press **Delete** during a drag to cancel that change. If the toolbar is in the way, press **Backslash** to hide or show it.
+
 To capture two parts of the screen, hold **Command** as you finish the first. Press **+** and draw the second. Press **J** to keep the areas together with transparent gaps, or **K** to make separate pictures. Press **Return** to finish.
 
 Press **L** in the next selection to bring the areas back for adjustment. **Capture Last Area** repeats a single or joined selection, including its solid covers and pixelation. Use **L** for separate pictures. Check the covers before sharing if the content moved.
@@ -96,7 +98,13 @@ Open a capture in the editor and choose a tool. Hover to see its shortcut. **Sha
 
 ![Editor with an arrow, step and highlighter on the example chat](pictures/editor.webp)
 
-Arrow and Step stay active for as many marks as you need. Press **Escape** to go back to Select. **Command–C** copies the finished picture.
+Arrow and Step stay active for as many marks as you need. Select a step to change its number or switch to letters or Roman numerals. **Command–D** makes a copy with the next number. Press **Escape** to go back to Select. **Command–C** copies the finished picture.
+
+To move a number and its arrow together, start in empty space and drag a box around both. **Command–click** adds or removes a mark. In **Layers**, **Shift–click** selects a range. **Command–A** selects all visible, unlocked marks. Drag any selected mark to move the group, or press the arrow keys to nudge it.
+
+To line up the three numbers below, select them, click **Align horizontal centers**, then **Space centers evenly down**. Each action takes one **Command–Z** to undo.
+
+![Three steps aligned with the switches in Sync preferences](pictures/align.webp)
 
 Choose **Text** or **Callout** and type. Check the words right on the picture. Press **Return** or pick the next tool to keep them. **Escape** cancels the draft. Use **Command–Z** to undo a whole label after placing it.
 
@@ -238,7 +246,7 @@ tools/dev down
 
 Use `tools/dev window show editor --id ID --json` to open a particular capture directly. Replace `ID` with a Library ID or `latest`. The reply includes the ID that opened.
 
-Check for `"offscreen":true` in `window show` or `window status`. For a single picture, use `shot result.png --page library` with either build. The installed app's `window show` opens a desktop window. Use `--front` only when you want to bring it forward.
+Check for `"offscreen":true` in `window show` or `window status`. For a picture of a particular edit, use `shot result.png --page editor --id ID`. If you navigate with `--do`, the reply gives the ID visible in the Editor at the end. It leaves the ID out on other pages. For the whole Library, use `shot result.png --page library` with either build. The installed app's `window show` opens a desktop window. Use `--front` only when you want to bring it forward.
 
 To try the selection tool without capturing your screen, use the sample dashboard. This traces a loop around the three tall bars near the right edge. The release creates the picture in the private Library.
 

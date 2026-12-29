@@ -40,6 +40,7 @@ struct Window {
     failure_key: String,
     library: library::Library,
     editor: editor::Editor,
+    initial_editor: Option<String>,
     editor_generation: Arc<AtomicU64>,
     movie: Option<video::Movie>,
     movie_error: Option<String>,
@@ -453,7 +454,12 @@ fn main() {
     rune::set_app_id("si.wlkr.shatter.window");
     tools::take_shot_args(&mut args);
     let mut page = None;
+    let mut capture = None;
     args.retain(|arg| {
+        if snapshot && let Some(id) = arg.strip_prefix("--shatter-capture=") {
+            capture = Some(id.to_owned());
+            return false;
+        }
         let Some(name) = arg.strip_prefix("--shatter-page=") else { return true };
         page = PAGES.into_iter().chain(["Tools"]).find(|p| p.eq_ignore_ascii_case(name));
         false
@@ -548,5 +554,12 @@ fn main() {
             }
         });
     }
-    app.init(move || Window::new(handle, page.unwrap_or("Library"), interactive)).run();
+    app.init(move || {
+        let mut window = Window::new(handle, page.unwrap_or("Library"), interactive);
+        if page == Some("Editor") {
+            window.initial_editor = capture;
+        }
+        window
+    })
+    .run();
 }

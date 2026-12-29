@@ -3,6 +3,7 @@ namespace shatter.cli
 priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { World } {
     let live = args[0] == "window"
     let verb = if live { args.get(1) ?? "status" } else { "shot" }
+    if verb == "double" { verb = "double-click" }
     let name = if live { "window.$verb" } else { "shot" }
     let request = "{\"ask\":${shatter.quote(name)},\"dry\":$dry}"
     if name == "window.film" {
@@ -19,11 +20,12 @@ priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { Wor
         match a {
             "--tree" if !live => { request = shatter.put(request, "tree", "true") }
             "--front" if name == "window.show" || name == "window.permission" => { request = shatter.put(request, "front", "true") }
-            "--id" if name == "window.show" => {
+            "--id" if name == "window.show" || !live => {
                 i += 1
                 if i == args.len() || !shatter.field(request, "id").is_null() { return usage("Give one capture ID or latest.") }
                 request = shatter.put_text(request, "id", args[i])
             }
+            "--command" | "--shift" | "--option" | "--control" if verb == "press" || verb == "click" || verb == "double-click" || verb == "drag" || verb == "trace" => words.push(a),
             "--replace" if verb == "shot" => { request = shatter.put(request, "replace", "true") }
             "--do" | "--page" | "--theme" | "--size" | "--scale" | "--pasteboard" | "--out" if !live || (verb == "shot" && a == "--out") => {
                 i += 1

@@ -613,10 +613,19 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   }
   if (h+16 > NSHeight(screen)) return @[];
   CGFloat x = Fit(floor(NSMidX(r)-w/2),w,NSMinX(screen)+8,NSMaxX(screen)-8);
-  CGFloat y = NSMaxY(r)+14;
-  if (!dock && NSMinY(r) < NSMinY(screen)+40 && y+34+h+8 <= NSMaxY(screen)) y += 34;
-  if (y+h+8 > NSMaxY(screen)) y = NSMinY(r)-h-14;
-  if (y < NSMinY(screen)+8) y = Fit(NSMaxY(r)-h-12,h,NSMinY(screen)+8,NSMaxY(screen)-8);
+  CGFloat top = NSMinY(screen)+8, bottom = NSMaxY(screen)-8-h;
+  CGFloat above = NSMinY(r)-h-top, below = bottom-NSMaxY(r);
+  CGFloat y;
+  if (below >= 14) {
+    y = NSMaxY(r)+14;
+    if (!dock && NSMinY(r) < NSMinY(screen)+40 && below >= 48) y += 34;
+  } else if (above >= 14) {
+    y = NSMinY(r)-h-14;
+  } else if (MAX(above,below) >= 10) {
+    y = above > below ? top : bottom;
+  } else {
+    y = Fit(NSMaxY(r)-h-12,h,top,NSMaxY(screen)-8);
+  }
   NSString *active = !choosing && choice ? @"tools" : drawing;
   if (dock && !choosing && !choice) active = picking ? s[@"format"] : s[@"mode"] ?: @"capture";
   NSMutableArray *buttons = [NSMutableArray array];
@@ -1128,7 +1137,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       NSRectFill(caret);
     }
     if (!NSIsEmptyRect(r)) {
-      if (!f.guides && [s[@"fixed"] boolValue] && NSIsEmptyRect(Box(s[@"size"])) && ![s[@"shape"] isEqual:@"freehand"] &&
+      if (!f.guides && [s[@"fixed"] boolValue] && NSIsEmptyRect(Box(s[@"size"])) &&
           NSWidth(r) >= 16 && NSHeight(r) >= 16) {
         for (int i=0; i<3; i++) for (int j=0; j<3; j++) {
           if (i == 1 && j == 1) continue;
@@ -1152,9 +1161,17 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       if (NSPointInRect(p, screen) && w+8 <= NSWidth(screen) && NSHeight(screen) >= 34) {
         y = Fit(y,26,NSMinY(screen)+4,NSMaxY(screen)-4);
         if (NSIntersectsRect(bar,NSMakeRect(x,y,w,26))) {
-          y = NSMinY(bar)-32 >= NSMinY(screen)+4 ? NSMinY(bar)-32 : NSMaxY(bar)+6;
+          CGFloat above = NSMinY(bar)-32, below = NSMaxY(bar)+6;
+          CGFloat left = NSMinX(bar)-w-6, right = NSMaxX(bar)+6;
+          if (NSMaxY(bar) <= NSMinY(r) && above >= NSMinY(screen)+4) y = above;
+          else if (NSMinY(bar) >= NSMaxY(r) && below+26 <= NSMaxY(screen)-4) y = below;
+          else if (left >= NSMinX(screen)+4) x = left;
+          else if (right+w <= NSMaxX(screen)-4) x = right;
+          else if (NSMaxY(bar) <= NSMinY(r)) y = NSMinY(r)+10;
+          else if (NSMinY(bar) >= NSMaxY(r)) y = NSMaxY(r)-36;
+          else y = above >= NSMinY(screen)+4 ? above : below;
         }
-        badge = NSMakeRect(x,y,w,26);
+        if (y >= NSMinY(screen)+4 && y+26 <= NSMaxY(screen)-4) badge = NSMakeRect(x,y,w,26);
       }
     }
   }

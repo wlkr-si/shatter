@@ -59,11 +59,18 @@ pub struct PickStroke {
 pub struct PickPoint { pub x: i64, pub y: i64 }
 
 @derive(std.Json)
+pub struct PickOutline {
+    pub rect: PickBox
+    pub points: Vec<PickPoint>
+}
+
+@derive(std.Json)
 pub struct PickArea {
     pub rect: PickBox = PickBox {}
     pub shape: str = "rectangle"
     pub points: Vec<PickPoint> = []
     pub strokes: Vec<PickStroke> = []
+    @std.Json(omit_empty: true) pub outline: Option<PickOutline> = .None
 }
 
 pub fn PickBox.union(a: PickBox, b: PickBox) -> PickBox {
@@ -103,6 +110,7 @@ pub fn Selection.change_area(mut s: Selection, key: str) -> str {
                     s.size = PickBox {}
                 }
                 s.shape = key.clone()
+                s.outline = .None
                 s.points.clear()
             }
             s.more = false
@@ -111,6 +119,8 @@ pub fn Selection.change_area(mut s: Selection, key: str) -> str {
             if !s.fixed || !s.rect.valid() { return "Select the first area before adding another." }
             if s.areas.len() >= 15 { return "Use up to 16 areas at a time." }
             let area = s.area()
+            area.outline = move s.outline
+            s.outline = .None
             s.areas.push(area)
             s.rect = PickBox {}
             s.strokes.clear()
@@ -124,6 +134,7 @@ pub fn Selection.change_area(mut s: Selection, key: str) -> str {
             let .Ok(previous) = try s.areas.pop() else { return "There is no earlier area." }
             s.rect = previous.rect
             s.shape = previous.shape
+            s.outline = previous.outline
             s.points = previous.points
             s.strokes = previous.strokes
             s.forget_strokes()
@@ -144,6 +155,7 @@ pub fn Selection.use_size(mut s: Selection, size: PickBox) -> str {
     if !problem.is_empty() { return problem }
     if s.shape == "freehand" {
         s.shape = "rectangle"
+        s.outline = .None
         s.points.clear()
     }
     let x = if s.fixed { s.rect.x } else { s.x - size.w / 2 }
@@ -161,6 +173,34 @@ priv fn Selection.shift_outline(mut s: Selection, old: PickBox) {
     for p in mut s.points {
         p.x += dx
         p.y += dy
+    }
+}
+
+priv fn has_outline(points: Vec<PickPoint>) -> bool {
+    if points.len() < 3 { return false }
+    let a = points[0]
+    let b = for p in points {
+        if p.x != a.x || p.y != a.y { break p }
+    } else { return false }
+    points.any { c => (b.x-a.x)*(c.y-a.y) != (b.y-a.y)*(c.x-a.x) }
+}
+
+priv fn Selection.resize_outline(mut s: Selection, old: PickBox) {
+    if s.shape != "freehand" || s.rect == old || !old.valid() { return }
+    let box = s.rect
+    if !box.valid() { s.rect = old; return }
+    if s.outline.is_none() { s.outline = .Some(PickOutline { rect: old, points: s.points.clone() }) }
+    if s.outline is .Some(base) {
+        let r = base.rect
+        let points: Vec<PickPoint> = []
+        for p in base.points {
+            points.push(PickPoint {
+                x: box.x + ((p.x - r.x) * box.w + r.w / 2) / r.w
+                y: box.y + ((p.y - r.y) * box.h + r.h / 2) / r.h
+            })
+        }
+        if has_outline(points) { s.points = move points }
+        else { s.rect = old }
     }
 }
 
@@ -197,14 +237,8 @@ priv fn Selection.trace(mut s: Selection, action: str) {
     }
     if action == "up" {
         s.dragging = false
-        s.fixed = false
-        if s.rect.valid() && s.points.len() >= 3 {
-            let a = s.points[0]
-            let b = s.points[1]
-            for c in s.points {
-                if (b.x-a.x)*(c.y-a.y) != (b.y-a.y)*(c.x-a.x) { s.fixed = true; break }
-            }
-        }
+        s.outline = .None
+        s.fixed = s.rect.valid() && has_outline(s.points)
         if !s.fixed {
             s.rect = PickBox {}
             s.points.clear()
@@ -255,6 +289,7 @@ pub struct Selection {
     pub trimmed: PickBox = PickBox {}
     pub shape: str = "rectangle"
     pub points: Vec<PickPoint> = []
+    @std.Json(omit_empty: true) pub outline: Option<PickOutline> = .None
     pub areas: Vec<PickArea> = []
     pub before_drag: PickArea = PickArea {}
     pub combine: str = "joined"
@@ -353,12 +388,19 @@ priv fn edge(p: i64, a: i64, width: i64) -> i64 {
     0
 }
 
-priv fn begin_pick(mut s: Selection, snap: PickBox, inside: bool) {
+priv fn Selection.handle(s: Selection) -> (i64, i64) {
     let r = s.rect
+    if !s.fixed || s.size.valid() || r.w < 16 || r.h < 16 { return (0, 0) }
     let hx = edge(s.x, r.x, r.w)
     let hy = edge(s.y, r.y, r.h)
-    let handle = s.fixed && ((hx != 0 && (hy != 0 || span(s.y, r.y + r.h / 2) <= 5)) ||
-        (hy != 0 && span(s.x, r.x + r.w / 2) <= 5))
+    if (hx != 0 && (hy != 0 || span(s.y, r.y + r.h / 2) <= 5)) ||
+        (hy != 0 && span(s.x, r.x + r.w / 2) <= 5) { return (hx, hy) }
+    (0, 0)
+}
+
+priv fn begin_pick(mut s: Selection, snap: PickBox, inside: bool, hx: i64, hy: i64) {
+    let r = s.rect
+    let handle = hx != 0 || hy != 0
     s.dragging = true
     s.moving = s.fixed && !handle && (s.space || inside)
     s.edge_x = if handle { hx } else { 1 }
@@ -618,13 +660,14 @@ priv fn Selection.point(mut s: Selection, action: str, x: i64, y: i64, snap: Pic
         if s.dragging && s.strokes.is_empty() && (!s.before_drag.strokes.is_empty() || !s.start.valid() && !s.moving) { s.forget_strokes() }
         s.before_drag = PickArea {}
     }
-    if s.shape == "freehand" && !s.moving && (!s.fixed || action == "down" && !inside) {
+    let (hx, hy) = if action == "down" { s.handle() } else { (0i64, 0i64) }
+    if s.shape == "freehand" && !s.moving && (!s.fixed || action == "down" && !inside && hx == 0 && hy == 0) {
         let release = action == "up" && s.release_gesture(after_select)
         s.trace(action)
         return release && s.capture_on_release(after_select, mods)
     }
     if action == "down" {
-        if s.size.valid() || s.shape == "freehand" {
+        if s.size.valid() {
             if !s.fixed || !inside {
                 s.rect = slide(s.size,s.x - s.size.w / 2,s.y - s.size.h / 2,b)
             }
@@ -634,7 +677,7 @@ priv fn Selection.point(mut s: Selection, action: str, x: i64, y: i64, snap: Pic
             return false
         }
         s.snapped = false
-        begin_pick(mut s, snap, inside)
+        begin_pick(mut s, snap, inside, hx, hy)
         if s.release_gesture(after_select) {
             s.release_snap = snap
             s.release_dragged = false
@@ -669,6 +712,7 @@ priv fn Selection.point(mut s: Selection, action: str, x: i64, y: i64, snap: Pic
         let snap_size = mods.option && resize_started && s.preset.valid() && s.preset.w <= b.w && s.preset.h <= b.h &&
             s.edge_x != 0 && s.edge_y != 0 && (s.x != s.anchor_x || s.y != s.anchor_y)
         if resize_started && (moved || release || s.fixed || snap_size) {
+            let old = s.rect
             s.rect = reshape(s, mods.shift, mods.control)
             s.snapped = snap_size
             if snap_size {
@@ -676,6 +720,7 @@ priv fn Selection.point(mut s: Selection, action: str, x: i64, y: i64, snap: Pic
                 let top = if s.y < s.anchor_y { s.anchor_y - s.preset.h } else { s.anchor_y }
                 s.rect = slide(PickBox { w: s.preset.w, h: s.preset.h },left,top,b)
             }
+            s.resize_outline(old)
             s.fixed = true
         }
     }
@@ -733,7 +778,7 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
             }
             let old = s.rect
             if mods.control || mods.option {
-                if s.dragging || s.size.valid() || s.shape == "freehand" || mods.control && mods.option { return false }
+                if s.dragging || s.size.valid() || mods.control && mods.option { return false }
                 let b = s.bounds
                 if mods.option {
                     s.rect.x = std.num.clamp(old.x + dx, b.x, old.x + old.w - 1)
@@ -744,6 +789,7 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
                     s.rect.w = std.num.clamp(old.w + dx, 1, b.x + b.w - old.x)
                     s.rect.h = std.num.clamp(old.h + dy, 1, b.y + b.h - old.y)
                 }
+                s.resize_outline(old)
             } else {
                 s.rect = slide(s.rect, dx, dy, s.bounds)
                 s.shift_outline(old)

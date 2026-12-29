@@ -2,6 +2,7 @@ use super::*;
 use rune::{Align, Phase, Side, el};
 
 const ACTIONS: &[(&str, &str)] = &[
+    ("select-all", "Select all marks"),
     ("change-text", "Edit text"),
     ("duplicate", "Duplicate"),
     ("front", "Bring to front"),
@@ -233,7 +234,7 @@ impl Window {
             }
         }
     }
-    fn editor_action(&mut self, id: &'static str, tx: &mut Tx) {
+    pub(super) fn editor_action(&mut self, id: &'static str, tx: &mut Tx) {
         if !applicable(&self.editor, id) {
             return;
         }
@@ -248,7 +249,6 @@ impl Window {
         if matches!(id, "remove" | "clear") {
             tx.focus_when_shown("undo-remove", true);
         }
-        let selected = e.selected.clone();
         let locked = e.current().is_some_and(|m| m["locked"] == true);
         if e.drag.is_some() {
             e.cancel_drag();
@@ -282,9 +282,16 @@ impl Window {
             "customize" => self.show_menu(Panel::Layout, tx),
             "shortcuts" => self.show_menu(Panel::Keys, tx),
             "clear" if !e.marks().is_empty() => self.edit(json!({"ask":"edit.clear"})),
-            _ if selected.is_empty() => {}
+            "select-all" => {
+                let ids = e.marks().iter().filter(|m| Editor::editable(m)).map(|m| field(m, "id").to_owned()).collect();
+                e.select_marks(ids);
+                tx.blur();
+                tx.scroll_to_instant("inspector", 0., 0.);
+                tx.focus_when_shown("canvas", true);
+            }
+            _ if e.selected.is_empty() => {}
             "lock" => self.patch_mark(json!({"locked":!locked})),
-            "duplicate" | "remove" => self.edit(json!({"ask":format!("edit.{id}"),"mark_id":selected})),
+            "duplicate" | "remove" => self.edit(self.editor.for_selection(json!({"ask":format!("edit.{id}")}))),
             "change-text" => {
                 if let Some(m) = e.current().filter(|m| m["text"].is_string()) {
                     let text = field(m, "text").to_owned();
@@ -297,7 +304,7 @@ impl Window {
                     "lower" => "down",
                     _ => id,
                 };
-                self.edit(json!({"ask":"edit.order","index":index,"mark_id":selected}))
+                self.edit(self.editor.for_selection(json!({"ask":"edit.order","index":index})))
             }
             _ => {}
         }
@@ -308,11 +315,12 @@ fn applicable(e: &Editor, id: &str) -> bool {
     let m = e.current();
     let unlocked = m.is_some_and(|m| m["locked"] != true);
     match id {
-        "change-text" => unlocked && m.is_some_and(|m| m["text"].is_string()),
+        "select-all" => e.marks().iter().any(Editor::editable),
+        "change-text" => unlocked && !e.multiple() && m.is_some_and(|m| m["text"].is_string()),
         "lock" => m.is_some(),
         "duplicate" | "remove" => unlocked,
-        "raise" | "front" => unlocked && m != e.marks().last(),
-        "lower" | "back" => unlocked && m != e.marks().first(),
+        "raise" | "front" => unlocked && e.can_order(true),
+        "lower" | "back" => unlocked && e.can_order(false),
         "clear" => !e.marks().is_empty() && e.marks().iter().all(|m| m["locked"] != true),
         "copy" => e.can_copy(),
         "read-words" => !e.id.is_empty(),
@@ -325,9 +333,11 @@ fn applicable(e: &Editor, id: &str) -> bool {
 fn menu_items(e: &Editor, panel: Panel) -> Vec<(&'static str, &'static str, bool)> {
     let sections: &[&[&str]] = match panel {
         Panel::Context(_) if e.current().is_some() => &[&["duplicate", "lock", "raise", "lower", "remove"], &["undo"], &["copy", "export"]],
-        Panel::Context(_) => &[&["undo", "clear"], &["zoom-in", "zoom-out", "actual-size", "fit", "rotate-view", "hide-tools"], &["copy", "export"]],
+        Panel::Context(_) => {
+            &[&["select-all", "undo", "clear"], &["zoom-in", "zoom-out", "actual-size", "fit", "rotate-view", "hide-tools"], &["copy", "export"]]
+        }
         _ => &[
-            &["change-text", "duplicate", "front", "raise", "lower", "back", "lock", "remove"],
+            &["select-all", "change-text", "duplicate", "front", "raise", "lower", "back", "lock", "remove"],
             &["undo", "redo", "clear", "read-words", "copy", "export"],
             &["zoom-in", "zoom-out", "actual-size", "fit", "rotate-view", "hide-tools"],
             &["fit-window", "customize", "shortcuts"],
@@ -587,11 +597,14 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
             let found = if !inside || (e.before_effects.is_some() && !e.editing_marks()) {
                 None
             } else {
-                e.marks().iter().rev().find(|m| hit(m, pos, 5. / frame.scale, frame.bounds(e, m))).map(|m| field(m, "id").to_owned())
+                canvas::mark_at(e, pos, frame).map(|m| field(m, "id").to_owned())
             };
             if let Some(id) = found {
-                e.select(&id);
-                if e.palette.on("editor_right_delete") {
+                let remove = e.palette.on("editor_right_delete");
+                if remove || !e.multiple() || !e.includes(&id) {
+                    e.select(&id);
+                }
+                if remove {
                     return s.editor_action("remove", tx);
                 }
             } else if e.picked.is_empty() {

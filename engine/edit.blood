@@ -501,10 +501,12 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
             }
             for effect in added { doc.effects.push(effect.clone()) }
         } else {
-            shatter.edit_action(mut doc, mut history, action, request)?
+            let area: Option<shatter.PickBox> = if action == "duplicate" { .Some(shatter.review_frame(doc, item.w, item.h)) } else { .None }
+            let labels = if action == "align" { label_sizes(doc) } else { "{}" }
+            shatter.edit_action(mut doc, mut history, action, request, area, labels)?
         }
         let next = history.next
-        let grow = action == "add" || action == "apply" || action == "duplicate" || action == "move" || action == "set"
+        let grow = action == "add" || action == "apply" || action == "duplicate" || action == "move" || action == "align" || action == "set"
         report = prepare_edit(mut doc, mut history, item, grow, saved, client, action == "add")?
         if (action == "crop" || action == "apply") && !doc.crop_masks.is_empty() && doc.crop is .Some(crop) {
             let masks = std.json.encode(doc.crop_masks)
@@ -547,6 +549,8 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
     }
     let reply = "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edited\":${!empty},\"edit\":$after,\"next\":${history.next},\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
     if !version.is_empty() { reply = shatter.put_text(reply, "image_version", version) }
+    let labels = shatter.edit_steps(doc)
+    if labels != "{}" { reply = shatter.put(reply, "step_labels", labels) }
     let sizes = label_sizes(doc)
     if sizes != "{}" && shatter.reply_text(sizes, "error").is_empty() { reply = shatter.put(reply, "label_sizes", sizes) }
     if shatter.edit_redacted(doc) { reply = shatter.put(reply, "redacted", "true") }

@@ -42,9 +42,10 @@ class Demo:
     def png(self, name):
         return self.frames / f"{name}.png"
 
-    def shoot(self, name, page, *steps):
+    def shoot(self, name, page, *steps, capture=None):
         actions = [arg for step in steps for arg in ("--do", step)]
-        return self.ask("shot", self.png(name), "--page", page, "--theme", "dark",
+        target = ["--id", capture] if capture else []
+        return self.ask("shot", self.png(name), "--page", page, *target, "--theme", "dark",
                         "--size", "1120x760", "--scale", "1.5", "--pasteboard", "shatter-demo3", "--tree", *actions)
 
     def import_picture(self, path, name=None):
@@ -191,6 +192,12 @@ class Demo:
         self.ask("edit", dashboard, "crop", "clear")
         self.ask("effects", "add", dashboard, "--effects", '[{"kind":"border","size":12,"color":"#15483d"}]')
         self.open_editor("finishes", dashboard, "press Effects")
+        switches = self.import_picture("examples/settings.png", "Sync preferences.png")
+        marks = [{"kind": "step", "x": x, "y": y} for x, y in ((813, 424), (873, 473), (830, 600))]
+        marks.extend({"kind": "arrow", "x": 883, "x2": 1033, "y": y, "y2": y} for y in (424, 512, 600))
+        self.ask("edit", switches, "apply", json.dumps({"version": 1, "marks": marks}))
+        self.shoot("align", "editor", "press Fit", "press layer-m3", "press --shift layer-m1",
+                   "press align-center-x", "press align-space-y", capture=switches)
         self.shoot("tools", "tools", "press tool-patterns", "wait Color bars")
         self.shoot("settings", "settings", "press settings-search", "type Library")
         for path in sorted((ROOT / "examples").glob("*.png")):
@@ -201,7 +208,7 @@ class Demo:
         guide.mkdir()
         for name in ("freehand", "overlay", "markup", "move-arrow"):
             self.ask("metadata", "strip", self.png(name), "--out", guide / f"{name}.png")
-        for name in ("changes", "redaction", "player", "workflow", "editor", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "shapes", "finishes"):
+        for name in ("changes", "redaction", "player", "workflow", "editor", "align", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "shapes", "finishes"):
             small = self.output / f"{name}-small.png"
             self.ask("image", "thumb", self.png(name), "--max", 1120, "--out", small)
             self.ask("image", "convert", small, "--quality", 91, "--out", guide / f"{name}.webp")

@@ -2,12 +2,12 @@ namespace shatter.engine
 
 priv enum Step {
     Pointer { event: str },
-    Trace { points: Vec<Vec<f64>>, image: bool },
+    Trace { points: Vec<Vec<f64>>, image: bool, modifiers: str },
     Show { page: str },
-    Press { target: str },
+    Press { target: str, modifiers: str },
     Type { text: str },
     Key { chord: str },
-    Scroll { by: f64 },
+    Scroll { by: f64, target: str },
     Wait { text: str, key: bool },
 }
 
@@ -20,6 +20,8 @@ priv struct Part {
     focused: bool
     disabled: bool
     can: bool
+    top: f64 = 0.0
+    height: f64 = 0.0
 }
 
 @derive(std.Json)
@@ -193,6 +195,10 @@ priv fn screen(door: str, deadline: u64 = std.u64.MAX) -> Screen needs { World }
         let part = Part { path: read(e, "path"), key: read(e, "key"), name: read(e, "label"), words: read(e, "text"),
             focused: window_flag(e, "focused"), disabled: window_flag(e, "disabled"), can: PRESSABLE.any({ p => p == role }), role }
         if part.path == "window" { out.page = std.text.ascii_lower_str(part.name) }
+        if (part.can || part.key == "layer-list" || part.key == "inspector") && e.get_view("rect") is .Some(r) {
+            if r.at_view(1) is .Some(y) { part.top = y.as_f64() ?? 0.0 }
+            if r.at_view(3) is .Some(h) { part.height = h.as_f64() ?? 0.0 }
+        }
         if part.key == "canvas" && e.get_view("rect") is .Some(bounds) {
             viewport = std.json.decode<Vec<f64>>(bounds.to_owned().encode()) ?? []
         }
@@ -299,12 +305,38 @@ priv fn input(door: str, event: str) needs { World } fails { WindowError } {
     settle(door, door != window_door())?
 }
 
-priv fn press(door: str, s: Screen, target: str) needs { World } fails { WindowError } {
+priv fn modified_input(event: str, modifiers: str, release: f64) -> str {
+    if modifiers.is_empty() { return event.clone() }
+    "{\"hold\":\"$modifiers\"},$event,{\"t\":$release,\"hold\":\"\"}"
+}
+
+priv fn scroll_part(door: str, s: Screen, target: str, by: f64) needs { World } fails { WindowError } {
+    let at = if target.is_empty() { "\"x\":${s.width / 2},\"y\":${s.height / 2}" }
+        else {
+            if !s.parts.any({ p => p.key == target }) { fail WindowError { why: "No control with key '$target' is shown.", code: "not-found" } }
+            "\"key\":${shatter.quote(target)}"
+        }
+    input(door, "{\"type\":\"wheel\",$at,\"dy\":${std.json.encode(0.0 - by)}}")?
+}
+
+priv fn press(door: str, s: Screen, target: str, modifiers: str = "") needs { World } fails { WindowError } {
     let p = s.seek(target)?
     if p.disabled { fail WindowError { why: "The control '$target' is disabled.", code: "refused" } }
+    for group in ["layer-list", "inspector"] {
+        if !p.path.contains("/$group/") || p.height <= 0.0 { continue }
+        for pane in s.parts {
+            if pane.key != group || pane.height <= 0.0 || !p.path.starts_with("${pane.path}/") { continue }
+            let by = if p.top < pane.top { p.top - pane.top - 6.0 }
+                else if p.top + p.height > pane.top + pane.height { p.top + p.height - pane.top - pane.height + 6.0 }
+                else { 0.0 }
+            if by != 0.0 { scroll_part(door, s, group, by)? }
+            break
+        }
+    }
     let duplicate = s.parts.any({ other => other.key == p.key && other.path != p.path })
     let key = if p.key.is_empty() || duplicate { p.path } else { p.key }
-    input(door, "{\"type\":\"click\",\"key\":${std.json.encode(key)},\"hold\":0.01}")?
+    let event = "{\"type\":\"click\",\"key\":${std.json.encode(key)},\"hold\":0.01}"
+    input(door, modified_input(event, modifiers, 0.02))?
 }
 
 priv fn key_named(word: str) -> str fails { WindowError } {
@@ -355,7 +387,7 @@ priv fn leave_to_person(s: Screen, step: Step) fails { WindowError } {
     if !s.parts.any({ p => held.contains(p.key) }) { return }
     match step {
         .Show { .. } | .Scroll { .. } | .Wait { .. } | .Type { .. } => return,
-        .Press { target } => if !held.contains(s.seek(target)?.key) { return },
+        .Press { target, .. } => if !held.contains(s.seek(target)?.key) { return },
         _ => {}
     }
     fail WindowError { why: "Ask the person to make this choice in the Shatter window.", code: "refused" }
@@ -369,7 +401,7 @@ priv fn act_on(door: str, s: Screen, step: Step, agent: bool) needs { World } fa
     if agent { leave_to_person(s, step)? }
     match step {
         .Pointer { event } => input(door, event)?,
-        .Trace { points, image } => input(door, trace_input(s, points, image)?)?,
+        .Trace { points, image, modifiers } => input(door, modified_input(trace_input(s, points, image)?, modifiers, 0.01))?,
         .Show { page } => {
             let name = page_named(page)?
             if name == "tools" {
@@ -379,16 +411,13 @@ priv fn act_on(door: str, s: Screen, step: Step, agent: bool) needs { World } fa
                 press(door, screen(door)?, "open-tools")?
             } else { press(door, s, "tab-$name")? }
         }
-        .Press { target } => press(door, s, target)?,
+        .Press { target, modifiers } => press(door, s, target, modifiers)?,
         .Type { text } => {
             if !s.parts.any({ p => p.focused && !p.disabled && p.role == "textbox" }) { fail WindowError { why: "Nothing is ready to type into. Press a text field first." } }
             input(door, "{\"type\":\"type\",\"every\":0,\"text\":${std.json.encode(text)}}")?
         }
         .Key { chord: keys } => input(door, chord(keys)?)?,
-        .Scroll { by } => {
-            let half = std.json.encode(s.width / 2)
-            input(door, "{\"type\":\"wheel\",\"x\":$half,\"y\":${s.height / 2},\"dy\":${std.json.encode(0.0 - by)}}")?
-        }
+        .Scroll { by, target } => scroll_part(door, s, target, by)?,
         .Wait { text, key } => {
             let query = shatter.put_text(r#"{"timeout":20}"#, if key { "key" } else { "text" }, text)
             try { let _ = rune(door, "wait", query)? } catch {
@@ -408,8 +437,7 @@ priv fn Step.read(line: str) -> Step fails { WindowError } {
     let rest = words[cut..words.len()].trim()
     if rest.is_empty() { fail WindowError { why: "Give a window action and its value.", code: "usage" } }
     match words[0..cut] {
-        "click" | "double-click" | "drag" => pointer_step(words[0..cut], rest)?,
-        "trace" => trace_step(rest)?,
+        "press" | "click" | "double" | "double-click" | "drag" | "trace" => gesture_step(words[0..cut], rest)?,
         "drop" => {
             let split = rest.find(" ") ?? rest.len()
             let key = rest[0..split].clone()
@@ -418,29 +446,60 @@ priv fn Step.read(line: str) -> Step fails { WindowError } {
             .Pointer { event: "{\"drop_files\":{\"key\":${shatter.quote(key)},\"paths\":[${shatter.quote(path)}]}}" }
         }
         "show" => .Show { page: page_named(rest)? },
-        "press" => .Press { target: rest },
         "type" => .Type { text: rest },
         "key" => {
             let _ = chord(rest)?
             .Key { chord: rest }
         }
-        "scroll" => .Scroll { by: std.num.parse_f64(rest) ?? { fail WindowError { code: "usage", why: "Scroll by a number of points." } } },
+        "scroll" => {
+            let split = rest.find(" ") ?? rest.len()
+            let by = std.num.parse_f64(rest[0..split]) ?? { fail WindowError { code: "usage", why: "Scroll by a number of points." } }
+            if !(by >= -1000000.0 && by <= 1000000.0) { fail WindowError { code: "usage", why: "Scroll by at most one million points." } }
+            .Scroll { by, target: rest[split..].trim() }
+        }
         "wait" | "wait-key" => .Wait { text: rest, key: words[0..cut] == "wait-key" },
         other => fail WindowError { why: "Unknown step '$other'. Use show, press, click, double-click, drag, trace, drop, type, key, scroll, wait or wait-key.", code: "usage" },
     }
 }
 
-priv fn trace_step(raw: str) -> Step fails { WindowError } {
+priv fn gesture_step(kind: str, raw: str) -> Step fails { WindowError } {
+    let rest = raw.clone()
+    let held: Vec<str> = []
+    while rest.starts_with("--") {
+        let cut = rest.find(" ") ?? rest.len()
+        let key = match rest[0..cut] {
+            "--command" => "cmd",
+            "--shift" => "shift",
+            "--option" => "alt",
+            "--control" => "ctrl",
+            _ => fail WindowError { code: "usage", why: "Use --command, --shift, --option or --control before the target." },
+        }
+        if held.contains(key) { fail WindowError { code: "usage", why: "Give each modifier only once." } }
+        held.push(key)
+        rest = rest[cut..].trim()
+    }
+    if rest.is_empty() { fail WindowError { code: "usage", why: "Give $kind a target after the modifiers." } }
+    if rest.contains(" --") { fail WindowError { code: "usage", why: "Put modifiers before the target." } }
+    let modifiers = std.text.join(held, "+")
+    match kind {
+        "press" => .Press { target: rest, modifiers },
+        "trace" => trace_step(rest, modifiers)?,
+        _ => pointer_step(if kind == "double" { "double-click" } else { kind.clone() }, rest, modifiers)?,
+    }
+}
+
+priv fn trace_step(raw: str, modifiers: str) -> Step fails { WindowError } {
     let image = raw.starts_with("image ")
     let points = std.json.decode<Vec<Vec<f64>>>(if image { raw[6..].trim() } else { raw.clone() }) ?? []
-    if points.len() < 2 || points.len() > 4094 {
-        fail WindowError { code: "usage", why: "Trace 2 to 4094 [x,y] pairs." }
+    let maximum = if modifiers.is_empty() { 4094u64 } else { 4092u64 }
+    if points.len() < 2 || points.len() > maximum {
+        fail WindowError { code: "usage", why: "Trace 2 to $maximum [x,y] pairs." }
     }
     let limit = if image { 131072.0 } else { 32768.0 }
     if points.any({ pt => pt.len() != 2 || !pt.all({ n => n >= 0.0 && n <= limit }) }) {
         fail WindowError { code: "usage", why: "Use [x,y] pairs inside the picture or window." }
     }
-    .Trace { points, image }
+    .Trace { points, image, modifiers: modifiers.clone() }
 }
 
 priv fn trace_input(s: Screen, points: Vec<Vec<f64>>, image: bool) -> str fails { WindowError } {
@@ -469,7 +528,7 @@ priv fn trace_input(s: Screen, points: Vec<Vec<f64>>, image: bool) -> str fails 
     event
 }
 
-priv fn pointer_step(kind: str, rest: str) -> Step fails { WindowError } {
+priv fn pointer_step(kind: str, rest: str, modifiers: str) -> Step fails { WindowError } {
     let xy: Vec<f64> = []
     let count = if kind == "drag" { 4u64 } else { 2u64 }
     let button = ""
@@ -491,9 +550,13 @@ priv fn pointer_step(kind: str, rest: str) -> Step fails { WindowError } {
     }
     if button.is_empty() { button = "primary" }
     if kind == "drag" && xy.len() == 4 {
-        return .Pointer { event: "{\"type\":\"drag\",\"button\":\"$button\",\"x\":${xy[0]},\"y\":${xy[1]},\"dx\":${xy[2] - xy[0]},\"dy\":${xy[3] - xy[1]},\"dur\":0.15}" }
+        let event = "{\"type\":\"drag\",\"button\":\"$button\",\"x\":${xy[0]},\"y\":${xy[1]},\"dx\":${xy[2] - xy[0]},\"dy\":${xy[3] - xy[1]},\"dur\":0.15}"
+        return .Pointer { event: modified_input(event, modifiers, 0.18) }
     }
-    if kind != "drag" && xy.len() == 2 { return .Pointer { event: "{\"type\":\"$kind\",\"button\":\"$button\",\"x\":${xy[0]},\"y\":${xy[1]} }" } }
+    if kind != "drag" && xy.len() == 2 {
+        let event = "{\"type\":\"$kind\",\"button\":\"$button\",\"x\":${xy[0]},\"y\":${xy[1]}}"
+        return .Pointer { event: modified_input(event, modifiers, if kind == "double-click" { 0.22 } else { 0.09 }) }
+    }
     fail WindowError { code: "usage", why: "Use drag X Y X2 Y2, click X Y or double-click X Y." }
 }
 
@@ -572,6 +635,16 @@ priv fn look_at_window() -> Window needs { World } {
     probe_window(std.u64.MAX) ?? Window { open: false, door: window_door(), app: bundle_of() }
 }
 
+priv fn Screen.editor_id(s: Screen) -> str {
+    if s.image is .Some(image) { return image.id.clone() }
+    if s.page == "editor" {
+        for part in s.parts {
+            if part.key.starts_with("editor-movie-") { return part.key[13..].clone() }
+        }
+    }
+    ""
+}
+
 priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowError } {
     let door = window_door()
     let app = bundle_of()
@@ -595,12 +668,7 @@ priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowErro
     let alert_id = if alert.is_empty() { "" } else { serial }
     let ready = s.parts.any({ p => p.key == "window-ready" })
     let offscreen = s.parts.any({ p => p.key == "window-offscreen" })
-    let id = if s.image is .Some(image) { image.id.clone() } else { "" }
-    if id.is_empty() && s.page == "editor" {
-        for part in s.parts {
-            if part.key.starts_with("editor-movie-") { id = part.key[13..].clone(); break }
-        }
-    }
+    let id = s.editor_id()
     Window { open: true, id, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id, image: s.image }
 }
 
@@ -715,6 +783,7 @@ priv fn open_capture_editor(id: str, front: bool, dry: bool = false) -> str need
 priv struct Shoot {
     path: str
     page: str
+    id: str
     theme: str
     size: str
     scale: str
@@ -732,7 +801,7 @@ priv fn actions(shot: Shoot) -> Vec<Step> fails { WindowError } {
     steps
 }
 
-priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World } fails { WindowError } {
+priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str, str) needs { World } fails { WindowError } {
     let app = window_bundle()?
     if !shot.path.is_empty() { clear_way(shot.path, shot.replace)? }
     let root = home()
@@ -740,6 +809,7 @@ priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World
     let door = "$root/run/s$stamp"
     let args: Vec<str> = ["--inspect-socket", door.clone(), "--realtime", "--shatter-snapshot", "--size", shot.size.clone(), "--scale", shot.scale.clone()]
     if !shot.page.is_empty() { args.push("--shatter-page=${shot.page}") }
+    if !shot.id.is_empty() { args.push("--shatter-capture=${shot.id}") }
     if !shot.theme.is_empty() { args.append_move(["--theme", shot.theme.clone()]) }
     if !shot.pasteboard.is_empty() { args.append_move(["--tool-pasteboard", shot.pasteboard.clone()]) }
     scope {
@@ -753,16 +823,23 @@ priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World
     }
 }
 
-priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World } fails { WindowError } {
+priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str, str) needs { World } fails { WindowError } {
     for _try in 0..400u64 {
         if std.sys.Fs.exists(door) ?? false { break }
         std.time.sleep(std.time.millis(10))
     }
     settle(door)?
+    if !shot.id.is_empty() {
+        let opened = screen(door)?
+        if opened.page != "editor" || opened.editor_id() != shot.id {
+            let (_, alert) = opened.failure()
+            fail WindowError { code: "failed", why: if alert.is_empty() { "The editor did not open this capture." } else { alert } }
+        }
+    }
     for step in steps { act(door, step, shot.agent)? }
     let state = screen(door)?
     let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { check_picture(state)?; snap(door, shot.path, shot.replace)? }
-    (picture, if shot.tree { state.outline() } else { "" })
+    (picture, if shot.tree { state.outline() } else { "" }, if state.page == "editor" { state.editor_id() } else { "" })
 }
 
 priv fn shared_captures() -> str needs { World } fails { std.sys.IoError } {
@@ -800,18 +877,23 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
     if front && name != "window.show" { return shatter.refuse("usage", "Only window show and window permission accept --front.") }
     if !target.is_empty() { clear_way(target, replace)? }
     let path = target.clone()
+    let id = ""
+    if (name == "window.show" || name == "shot") && !shatter.field(request, "id").is_null() {
+        let reference = shatter.text(request, "id")
+        if std.text.lower(page) != "editor" || !shatter.capture_reference(reference) {
+            let command = if name == "shot" { "shot --page editor" } else { "window show editor" }
+            return shatter.refuse("usage", "Use $command --id ID or latest.")
+        }
+        if name == "window.show" { return open_capture_editor(reference, front, dry) }
+        let item = capture(reference)
+        if !shatter.text(item, "error").is_empty() { return item }
+        id = shatter.text(item, "id")
+    }
     match name {
         "window.shared" => shared_captures()?,
         "window.status" => std.json.encode(look_at_window()),
         "window.show" => {
             if !page.is_empty() { let _ = page_named(page)? }
-            if !shatter.field(request, "id").is_null() {
-                let id = shatter.text(request, "id")
-                if std.text.lower(page) != "editor" || !shatter.capture_reference(id) {
-                    return shatter.refuse("usage", "Use window show editor --id ID or latest.")
-                }
-                return open_capture_editor(id, front, dry)
-            }
             if dry { return shatter.put(unchanged, "offscreen", "${dev() && !front}") }
             let lock = window_lock()?
             defer { std.sys.Fs.close(move lock) ?? () }
@@ -866,11 +948,12 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
                 pasteboard == "NSGeneralPboard" || pasteboard == "NSPasteboardNameGeneral") {
                 return shatter.refuse("usage", "Choose a private named pasteboard for an offscreen picture.")
             }
-            let shot = Shoot { path, page: if page.is_empty() { "" } else { page_named(page)? }, pasteboard, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace, agent: shatter.flag(request, "agent") }
+            let shot = Shoot { path, page: if page.is_empty() { "" } else { page_named(page)? }, id, pasteboard, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace, agent: shatter.flag(request, "agent") }
             let actions = actions(shot)?
-            if dry { return unchanged }
-            let (pic, outline) = offscreen(shot, actions)?
+            if dry { return if shot.id.is_empty() { unchanged } else { shatter.put_text(unchanged, "id", shot.id) } }
+            let (pic, outline, pictured_id) = offscreen(shot, actions)?
             let result = shatter.put(std.json.encode(pic), "changed", std.json.encode(!pic.path.is_empty() || !shot.steps.is_empty()))
+            if !pictured_id.is_empty() { result = shatter.put_text(result, "id", pictured_id) }
             if tree { shatter.put_text(result, "outline", outline) } else { result }
         }
         _ => {

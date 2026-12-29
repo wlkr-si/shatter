@@ -236,6 +236,16 @@ priv fn step_label(number: u64, style: str) -> str {
     if style.starts_with("lower-") { std.text.lower(result) } else { result }
 }
 
+pub fn edit_steps(doc: EditDocument) -> str {
+    let labels = std.json.object()
+    for mark in doc.marks {
+        if mark_text(mark, "kind") != "step" { continue }
+        let n = (mark.get("n") ?? .Null).as_u64() ?? 1
+        labels.push(mark_text(mark, "id"), .Str { value: step_label(n, mark_text(mark, "style")) })
+    }
+    labels.finish().encode()
+}
+
 pub fn draw_document(doc: EditDocument) -> str {
     let margin = doc.outset ?? EditOutset {}
     let dx = margin.left.to_f64()
@@ -512,7 +522,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
             history.next = std.num.max(history.next, n + 1)
         }
     }
-    let step: u64 = 0
+    let highest_step: u64 = 0
     let rules = mark_schema()
     if doc.crop is .Some(crop) && crop.lookup("points") is .Some(points) { point_count += points.len() }
     for m in mut doc.marks {
@@ -560,7 +570,8 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
             history.next += 1
         }
         if kind == "step" {
-            step = (m.get("n") ?? std.json.Value.Null).as_u64() ?? (step + 1)
+            let step = (m.get("n") ?? std.json.Value.Null).as_u64() ?? (highest_step + 1)
+            highest_step = std.num.max(highest_step, step)
             let style = mark_text(m, "style")
             if step > 999999 || (step == 0 && !style.is_empty() && style != "decimal") {
                 fail EditError { message: "Use step numbers up to 999999. Only decimal steps can start at zero." }
@@ -569,6 +580,6 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
                 fail EditError { message: "Use Roman step numbers from 1 to 3999." }
             }
         }
-        mark_defaults(mut m, kind, unit, step)
+        mark_defaults(mut m, kind, unit, highest_step)
     }
 }

@@ -29,6 +29,10 @@ impl Bounds {
         let [l, t, w, h] = self.rect();
         x >= l - gap && x <= l + w + gap && y >= t - gap && y <= t + h + gap
     }
+    fn grow(self, by: f32) -> Self {
+        let Self([x, y], [u, v]) = self.ordered();
+        Self([x - by, y - by], [u + by, v + by])
+    }
     pub fn patch(self) -> Value {
         let [x, y, w, h] = self.rect();
         json!({"x":x,"y":y,"w":w.max(1.),"h":h.max(1.)})
@@ -98,11 +102,7 @@ impl Rotation {
             return b.ordered();
         }
         if kind(m) == "ellipse" {
-            let [_, _, w, h] = b.rect();
-            let [x, y] = b.center();
-            let rx = (w * self.cos).hypot(h * self.sin) / 2.;
-            let ry = (w * self.sin).hypot(h * self.cos) / 2.;
-            return Bounds([x - rx, y - ry], [x + rx, y + ry]);
+            return self.oval_bounds(b);
         }
         if m["points"].is_array() {
             return Bounds::enclosing(points(m).into_iter().map(|p| self.apply(p)));
@@ -111,6 +111,13 @@ impl Rotation {
             return Bounds(self.apply(b.0), self.apply(b.1)).ordered();
         }
         Bounds::enclosing(b.corners().map(|p| self.apply(p)))
+    }
+    fn oval_bounds(&self, b: Bounds) -> Bounds {
+        let [_, _, w, h] = b.rect();
+        let [x, y] = self.apply(b.center());
+        let rx = (w * self.cos).hypot(h * self.sin) / 2.;
+        let ry = (w * self.sin).hypot(h * self.cos) / 2.;
+        Bounds([x - rx, y - ry], [x + rx, y + ry])
     }
 }
 
@@ -160,12 +167,15 @@ pub fn outline(tool: &str, mut path: Vec<Point>) -> Vec<Point> {
     }
     if tool == "polygon" {
         path.push(path[0]);
-    } else if tool == "freeform" {
-        let midpoint = |a: Point, b: Point| Bounds(a, b).center();
-        let mut start = midpoint(path[path.len() - 1], path[0]);
-        let mut curve = vec![start];
-        for (i, &control) in path.iter().enumerate() {
-            let end = midpoint(control, path[(i + 1) % path.len()]);
+    } else if matches!(tool, "freeform" | "pen" | "marker") {
+        let closed = tool == "freeform";
+        let last = path[path.len() - 1];
+        let mut start = if closed { Bounds(last, path[0]).center() } else { path[0] };
+        let mut curve = Vec::with_capacity(path.len() + 1);
+        curve.push(start);
+        for i in if closed { 0..path.len() } else { 1..path.len() - 1 } {
+            let control = path[i];
+            let end = Bounds(control, path[(i + 1) % path.len()]).center();
             let steps = ((distance(control, start, end) * 2.).sqrt().ceil() as usize).clamp(1, 32);
             for j in 1..=steps {
                 let t = j as f32 / steps as f32;
@@ -173,44 +183,315 @@ pub fn outline(tool: &str, mut path: Vec<Point>) -> Vec<Point> {
             }
             start = end;
         }
+        if !closed {
+            curve.push(last);
+        }
         return curve;
     }
     path
 }
 
-pub fn hit(m: &Value, p: Point, margin: f32, b: Bounds) -> bool {
-    if m["hidden"] == true || m["locked"] == true {
+pub fn polygon_outline(m: &Value, b: Bounds) -> Vec<Point> {
+    let star = kind(m) == "star";
+    let sides = match kind(m) {
+        "triangle" => 3,
+        _ => m["sides"].as_u64().unwrap_or(if star { 5 } else { 6 }).clamp(3, 128),
+    };
+    let count = if star { 2 * sides } else { sides };
+    let mut path = Vec::with_capacity(count as usize + 1);
+    for i in 0..count {
+        let (sin, cos) = (std::f32::consts::TAU * i as f32 / count as f32).sin_cos();
+        let radius = if star && i % 2 == 1 { 0.46 } else { 1. };
+        path.push([radius * sin, -radius * cos]);
+    }
+    let [left, top, width, height] = Bounds::enclosing(path.iter().copied()).rect();
+    let [x, y, w, h] = b.rect();
+    for p in &mut path {
+        *p = [x + (p[0] - left) * w / width, y + (p[1] - top) * h / height];
+    }
+    path.push(path[0]);
+    path
+}
+
+fn rounded_distance(b: Bounds, radius: f32, p: Point) -> f32 {
+    let [_, _, w, h] = b.rect();
+    let [x, y] = b.center();
+    let dx = (p[0] - x).abs() - w / 2. + radius;
+    let dy = (p[1] - y).abs() - h / 2. + radius;
+    dx.max(0.).hypot(dy.max(0.)) + dx.max(dy).min(0.) - radius
+}
+
+fn oval_distance(b: Bounds, p: Point) -> f32 {
+    let [_, _, w, h] = b.rect();
+    let [cx, cy] = b.center();
+    let (rx, ry) = (w * 0.5, h * 0.5);
+    let (x, y) = ((p[0] - cx).abs(), (p[1] - cy).abs());
+    if rx == ry {
+        return x.hypot(y) - rx;
+    }
+    if rx == 0. || ry == 0. {
+        return distance(p, b.0, b.1);
+    }
+    let (mut lo, mut hi) = (0., std::f32::consts::FRAC_PI_2);
+    for _ in 0..20 {
+        let angle = (lo + hi) * 0.5;
+        let (sin, cos) = angle.sin_cos();
+        if rx * x * sin - ry * y * cos < (rx * rx - ry * ry) * sin * cos {
+            lo = angle;
+        } else {
+            hi = angle;
+        }
+    }
+    let (sin, cos) = ((lo + hi) * 0.5).sin_cos();
+    let d = (rx * cos - x).hypot(ry * sin - y);
+    if (x / rx).hypot(y / ry) <= 1. { -d } else { d }
+}
+
+enum Surface<'a> {
+    Rect(Bounds, f32),
+    Oval(Bounds),
+    Path(&'a [Point]),
+}
+
+impl Surface<'_> {
+    fn bounds(&self, rotation: &Rotation) -> Bounds {
+        match *self {
+            Self::Rect(b, r) => Bounds::enclosing(b.grow(-r).corners().map(|q| rotation.apply(q))).grow(r),
+            Self::Oval(b) => rotation.oval_bounds(b),
+            Self::Path(path) => Bounds::enclosing(path.iter().map(|&p| rotation.apply(p))),
+        }
+    }
+
+    fn covers(&self, p: Point, tolerance: f32, filled: bool) -> bool {
+        let d = match *self {
+            Self::Rect(b, r) => rounded_distance(b, r, p),
+            Self::Oval(b) => oval_distance(b, p),
+            Self::Path(path) => {
+                let mut winding = 0;
+                for pair in path.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    if distance(p, a, b) <= tolerance {
+                        return true;
+                    }
+                    if filled && (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) {
+                        winding += if b[1] > a[1] { 1 } else { -1 };
+                    }
+                }
+                return winding != 0;
+            }
+        };
+        if filled { d <= tolerance } else { d.abs() <= tolerance }
+    }
+}
+
+fn segment(a: Point, b: Point, t: f32) -> Point {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+fn length(a: Point, b: Point) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn crossbar(at: Point, a: Point, b: Point, half: f32) -> [Point; 2] {
+    let k = half / length(a, b).max(0.0001);
+    [k, -k].map(|t| [at[0] - (b[1] - a[1]) * t, at[1] + (b[0] - a[0]) * t])
+}
+
+fn tail(m: &Value, b: Bounds, radius: f32) -> Option<[Point; 4]> {
+    if !m["tip"].is_object() || m["tail"] == false {
+        return None;
+    }
+    let tip = [n(&m["tip"], "x"), n(&m["tip"], "y")];
+    let center = b.center();
+    let d = length(center, tip);
+    if d < 0.5 || rounded_distance(b, radius, tip) <= 0. {
+        return None;
+    }
+    let [_, _, w, h] = b.rect();
+    let [left, right] = if kind(m) == "step" {
+        let (sin, cos) = 24_f32.to_radians().sin_cos();
+        crossbar(segment(center, tip, radius * cos / d), center, tip, radius * sin)
+    } else {
+        let half = (n(m, "size") * 0.5).min(w.min(h) * 0.28);
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..20 {
+            let t = (lo + hi) / 2.;
+            if crossbar(segment(center, tip, t), center, tip, half).iter().all(|&p| rounded_distance(b, radius, p) <= 0.) {
+                lo = t;
+            } else {
+                hi = t;
+            }
+        }
+        crossbar(segment(center, tip, (lo - 0.5 / d).max(0.)), center, tip, half)
+    };
+    Some([left, tip, right, left])
+}
+
+fn heads(m: &Value, path: &[Point], emit: &mut impl FnMut(Surface<'_>, f32, bool)) {
+    if path.len() < 2 || (kind(m) != "arrow" && m["heads"].is_null()) {
+        return;
+    }
+    let start = matches!(field(m, "heads"), "start" | "both");
+    let end = m["heads"] != "start";
+    let revised = kind(m) == "arrow" && n(m, "drawing") >= 2.;
+    let width = n(m, "width");
+    let span = if m["bend"].is_object() {
+        let mid = [n(&m["bend"], "x"), n(&m["bend"], "y")];
+        length(path[0], mid) + length(mid, path[path.len() - 1])
+    } else {
+        path.windows(2).map(|p| length(p[0], p[1])).sum()
+    };
+    if span < 0.25 {
+        return;
+    }
+    let head = if revised {
+        (width * 5.4).min(width * 3.8 + span * 0.032).min(span * if start && end { 0.32 } else { 0.46 })
+    } else {
+        (width * 5.4).min(span * if start && end { 0.34 } else { 0.54 })
+    };
+    let style = field(m, "head");
+    let half = head
+        * if !revised {
+            0.44
+        } else if style == "circle" {
+            0.5
+        } else {
+            0.4
+        };
+    for (reverse, enabled) in [(false, start), (true, end)] {
+        if !enabled {
+            continue;
+        }
+        let point = |i| path[if reverse { path.len() - 1 - i } else { i }];
+        let tip = point(0);
+        let mut left = head * 0.68;
+        let mut base = tip;
+        for i in 1..path.len() {
+            let (a, b) = (point(i - 1), point(i));
+            let d = length(a, b);
+            if d >= left && d > 0. {
+                base = segment(tip, segment(a, b, left / d), 1. / 0.68);
+                break;
+            }
+            left -= d;
+        }
+        let mid = segment(tip, base, 0.5);
+        let [l, r] = crossbar(if style == "diamond" { mid } else { base }, base, tip, half);
+        match style {
+            "open" => emit(Surface::Path(&[l, tip, r]), width.min(head / if revised { 3.25 } else { 2.5 }) / 2., false),
+            "circle" => emit(Surface::Oval(Bounds(mid, mid).grow(half)), 0., true),
+            "diamond" => emit(Surface::Path(&[l, tip, r, base, l]), 0., true),
+            _ => emit(Surface::Path(&[l, tip, r, segment(base, tip, 0.21), l]), 0., true),
+        }
+    }
+}
+
+fn visible(color: &Value) -> bool {
+    color.as_str().is_none_or(|s| s.len() != 9 || !s.ends_with("00"))
+}
+
+fn surfaces(m: &Value, b: Bounds, mut emit: impl FnMut(Surface<'_>, f32, bool)) {
+    let [x, y, w, h] = b.rect();
+    let stroke = if visible(&m["color"]) { n(m, "width") * 0.5 } else { 0. };
+    let filled = m["fill"].is_string() && visible(&m["fill"]);
+    let max_radius = w.min(h) / 2.;
+    let radius = n(m, "radius").min(max_radius);
+    let size = n(m, "size");
+    match kind(m) {
+        "rect" => emit(Surface::Rect(b, radius), stroke, filled),
+        "ellipse" => emit(Surface::Oval(b), stroke, filled),
+        "polygon" | "freeform" if m["points"].is_array() => emit(Surface::Path(&outline(kind(m), points(m))), stroke, filled),
+        "triangle" | "star" | "polygon" => emit(Surface::Path(&polygon_outline(m, b)), stroke, filled),
+        "line" | "arrow" | "pen" | "marker" if kind(m) != "marker" || m["points"].is_array() => {
+            let path = if m["points"].is_array() { outline(kind(m), points(m)) } else { shaft(m, b) };
+            emit(Surface::Path(&path), stroke, false);
+            if stroke > 0. {
+                heads(m, &path, &mut emit);
+            }
+        }
+        "step" | "callout" | "text" => {
+            let step = kind(m) == "step";
+            let edge = if step { (size * 0.023).max(0.5) } else { 0. };
+            let radius = if step {
+                max_radius
+            } else if m["radius"].is_number() {
+                radius
+            } else {
+                (size * if n(m, "drawing") >= 2. { 0.27 } else { 0.43 }).min(max_radius)
+            };
+            emit(Surface::Rect(b, radius), edge, true);
+            if let Some(path) = tail(m, b, radius) {
+                emit(Surface::Path(&path), edge, true);
+            }
+        }
+        "magnify" => {
+            let (cx, cy) = (n(&m["to"], "x"), n(&m["to"], "y"));
+            let zoom = m["zoom"].as_f64().unwrap_or(2.) as f32;
+            let (rx, ry) = (w * zoom / 2., h * zoom / 2.);
+            let lens = Bounds([cx - rx, cy - ry], [cx + rx, cy + ry]);
+            let shape = if m["shape"] == "ellipse" { Surface::Oval(lens) } else { Surface::Rect(lens, 0.) };
+            emit(shape, stroke, true);
+        }
+        "spotlight" if m["shape"] == "ellipse" => emit(Surface::Oval(b), 0., true),
+        "cursor" => {
+            let path = [[0., 0.], [0., 0.84], [0.2, 0.65], [0.36, 1.], [0.52, 0.93], [0.36, 0.58], [0.65, 0.58], [0., 0.]];
+            emit(Surface::Path(&path.map(|[u, v]| [x + size * u, y + size * v])), size * 0.043, true);
+        }
+        _ => emit(Surface::Rect(b, radius), 0., true),
+    }
+}
+
+pub fn selection_bounds(m: &Value, b: Bounds) -> Bounds {
+    let rotation = Rotation::new(m, b);
+    let mut result = None;
+    surfaces(m, b, |shape, stroke, _| {
+        let bounds = shape.bounds(&rotation).grow(stroke);
+        result = Some(match result {
+            Some(Bounds(a, z)) => Bounds::enclosing([a, z, bounds.0, bounds.1]),
+            None => bounds,
+        });
+    });
+    result.unwrap_or_else(|| b.ordered())
+}
+
+fn pick(m: &Value, p: Point, margin: f32, b: Bounds, interior: bool) -> bool {
+    if m["hidden"] == true || m["locked"] == true || m["opacity"].as_f64() == Some(0.) {
         return false;
     }
-    let rotation = Rotation::new(m, b);
-    let p = rotation.inverse(p);
-    if kind(m) == "magnify" {
-        let zoom = m["zoom"].as_f64().unwrap_or(2.) as f32;
-        let [x, y] = rotation.center;
-        if (p[0] - x).abs() <= n(m, "w") * zoom / 2. + margin && (p[1] - y).abs() <= n(m, "h") * zoom / 2. + margin {
-            return true;
-        }
+    let tool = kind(m);
+    let closed = matches!(tool, "rect" | "ellipse" | "triangle" | "polygon" | "star" | "freeform");
+    if interior && !closed && tool != "magnify" {
+        return false;
     }
-    let threshold = margin + n(m, "width") / 2.;
-    if m["points"].is_array() {
-        if !b.contains(p, threshold) {
-            return false;
-        }
-        let path = outline(kind(m), points(m));
-        if path.windows(2).any(|edge| distance(p, edge[0], edge[1]) <= threshold) {
-            return true;
-        }
-        return matches!(kind(m), "freeform" | "polygon")
-            && m["fill"].as_str().is_some_and(|v| v.len() != 9 || !v.ends_with("00"))
-            && path.windows(2).fold(false, |inside, edge| {
-                let [a, b] = [edge[0], edge[1]];
-                inside ^ ((a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]))
-            });
+    let p = Rotation::new(m, b).inverse(p);
+    if interior && tool == "magnify" {
+        return b.contains(p, margin);
     }
-    if matches!(kind(m), "line" | "arrow") {
-        return shaft(m, b).windows(2).any(|ab| distance(p, ab[0], ab[1]) < threshold);
+    let reach = match tool {
+        "arrow" | "pen" => n(m, "width") * 6.,
+        "step" => (n(m, "size") * 0.023).max(0.5),
+        "cursor" => n(m, "size") * 0.043,
+        _ => n(m, "width") * 0.5,
+    };
+    let envelope = if m["tip"].is_object() && m["tail"] != false { Bounds::enclosing([b.0, b.1, [n(&m["tip"], "x"), n(&m["tip"], "y")]]) } else { b };
+    if tool != "magnify" && !m["bend"].is_object() && !envelope.contains(p, margin + reach) {
+        return false;
     }
-    b.contains(p, margin)
+    let mut found = false;
+    surfaces(m, b, |shape, stroke, filled| {
+        if !found && (filled || stroke > 0.) {
+            found = shape.covers(p, stroke + margin, filled || interior);
+        }
+    });
+    found
+}
+
+pub fn hit(m: &Value, p: Point, margin: f32, b: Bounds) -> bool {
+    pick(m, p, margin, b, false)
+}
+
+pub fn fallback_hit(m: &Value, p: Point, margin: f32, b: Bounds) -> bool {
+    pick(m, p, margin, b, true)
 }
 
 pub fn strip(columns: bool, a: Point, b: Point) -> Value {
@@ -352,11 +633,7 @@ impl Frame {
         let pan = frame.clamp_pan(e.pan);
         frame.offset = std::array::from_fn(|i| {
             let start = (frame.viewport[i] - size[i]) / 2. + pan[i];
-            if zoom.fract() == 0. {
-                ((start + e.canvas_origin[i]) * e.backing_scale).round() / e.backing_scale - e.canvas_origin[i]
-            } else {
-                start
-            }
+            if zoom.fract() == 0. { ((start + e.canvas_origin[i]) * e.backing_scale).round() / e.backing_scale - e.canvas_origin[i] } else { start }
         });
         frame
     }

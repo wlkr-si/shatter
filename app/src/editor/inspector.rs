@@ -154,7 +154,7 @@ fn colors(e: &Editor, k: Look) -> El {
         ("Black", "#000000"),
         ("White", "#FFFFFF"),
     ] {
-        let on = active.eq_ignore_ascii_case(value);
+        let on = active.eq_ignore_ascii_case(value) && (!e.multiple() || e.members().all(|m| field(m, "color").eq_ignore_ascii_case(value)));
         bar = bar.child(
             control(k, &format!("color-{}", name.to_lowercase()), name, move |s, _| {
                 if s.editor.current().is_some() { s.patch_mark(json!({"color":value})) } else { s.editor.color = value.into() }
@@ -178,6 +178,7 @@ fn set_number(s: &mut Window, key: &'static str, value: f32) {
     match key {
         "view" => s.editor.set_zoom(Some(value / 100.)),
         "shadow" | "pad" | "radius" => finish::adjust(s, key, value),
+        "step-number" => s.patch_mark(json!({"n":value as u32})),
         _ if s.editor.current().is_some() => s.patch_mark(json!({(key):value})),
         _ => s.editor.width = value,
     }
@@ -232,9 +233,17 @@ pub(super) fn number(e: &Editor, k: Look, key: &'static str, title: &'static str
         let apply = move |s: &mut Window| {
             let Some((_, edit)) = &s.editor.number else { return false };
             let raw = edit.text.trim();
-            let next = raw.strip_suffix(suffix).unwrap_or(raw).trim().replace(',', ".").parse::<f32>();
-            let Some(next) = next.ok().filter(|v| v.is_finite() && (min..=max).contains(v)) else {
-                s.fail(format!("Enter a value from {min} to {max:.2}."));
+            let next = if key == "step-number" {
+                raw.parse::<u32>().ok().map(|v| v as f32)
+            } else {
+                raw.strip_suffix(suffix).unwrap_or(raw).trim().replace(',', ".").parse::<f32>().ok()
+            };
+            let Some(next) = next.filter(|v| v.is_finite() && (min..=max).contains(v)) else {
+                s.fail(if key == "step-number" {
+                    format!("Enter a whole number from {min} to {max}.")
+                } else {
+                    format!("Enter a value from {min} to {max:.2}.")
+                });
                 return false;
             };
             s.editor.number = None;
@@ -261,11 +270,15 @@ pub(super) fn number(e: &Editor, k: Look, key: &'static str, title: &'static str
 }
 
 pub(super) fn stepper(e: &Editor, k: Look, key: &'static str, title: &'static str, value: f32, step: f32, max: f32) -> El {
-    let backdrop = matches!(key, "pad" | "radius" | "shadow");
-    let min = if matches!(key, "zoom" | "size") { 0.01 } else { 0. };
+    let named = matches!(key, "pad" | "radius" | "shadow" | "step-number");
+    let min = match key {
+        "zoom" | "size" => 0.01,
+        "step-number" => e.style().map_or(0., |m| *step_range(field(m, "style")).start()),
+        _ => 0.,
+    };
     let adjust = |up: bool| {
-        let id = if backdrop { format!("{key}-{}", if up { "more" } else { "less" }) } else { (if up { "thicker" } else { "thinner" }).to_owned() };
-        let floor = if backdrop { 0. } else { 1. };
+        let id = if named { format!("{key}-{}", if up { "more" } else { "less" }) } else { (if up { "thicker" } else { "thinner" }).to_owned() };
+        let floor = if named { min } else { 1. };
         let next = (value + if up { step } else { -step }).clamp(floor, max);
         let disabled = if up { value >= max } else { value <= floor };
         glyph(
@@ -286,6 +299,48 @@ pub(super) fn stepper(e: &Editor, k: Look, key: &'static str, title: &'static st
         .justify_between()
         .child(k.label(title, k.ink, 13., 400.))
         .child(row().gap(2.).center_y().child(adjust(false)).child(number(e, k, key, title, value, min, max)).child(adjust(true)))
+}
+
+fn step_range(style: &str) -> std::ops::RangeInclusive<f32> {
+    match style {
+        "roman" | "lower-roman" => 1.0..=3999.,
+        "letters" | "lower-letters" => 1.0..=999999.,
+        _ => 0.0..=999999.,
+    }
+}
+
+fn step_style(m: &Value, k: Look) -> El {
+    let mut choices =
+        row().key("step-style").role("radiogroup").label("Number style").focus_group().focus_follows().tab_always(true).w_full().gap(4.);
+    for (value, sample, title) in [
+        ("decimal", "1", "Decimal numbers"),
+        ("letters", "A", "Uppercase letters"),
+        ("lower-letters", "a", "Lowercase letters"),
+        ("roman", "IV", "Uppercase Roman numerals"),
+        ("lower-roman", "iv", "Lowercase Roman numerals"),
+    ] {
+        let selected = m["style"].as_str().unwrap_or("decimal") == value;
+        let disabled = !step_range(value).contains(&n(m, "n"));
+        choices = choices.child(
+            control(k, &format!("step-style-{value}"), title, move |s, _| {
+                if !selected {
+                    s.patch_mark(json!({"style":value}));
+                }
+            })
+            .role("radio")
+            .checked(selected)
+            .focus_selected(selected)
+            .disabled(disabled)
+            .opacity(if disabled { 0.35 } else { 1. })
+            .help(title)
+            .w(0.)
+            .min_w(0.)
+            .grow(1.)
+            .fill(if selected { k.focus.alpha(0.12) } else { k.mat })
+            .child(k.label(sample, if selected { k.focus } else { k.ink }, 13., 500.).a11y_hidden()),
+        );
+    }
+    choices
 }
 
 fn control_size(e: &Editor, k: Look, key: &'static str) -> El {
@@ -602,7 +657,96 @@ fn private_places(e: &Editor, k: Look, body: El) -> El {
     body.child(section)
 }
 
+fn has_color(tool: &str) -> bool {
+    matches!(
+        tool,
+        "arrow"
+            | "line"
+            | "rect"
+            | "ellipse"
+            | "triangle"
+            | "polygon"
+            | "star"
+            | "freeform"
+            | "pen"
+            | "marker"
+            | "text"
+            | "callout"
+            | "step"
+            | "cursor"
+            | "redact"
+    )
+}
+
+fn layer_actions(e: &Editor, k: Look) -> El {
+    let mut actions = row().key("layer-actions").w_full().justify_between();
+    for (id, label, art, enabled) in [
+        ("raise", "Move up", &CHEVRONUP, e.can_order(true)),
+        ("lower", "Move down", &CHEVRONDOWN, e.can_order(false)),
+        ("lock", "Lock", &LOCKOPEN, true),
+        ("duplicate", "Duplicate", &COPY, true),
+        ("remove", "Remove", &TRASH2, true),
+    ] {
+        actions = actions.child(
+            glyph(k, id, label, art, move |s, tx| s.editor_action(id, tx)).help(e.palette.help(id, label)).disabled(!enabled).opacity(if enabled {
+                1.
+            } else {
+                0.35
+            }),
+        );
+    }
+    actions
+}
+
+fn alignments(e: &Editor, k: Look) -> El {
+    let mut controls = col().key("align-marks").w_full().gap(2.);
+    let turns = e.turns as usize;
+    let axes = [
+        [
+            ("left", "Align left edges", &ALIGN_LEFT, ["left", "bottom", "right", "top"][turns]),
+            ("center-x", "Align horizontal centers", &ALIGN_CENTER_X, ["center-x", "center-y"][turns % 2]),
+            ("right", "Align right edges", &ALIGN_RIGHT, ["right", "top", "left", "bottom"][turns]),
+            ("space-x", "Space centers evenly across", &SPACE_X, ["space-x", "space-y"][turns % 2]),
+        ],
+        [
+            ("top", "Align top edges", &ALIGN_TOP, ["top", "left", "bottom", "right"][turns]),
+            ("center-y", "Align vertical centers", &ALIGN_CENTER_Y, ["center-y", "center-x"][turns % 2]),
+            ("bottom", "Align bottom edges", &ALIGN_BOTTOM, ["bottom", "right", "top", "left"][turns]),
+            ("space-y", "Space centers evenly down", &SPACE_Y, ["space-y", "space-x"][turns % 2]),
+        ],
+    ];
+    for axis in axes {
+        let mut bar = row().w_full().justify_between();
+        for (key, name, icon, mode) in axis {
+            let enabled = !key.starts_with("space-") || e.others.len() >= 2;
+            bar = bar.child(
+                glyph(k, &format!("align-{key}"), name, icon, move |s, _| {
+                    if s.editor.multiple() {
+                        s.edit(s.editor.for_selection(json!({"ask":"edit.align","alignment":mode})));
+                    }
+                })
+                .disabled(!enabled)
+                .opacity(if enabled { 1. } else { 0.35 }),
+            );
+        }
+        controls = controls.child(bar);
+    }
+    controls
+}
+
 fn options(e: &Editor, k: Look) -> El {
+    if e.multiple() {
+        let title = format!("{} selected", e.others.len() + 1);
+        let mut group =
+            col().key("selection-options").w_full().gap(8.).child(k.label(&title, k.ink, 15., 600.).key("selection-count").role("heading"));
+        if e.members().all(|m| has_color(kind(m))) {
+            group = group.child(colors(e, k));
+        }
+        if e.members().all(|m| kind(m) != "cut") {
+            group = group.child(alignments(e, k));
+        }
+        return group.child(layer_actions(e, k));
+    }
     let mark = e.current();
     let tool = mark.map(kind).unwrap_or(e.tool);
     let title = TOOLS.iter().find(|t| t.0 == tool).map_or(tool, |t| t.1);
@@ -692,30 +836,18 @@ fn options(e: &Editor, k: Look) -> El {
             box_ = box_.child(button(k, "uncrop", "Remove crop", false, |s, _| s.edit(json!({"ask":"edit.crop","crop":null}))))
         }
     }
-    if matches!(
-        tool,
-        "arrow"
-            | "line"
-            | "rect"
-            | "ellipse"
-            | "triangle"
-            | "polygon"
-            | "star"
-            | "freeform"
-            | "pen"
-            | "marker"
-            | "text"
-            | "callout"
-            | "step"
-            | "cursor"
-            | "redact"
-    ) {
+    if has_color(tool) {
         box_ = box_.child(colors(e, k))
     }
     if matches!(tool, "arrow" | "line" | "rect" | "ellipse" | "triangle" | "polygon" | "star" | "freeform" | "pen" | "marker") {
         box_ = box_.child(control_size(e, k, "width"))
     }
     if let Some(m) = mark {
+        if tool == "step" {
+            let step = e.style().unwrap_or(m);
+            let max = *step_range(field(step, "style")).end();
+            box_ = box_.child(stepper(e, k, "step-number", "Number", n(step, "n"), 1., max)).child(step_style(step, k));
+        }
         if m["size"].is_number() || tool == "pixelate" {
             box_ = box_.child(control_size(e, k, "size"))
         }
@@ -768,32 +900,7 @@ fn options(e: &Editor, k: Look) -> El {
             let text = field(m, "text").to_owned();
             box_ = box_.child(button(k, "change-text", "Edit text", false, move |s, tx| s.editor.edit_field("text", None, &text, tx)))
         }
-        let first = e.marks().first() == mark;
-        let last = e.marks().last() == mark;
-        let actions = row()
-            .key("layer-actions")
-            .w_full()
-            .justify_between()
-            .child(
-                glyph(k, "raise", "Move up", &CHEVRONUP, |s, _| s.edit(json!({"ask":"edit.order","mark_id":s.editor.selected,"index":"up"})))
-                    .disabled(last)
-                    .opacity(if last { 0.35 } else { 1. }),
-            )
-            .child(
-                glyph(k, "lower", "Move down", &CHEVRONDOWN, |s, _| s.edit(json!({"ask":"edit.order","mark_id":s.editor.selected,"index":"down"})))
-                    .disabled(first)
-                    .opacity(if first { 0.35 } else { 1. }),
-            )
-            .child(glyph(k, "lock", "Lock", &LOCKOPEN, move |s, _| s.patch_mark(json!({"locked":true}))))
-            .child(
-                glyph(k, "duplicate", "Duplicate", &COPY, |s, _| s.edit(json!({"ask":"edit.duplicate","mark_id":s.editor.selected})))
-                    .help(e.palette.help("duplicate", "Duplicate")),
-            )
-            .child(glyph(k, "remove", "Remove", &TRASH2, |s, tx| {
-                tx.focus_when_shown("undo-remove", true);
-                s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected}))
-            }));
-        box_ = box_.child(actions)
+        box_ = box_.child(layer_actions(e, k))
     }
     box_
 }
@@ -813,16 +920,17 @@ fn layer_count(e: &Editor, k: Look) -> El {
     if let Some(input) = number_input(e, k, "layer", "Layer ID", 88. * k.scale) {
         return input.placeholder("Layer ID", k.soft).on_submit(|s: &mut Window, tx| {
             let Some((_, field)) = &s.editor.number else { return };
-            let raw = field.text.trim();
-            let id = format!("m{}", raw.strip_prefix('m').unwrap_or(raw));
-            if !s.editor.marks().iter().any(|m| m["id"] == id) {
-                return s.fail("Enter an existing layer ID.".into());
+            let ids = field.text.split(',').map(|raw| format!("m{}", raw.trim().trim_start_matches('m'))).collect::<Vec<_>>();
+            let available =
+                s.editor.marks().iter().filter(|m| ids.len() == 1 || Editor::editable(m)).map(|m| line::field(m, "id")).collect::<HashSet<_>>();
+            if ids.iter().any(|id| !available.contains(id.as_str())) {
+                return s.fail(if ids.len() == 1 { "Enter an existing layer ID." } else { "Choose visible, unlocked layers." }.into());
             }
             if !s.finish_text() {
                 return;
             }
             tx.blur();
-            s.editor.select(&id);
+            s.editor.select_marks(ids);
             tx.scroll_to_instant("inspector", 0., 0.);
             reveal(&s.editor, tx);
         });
@@ -830,7 +938,7 @@ fn layer_count(e: &Editor, k: Look) -> El {
     control(k, "go-to-layer", &format!("{count} layers, go to layer"), |s, tx| {
         begin_number(&mut s.editor, tx, "layer", "");
     })
-    .help("Go to layer by ID")
+    .help("Go to a layer or select several IDs separated by commas")
     .min_w(32.)
     .h(24.)
     .justify_end()
@@ -925,21 +1033,24 @@ fn layer(e: &Editor, k: Look, m: &Value) -> El {
     let Some(&(_, name, art)) = TOOLS.iter().find(|t| t.0 == kind(m)) else { return el() };
     let hidden = m["hidden"] == true;
     let locked = m["locked"] == true;
-    let on = e.selected == id;
-    let title = caption(&e.label_text(m).unwrap_or(name).replace(['\n', '\r'], " "));
+    let on = e.includes(id);
+    let step = kind(m) == "step";
+    let title = if step { format!("{name} {}", e.step_label(m)) } else { caption(&e.label_text(m).unwrap_or(name).replace(['\n', '\r'], " ")) };
     let select = id.to_owned();
     let show = select.clone();
-    let label = format!("{name} {id}");
+    let label = if step { format!("{title} {id}") } else { format!("{name} {id}") };
     let mut item = control(k, &format!("layer-{id}"), &label, move |s, tx| {
         if !s.finish_text() {
             return;
         }
         tx.blur();
         tx.scroll_to_instant("inspector", 0., 0.);
-        s.editor.select(&select);
-        reveal(&s.editor, tx);
+        s.editor.pick_layer(&select, tx.mods().shift, tx.mods().cmd);
+        if !s.editor.selected.is_empty() {
+            reveal(&s.editor, tx);
+        }
     })
-    .help(if title == name { label } else { format!("{label} · {title}") })
+    .help(if step || title == name { label } else { format!("{label} · {title}") })
     .a11y_selected(on)
     .grow(1.)
     .min_w(0.)

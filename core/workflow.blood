@@ -21,7 +21,7 @@ pub fn workflow_approvals(doc: str) -> Vec<str> {
         let step = steps[i]
         let op = (step.get("ask") ?? .Null).as_str() ?? ""
         let local = match op {
-            "edit" | "edit.add" | "edit.apply" | "edit.show" | "edit.kinds" | "edit.move" | "edit.set" | "edit.remove" | "edit.order" | "edit.crop" | "edit.undo" | "edit.redo" | "edit.reset" => true,
+            "edit" | "edit.add" | "edit.apply" | "edit.show" | "edit.kinds" | "edit.move" | "edit.align" | "edit.set" | "edit.remove" | "edit.order" | "edit.crop" | "edit.undo" | "edit.redo" | "edit.reset" => true,
             "effect.add" | "effects.list" | "effects.apply" | "effects.preview" | "effects.sheet" | "render" | "export" | "image.convert" | "image.thumb" => true,
             "copy.path" | "copy.folder" | "clipboard.write" | "pin.open" | "history.tag" | "reveal" => true,
             "history.show" | "history.list" | "history.search" | "text.read" | "codes.read" | "image.info" | "video.info" | "status" | "describe" => true,
@@ -78,10 +78,11 @@ priv fn workflow_arguments(op: str) -> str {
         "history.rename" | "effects.preset.show" | "effects.preset.save" | "toast.press" => "name",
         "edit.add" => "mark",
         "edit.apply" => "edit",
-        "edit.set" => "mark_id mark",
-        "edit.remove" | "edit.duplicate" => "mark_id",
-        "edit.move" => "mark_id dx dy",
-        "edit.order" => "mark_id index",
+        "edit.set" => "mark_id mark_ids mark",
+        "edit.remove" | "edit.duplicate" => "mark_id mark_ids",
+        "edit.move" => "mark_id mark_ids dx dy",
+        "edit.order" => "mark_id mark_ids index",
+        "edit.align" => "mark_ids alignment",
         "edit.insert" => "side path",
         "edit.pad" => "pad",
         "edit.crop" => "crop",
@@ -239,8 +240,9 @@ priv fn workflow_input_issue(op: str, item: std.json.Value) -> str {
             let side = (item.get("side") ?? .Null).as_str() ?? ""
             if side != "below" && side != "right" { return "Insert below or right." }
         }
-        "edit.set" | "edit.remove" | "edit.move" | "edit.order" | "edit.duplicate" => {
-            if workflow_missing(item, "mark_id") { return "Choose a mark by its ID." }
+        "edit.set" | "edit.remove" | "edit.move" | "edit.order" | "edit.duplicate" | "edit.align" => {
+            let (keys, _) = edit_targets(item) catch { EditError { message, .. } => return message }
+            if op == "edit.align" { return alignment_issue((item.get("alignment") ?? .Null).as_str() ?? "", keys.len()) }
             if op == "edit.set" && !(item.get("mark") ?? .Null).is_object() { return "Give the changes to the mark as an object." }
             if op == "edit.move" && (!coordinate(item.get("dx") ?? .Null) || !coordinate(item.get("dy") ?? .Null)) { return "Give both horizontal and vertical offsets." }
             if op == "edit.order" {

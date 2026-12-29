@@ -138,6 +138,8 @@ Keep the initial drag fast. A tool chosen before the release keeps the selection
 
 Use the same names for drawing tools in the selector and editor. Keep Arrow and Step active between marks. Label the three crop shapes and show transparent pixels on a quiet checkerboard. Use **1** for actual size and **Command–0** for Fit. Show typed labels on the picture before committing them. Keep the whole label as one undo step.
 
+Outline each selected mark and highlight its row in Layers. Show the count, shared colors and alignment controls together. Keep the final column for even spacing. Turn the alignment axes with the view. Leave room around the selection for resize handles. Place the size label outside that space.
+
 Put Join’s ordered pictures beside a preview of the result. Let people move a frame, set its duration and watch the loop before saving. For scrolling pages show the assembled pixels and the output size. Keep both columns visible at the smallest supported width.
 
 The selection, its buttons, the preview, pins and the recording control are drawn in `native/` with the system font, so they feel part of the Mac. The selection and the preview stay dark over any picture. The recording control and the menu use the app appearance, which defaults to the system. Give the recording control a visible edge in both appearances.

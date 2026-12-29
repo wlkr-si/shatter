@@ -113,13 +113,15 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
 pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if args[0] != "edit" { return export_command(args, dry) }
     if args.len() == 2 && args[1] == "kinds" { return ask("{\"ask\":\"edit.kinds\"}") }
-    if args.len() < 2 { return usage("Use edit ID [show|add|set|move|duplicate|remove|clear|order|crop|insert|pad|apply|undo|redo|reset|flush|finish-review].") }
+    if args.len() < 2 { return usage("Use edit ID [show|add|set|move|align|duplicate|remove|clear|order|crop|insert|pad|apply|undo|redo|reset|flush|finish-review].") }
     let action = args.get(2) ?? "show"
     let request = "{\"ask\":${shatter.quote("edit.$action")},\"id\":${shatter.quote(args[1])},\"dry\":$dry}"
     let count = args.len()
-    if action == "set" || action == "move" || action == "remove" || action == "order" || action == "duplicate" {
+    if action == "set" || action == "move" || action == "remove" || action == "order" || action == "align" || action == "duplicate" {
         if count < 4 { return usage("Give $action a mark ID such as m1.") }
-        request = shatter.put_text(request, "mark_id", args[3])
+        let ids = args[3].split(",")
+        if ids.len() == 1 { request = shatter.put_text(request, "mark_id", args[3]) }
+        else { request = shatter.put(request, "mark_ids", std.json.encode(ids)) }
     }
     match action {
         "show" if count <= 3 => {}
@@ -154,6 +156,7 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
             request = shatter.put(shatter.put(request, "dx", args[4]), "dy", args[5])
         }
+        "align" if count == 5 => { request = shatter.put_text(request, "alignment", args[4]) }
         "order" if count == 5 => {
             let value = if shatter.parse_json(args[4]).is_number() { args[4].clone() } else { shatter.quote(args[4]) }
             request = shatter.put(request, "index", value)

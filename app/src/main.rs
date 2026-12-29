@@ -164,6 +164,9 @@ impl Window {
                             if s.page == "Library" {
                                 if reveal && !s.library.awaiting_selection() {
                                     tx.scroll_to_instant("captures", 0., 0.);
+                                    if let Some(item) = s.library.selected.as_ref() {
+                                        tx.focus_when_shown(format!("capture-{}", line::field(item, "id")), false);
+                                    }
                                 } else if page != s.page {
                                     s.library.restore_scroll(tx);
                                 }
@@ -185,7 +188,17 @@ impl Window {
         self.editor_generation.load(Ordering::Relaxed)
     }
 
+    fn finishing(&mut self, quit: bool) -> bool {
+        self.movie = None;
+        let Some((handle, _)) = &self.worker else { return false };
+        let handle = handle.clone();
+        self.flush_editor(move |_| if quit { handle.quit() } else { handle.close() })
+    }
+
     fn go(&mut self, page: &'static str) {
+        if self.defer_text_navigation(page) {
+            return;
+        }
         self.flush_on_leave();
         self.show_page(page)
     }
@@ -257,7 +270,12 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Escape if tools::close_menu(s, tx) => {}
         Key::Escape if s.page == "Editor" && editor::cancel_number(s, tx) => {}
-        Key::Escape if !s.notice.is_empty() && !(s.page == "Editor" && s.editor.loading()) => s.notice.clear(),
+        Key::Escape if !s.notice.is_empty() && !(s.page == "Editor" && s.editor.loading()) => {
+            s.notice.clear();
+            if s.page == "Library" && s.library.large && !s.error && s.words.is_none() {
+                return library::key(s, e, tx);
+            }
+        }
         _ if tx.text_focused() && e.key != Key::Escape => return false,
         _ if s.words.is_some() => return false,
         _ if s.page == "Library" => return library::key(s, e, tx),
@@ -414,7 +432,8 @@ fn main() {
         std::process::exit(7);
     }
     let desktop = args.iter().any(|arg| arg == "--shatter-desktop");
-    args.retain(|arg| arg != "--shatter-desktop");
+    let snapshot = args.iter().any(|arg| arg == "--shatter-snapshot");
+    args.retain(|arg| arg != "--shatter-desktop" && arg != "--shatter-snapshot");
     if !rune::is_headless() && (args.iter().any(|arg| arg == "--realtime") || (line::development() && !desktop)) {
         println!("{}", json!({"code":"refused","error":"This session requires offscreen rendering."}));
         std::process::exit(7);
@@ -454,7 +473,7 @@ fn main() {
                     tx.wake_after(std::time::Duration::from_millis(16));
                 }
             }
-            let preview = s.page == "Library" && s.library.poll();
+            let preview = s.page == "Library" && s.library.poll(tx);
             let coast = editor::coast(s, now, tx);
             let movie = video::poll(s, now, tx);
             let workflow = workflows::poll(s, now, tx);
@@ -496,16 +515,17 @@ fn main() {
     .on_window(library::attach)
     .open_inactive()
     .on_close_request(|s, _| {
-        s.movie = None;
-        s.editor_generation.fetch_add(1, Ordering::Relaxed);
-        if let Some((handle, _)) = &s.worker {
-            let handle = handle.clone();
-            if s.flush_editor(move |_| handle.close()) {
-                return rune::CloseResponse::Defer;
-            }
+        if s.finishing(false) {
+            return rune::CloseResponse::Defer;
         }
+        s.editor_generation.fetch_add(1, Ordering::Relaxed);
         rune::CloseResponse::Close
     });
+    let app = if snapshot {
+        app
+    } else {
+        app.on_quit_request(|s, _| if s.finishing(true) { rune::QuitResponse::Defer } else { rune::QuitResponse::Quit })
+    };
     let handle = app.handle();
     if let Some(page) = page {
         handle.update(move |_, tx| {

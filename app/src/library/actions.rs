@@ -3,6 +3,9 @@ use rune::{PointerPress, PopupItem, PopupMenu};
 
 impl Window {
     fn library_action(&mut self, action: &str, tx: &mut Tx) {
+        if action == "preview" {
+            return self.toggle_preview(tx);
+        }
         if action == "join" {
             return join::open(self, tx);
         }
@@ -12,6 +15,8 @@ impl Window {
         let l = &mut self.library;
         let ids = if action == "restore" {
             l.undo.clone()
+        } else if action == "copy" {
+            l.pick_order.clone()
         } else {
             l.visible.iter().map(|&i| l.items[i].id()).filter(|id| l.picks.contains(*id)).map(str::to_owned).collect()
         };
@@ -19,6 +24,7 @@ impl Window {
             return;
         }
         let versions = if matches!(action, "copy" | "save") {
+            l.confirmation = None;
             let versions = ids.iter().map(|id| l.image_version(id).map(str::to_owned)).collect::<Option<Vec<_>>>();
             let Some(versions) = versions.filter(|v| v.len() == l.picks.len()) else {
                 return self.fail(SELECTION_CHANGED.into());
@@ -34,7 +40,6 @@ impl Window {
                     self.open_capture(i)
                 }
             }
-            "preview" => l.toggle_preview(tx),
             "words" if ids.len() == 1 => {
                 if let Some(i) = l.index(&ids[0]) {
                     let title = name(&l.items[i].meta).to_owned();
@@ -52,7 +57,8 @@ impl Window {
                         if weak.strong_count() > 0 {
                             handle.update(move |s, _| {
                                 if weak.upgrade().is_some() && s.page == "Library" && s.notice.is_empty() {
-                                    s.notice = if count == 1 { "Copying…".into() } else { format!("Copying {count} captures…") };
+                                    let message = if count == 1 { "Copying…".into() } else { format!("Copying {count} captures…") };
+                                    s.library.confirm(&mut s.notice, message);
                                 }
                             });
                         }
@@ -61,7 +67,10 @@ impl Window {
                 self.request(json!({"ask":"clipboard.write","paths":ids,"if_unchanged":versions}), move |s, result| {
                     drop(pending);
                     match result {
-                        Ok(_) => s.notice = if count == 1 { "Copied".into() } else { format!("Copied {count} captures") },
+                        Ok(_) => {
+                            let message = if count == 1 { "Copied".into() } else { format!("Copied {count} captures") };
+                            s.library.confirm(&mut s.notice, message);
+                        }
                         Err(message) => s.fail(message),
                     }
                 })
@@ -88,7 +97,55 @@ impl Window {
                     },
                 )
             }
-            "history.remove" | "restore" | "save" | "history.tag" => {
+            "save" => {
+                let picked = l.pick_order.clone();
+                self.run(
+                    move || {
+                        let mut saved = 0;
+                        let mut current = 0;
+                        let mut failures = vec![];
+                        for (id, version) in ids.into_iter().zip(versions) {
+                            match save_capture(&id, &version) {
+                                Ok(reply) if reply["already_saved"] == true => current += 1,
+                                Ok(_) => saved += 1,
+                                Err(why) => failures.push((id, why)),
+                            }
+                        }
+                        Ok((saved, current, failures))
+                    },
+                    move |s, (saved, current, failures)| {
+                        if s.page != "Library" {
+                            return;
+                        }
+                        if saved > 0 {
+                            s.search();
+                        }
+                        let Some((first, why)) = failures.first() else {
+                            let message = match (saved, current) {
+                                (0, 1) => "Already saved".into(),
+                                (0, _) => format!("{current} already saved"),
+                                (_, 0) => format!("Saved {saved}"),
+                                _ => format!("Saved {saved} · {current} already saved"),
+                            };
+                            s.library.confirm(&mut s.notice, message);
+                            return;
+                        };
+                        let mut names = failures.iter().take(2).map(|(id, _)| s.library.save_label(id)).collect::<Vec<_>>().join(", ");
+                        if failures.len() > 2 {
+                            names.push_str(&format!(" and {} more", failures.len() - 2));
+                        }
+                        let complete = saved + current;
+                        if complete > 0 && selection_available(s) && s.library.pick_order == picked {
+                            let remaining: BTreeSet<_> = failures.iter().map(|(id, _)| id.as_str()).collect();
+                            s.library.pick_id(first, false, false);
+                            s.library.select_in_order(picked.into_iter().filter(|id| remaining.contains(id.as_str())).collect());
+                        }
+                        let count = if complete > 0 { format!("{complete}/{} saved. ", complete + failures.len()) } else { String::new() };
+                        s.fail(format!("{count}{names} · {why}"));
+                    },
+                )
+            }
+            "history.remove" | "restore" | "history.tag" => {
                 let tag = l.tag.as_ref().map(|t| t.text.trim().to_owned()).unwrap_or_default();
                 if action == "history.tag" && tag.is_empty() {
                     return;
@@ -106,9 +163,8 @@ impl Window {
                     move || {
                         let mut done = vec![];
                         let mut error = None;
-                        for (i, id) in ids.into_iter().enumerate() {
-                            let reply = if op == "save" { save_capture(&id, &versions[i]) } else { ask(json!({"ask":op,"id":id,"tag":tag})) };
-                            match reply {
+                        for id in ids {
+                            match ask(json!({"ask":op,"id":id,"tag":tag})) {
                                 Ok(v) => {
                                     if v["changed"] != false {
                                         done.push(id)
@@ -136,7 +192,6 @@ impl Window {
                                 s.library.refresh_restored |= n > 0;
                                 "Restored"
                             }
-                            "save" => "Saved",
                             _ => "Tagged",
                         };
                         if s.page != "Library" {
@@ -177,7 +232,8 @@ fn applicable(l: &Library, id: &str) -> bool {
         })),
         "compare" => l.picks.len() == 2 && l.picks.iter().all(|id| l.index(id).is_some_and(|i| l.items[i].meta["kind"] != "video")),
         "join" => l.picks.len() > 1 && !l.items.iter().any(|it| l.picks.contains(it.id()) && it.meta["kind"] == "video"),
-        "open" | "preview" => l.picks.len() == 1,
+        "open" => l.picks.len() == 1,
+        "preview" => !l.picks.is_empty(),
         "words" => l.picks.len() == 1 && l.picks.iter().any(|id| l.index(id).is_some_and(|i| l.items[i].meta["kind"] != "video")),
         _ => true,
     }
@@ -199,6 +255,15 @@ pub(super) fn menu(s: &mut Window, i: usize, p: PointerPress, tx: &mut Tx) {
             s.library_action(id, tx)
         }
     })
+}
+pub(super) fn action_button(k: Look, key: &str, id: &'static str, title: &str) -> El {
+    let action = button(k, key, title, false, move |s, tx| s.library_action(id, tx)).px(8.);
+    match id {
+        "preview" => action.help("Preview selection").help_keys(["Space"]),
+        "copy" => action.help("Copy selection").help_keys(["⌘", "C"]),
+        "save" => action.help("Save selection").help_keys(["⌘", "S"]),
+        _ => action,
+    }
 }
 pub(super) fn bar(l: &Library, k: Look) -> El {
     let mut bar = row().w_full().px(24.).py(7.).center_y().gap(6.).flex_wrap();
@@ -226,7 +291,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
         bar = bar.child(k.label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.).key("selection-count"));
         for (id, title) in ACTIONS {
             if applicable(l, id) && id != "open" {
-                bar = bar.child(button(k, id, title, false, move |s, tx| s.library_action(id, tx)).px(8.))
+                bar = bar.child(action_button(k, id, id, title))
             }
         }
         bar = bar.child(glyph(k, "deselect", "Deselect", &icons::X, |s, tx| {
@@ -258,6 +323,19 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.library.viewer.is_some() {
         return viewer::key(s, e, tx);
+    }
+    if e.key == Key::Command('s')
+        && !e.mods.shift
+        && !e.mods.alt
+        && !e.mods.ctrl
+        && !tx.text_focused()
+        && !s.library.picks.is_empty()
+        && selection_available(s)
+    {
+        if !tx.key_repeat() {
+            s.library_action("save", tx);
+        }
+        return true;
     }
     let l = &mut s.library;
     if e.key == Key::Escape {
@@ -299,8 +377,8 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     let pos = l.position();
 
     match &e.key {
-        Key::Left | Key::Right if l.large => {
-            l.adjacent(e.key == Key::Right, false);
+        Key::Left | Key::Right | Key::Up | Key::Down if l.large => {
+            s.preview_step(matches!(e.key, Key::Right | Key::Down));
         }
         Key::Left | Key::Right | Key::Up | Key::Down => {
             let layout = l.layout(l.columns.get());
@@ -331,13 +409,16 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             s.show_match(index);
             tx.focus_when_shown(if s.page == "Editor" { "tab-editor" } else { "close-preview" }, true)
         }
-        Key::Text(t) if t == " " => {
+        Key::Text(t) if t == " " => s.toggle_preview(tx),
+        Key::Command('a') => {
             if pos.is_none() {
-                l.pick(l.visible[0], false, false)
+                l.pick(l.visible[0], false, false);
             }
-            l.toggle_preview(tx)
+            l.select_in_order(l.visible.iter().map(|&i| l.items[i].id().into()).collect());
+            if !l.large {
+                l.restore_scroll(tx);
+            }
         }
-        Key::Command('a') => l.select_in_order(l.visible.iter().map(|&i| l.items[i].id().into()).collect()),
         Key::Command('c') if !l.picks.is_empty() => s.library_action("copy", tx),
         Key::Delete | Key::Backspace if !l.picks.is_empty() => s.library_action("history.remove", tx),
         _ => return false,

@@ -1,5 +1,7 @@
 namespace shatter.engine
 
+priv const SAVE_PATTERN: str = "Shatter-%id"
+
 priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sys.IoError } {
     let time = std.time.parse_rfc3339(shatter.text(meta, "at")) ?? std.sys.Clock.wall()
     let zone = shatter.field(request, "time_zone")
@@ -8,7 +10,7 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
         if !shatter.text(offset, "code").is_empty() { return offset }
         std.time.at_offset(time, shatter.field(offset, "seconds").as_i64() ?? 0)
     }
-    let pattern = shatter.field(request, "pattern").as_str() ?? "Shatter-%id"
+    let pattern = shatter.field(request, "pattern").as_str() ?? SAVE_PATTERN
     let words: Vec<str> = []
     if (try pattern.find("%rf{")) is .Ok(start) {
         let end = pattern.find_from("}", start) ?? pattern.len()
@@ -36,7 +38,14 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     if !nested.is_empty() && relative.is_empty() { return shatter.refuse("usage", "Give a relative subfolder pattern with visible names separated by /.") }
     if name.is_empty() { return shatter.refuse("usage", "Choose a visible filename up to 240 bytes. Use %pn, %t, %y, %mo, %d, %wy, %h, %mi, %s, %ms, %ra{10}, %id or %%.") }
     let video = shatter.text(meta, "kind") == "video"
-    let format = std.text.lower(shatter.field(request, "format").as_str() ?? if video { "mp4" } else { "png" })
+    let original = shatter.text(meta, "original")
+    let multiple = (shatter.field(meta, "frames").as_u64() ?? 0) > 1
+    let output = if video { "mp4" }
+        else if original.ends_with(".gif") { "gif" }
+        else if multiple && original.ends_with(".webp") { "webp" }
+        else if multiple && original.ends_with(".png") { "apng" }
+        else { "png" }
+    let format = std.text.lower(shatter.field(request, "format").as_str() ?? output)
     if video && !shatter.field(request, "jpeg_above_bytes").is_null() { return shatter.refuse("usage", "Choose a still picture for a JPEG threshold.") }
     if video && !movie_output_format(format) {
         return shatter.refuse("usage", "Save videos as MP4, GIF, WebP or animated PNG.")
@@ -89,7 +98,7 @@ priv fn save_file(request: str, meta: str, fresh: str = "") -> str needs { World
         let conflict = image_matches(version, id, shatter.text(meta, "original"))
         if !conflict.is_empty() { return conflict }
     }
-    let pattern = "${shatter.field(request, "pattern").as_str() ?? "Shatter-%id"}/${shatter.text(request, "subfolder")}"
+    let pattern = "${shatter.field(request, "pattern").as_str() ?? SAVE_PATTERN}/${shatter.text(request, "subfolder")}"
     let labels = "{}"
     for (token, field) in [("%t", "title"), ("%pn", "app")] {
         if pattern.replace("%%", "").contains(token) { labels = shatter.put_text(labels, field, shatter.text(meta, field)) }
@@ -109,7 +118,15 @@ priv fn save_file(request: str, meta: str, fresh: str = "") -> str needs { World
     if !nested && guarded_save(folder) { return save_refusal() }
     if !nested && shatter.guarded_path(folder) && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
     let automatic = !shatter.field(request, "jpeg_above_bytes").is_null()
-    if (!automatic || dry) && std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "A file with that name is already there. Choose another name.") }
+    if (!automatic || dry) && std.sys.Fs.exists(path)? {
+        if shatter.without_fields(request, ["ask", "id", "dry", "if_unchanged"]) == "{}" {
+            if current_saved_copy(meta, plan, guard)? {
+                return shatter.put(shatter.put(shatter.put(plan, "changed", "false"), "already_saved", "true"), "dry", "$dry")
+            }
+            return shatter.refuse("conflict", "File exists. Use a new folder.")
+        }
+        return shatter.refuse("conflict", "A file with that name is already there. Choose another name.")
+    }
     let out = "${home()}/run/outbox/transfer-workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}"
     defer { if !dry { std.sys.Fs.remove(out) ?? () } }
     let target = "\"out\":${shatter.quote(out)},\"dry\":$dry"
@@ -130,7 +147,7 @@ priv fn save_file(request: str, meta: str, fresh: str = "") -> str needs { World
         if !issue.is_empty() { return issue }
     }
     let reply = shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
-    shatter.copy_fields(reply, result, ["quality", "lossless", "bytes", "max_bytes", "w", "h", "png_colors", "png_filter", "png_level", "dither", "jpeg_chroma", "bmp_depth", "review", "warning", "incomplete", "redacted"])
+    shatter.copy_fields(reply, result, ["quality", "lossless", "bytes", "max_bytes", "w", "h", "frames", "duration", "png_colors", "png_filter", "png_level", "dither", "jpeg_chroma", "bmp_depth", "review", "warning", "incomplete", "redacted"])
 }
 
 pub fn file_action(request: str) -> str needs { World } {
@@ -500,6 +517,7 @@ priv fn workflow_request(step: str, meta: str, url: str, preview: bool = false, 
         obj.push("id", .Str { value: id.clone() })
     }
     let request = std.json.encode(obj.finish())
+    if op == "save" && shatter.field(request, "pattern").is_null() { request = shatter.put_text(request, "pattern", SAVE_PATTERN) }
     if preview { return shatter.put(request, "dry", "true") }
     match op {
         "video.info" | "video.gif" | "video.webp" | "video.apng" => movie_input(request, -1),
@@ -960,7 +978,7 @@ priv fn workflow_plan(steps: Vec<std.json.Value>, initial: str) -> str needs { W
             pending_save = true
             saved_path = ""
             if request.is_empty() || shatter.text(request, "id") != id || !shatter.field(request, "jpeg_above_bytes").is_null() { continue }
-            let pattern = shatter.field(request, "pattern").as_str() ?? "Shatter-%id"
+            let pattern = shatter.field(request, "pattern").as_str() ?? SAVE_PATTERN
             let tokens = "$pattern/${shatter.text(request, "subfolder")}".replace("%%", "").replace("%id", "")
             if tokens.contains("%") { continue }
             let plan = if existing && !edited { answer(request) } else {

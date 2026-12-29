@@ -8,6 +8,20 @@ Press **Command–Shift–2**, let go of the keys and drag around what you need.
 
 Hold **Command** as you release to adjust the selection or mark it up. Press **Return** when it’s ready. To keep selections open by default, set **When I let go** to **Let me adjust it** in Settings.
 
+### Point something out
+
+Press **A** before or during the drag. When you let go, the selection stays open with Arrow ready. Drag from the tail to the tip. Hold **Shift** to keep it straight. Pick another tool under **Mark up** or press **M** to highlight.
+
+![The Mark up menu over a dashboard](pictures/markup.png)
+
+Press **V** and drag a mark to move it. You can also hold **Option** and drag it while drawing. Pull an end to redirect an arrow. Press the **comma** key to change the selected mark’s color or weight. The highlighter remembers its own color.
+
+![An arrow selected by its endpoints with the color and weight controls open](pictures/move-arrow.png)
+
+The arrow keys nudge a selected mark. Hold **Shift** for ten points. **Delete** removes it. **Command–Z** undoes the change and **Shift–Command–Z** brings it back. Press **Return** to take the picture. You can keep editing the marks in the Library.
+
+### Capture a shape or several areas
+
 For an irregular shape, press **F** before dragging. Trace the outline and let go to close it. Use **O** for an ellipse or **D** for a rectangle. PNG keeps the space outside the outline transparent.
 
 ![Freehand selection around three bars in the example chart](pictures/freehand.png)
@@ -27,6 +41,10 @@ For a long page, choose **Capture Scrolling Area**, select the area, scroll and 
 Drag a picture or video onto the **Library** to import a copy. Drop a local folder to preview a picture and see how many are new. Use the arrows to browse, then choose **Import** or press **Escape** to cancel. Shatter skips unchanged files you already imported from that folder.
 
 Use the **Library** search to find names, apps, tags, words or codes. Try `tag:work yesterday` or `kind:video last week`. Press **Space** to preview a capture or **Return** to open it. Switch to **List** to choose and resize columns.
+
+Select several pictures, press **Space** and use **←** and **→** to check them in selection order. Press **Escape** to return to the same group. **Command–S** saves the group. If only some files could be saved, fix the problem and try again. Shatter skips the copies that succeeded.
+
+Use **1** for actual size and **Command–0** to fit the whole picture. These shortcuts work in the editor and when browsing a folder, too.
 
 ![List view in a Library seeded with 5,000 example captures](pictures/library-list.webp)
 
@@ -48,7 +66,17 @@ With one picture selected, open **Compare cutout** and choose **Keep cutout** to
 
 ### Join or resize pictures
 
-Select pictures in the order you want. Choose **Join**, then **Top to bottom**, **Side by side** or **Stitch overlaps**. Use the last option for overlapping views of a scrolling page. Check the preview and choose **Join** to add the result to the Library.
+Select pictures in the order you want. Choose **Join**, then **Top to bottom**, **Side by side** or **Stitch overlaps**. Use the last option for overlapping views of a scrolling page. Move a picture up or down to change its position. Check the assembled page and its dimensions, then choose **Join** to keep it.
+
+![Five overlapping captures assembled into one tall page](pictures/stitch.webp)
+
+To show a change, select the earlier picture first. Choose **Join → Animated GIF**. Each picture contributes one frame, including its edits. The first sets the canvas size. Choose a frame time, press **Play** and step through the loop with the arrows. Click **Create GIF** when the order and pace feel right.
+
+![Two versions of a dashboard set to alternate every 1.2 seconds](pictures/loop.webp)
+
+From a command, run `shatter history join FIRST_ID SECOND_ID --mode gif --delay-ms 1200 --json`. Without a delay each frame lasts 800 ms.
+
+Press **Space** on an animation in the Library to watch it. Try drawing an arrow on the first frame, then look at the next one in Preview. Every frame gets the same arrow. Copy it, or export to GIF, animated PNG or WebP to keep it moving. For the first frame alone, choose PNG.
 
 Choose **Resize** to save smaller copies. Enter the longest side in pixels, choose PNG, JPEG or WebP and check the proposed folder. A small picture keeps its size. Shatter writes the copies to a new folder and leaves the originals alone. If a selected picture changes, reopen Resize to review it again.
 
@@ -64,7 +92,15 @@ Open a capture in the editor and choose a tool. Hover to see its shortcut. **Sha
 
 ![Editor with an arrow, step and highlighter on the example chat](pictures/editor.webp)
 
-![Shapes menu open beside the example chat](pictures/shapes.png)
+Arrow and Step stay active for as many marks as you need. Press **Escape** to go back to Select. **Command–C** copies the finished picture.
+
+Choose **Text** or **Callout** and type. Check the words right on the picture. Press **Return** or pick the next tool to keep them. **Escape** cancels the draft. Use **Command–Z** to undo a whole label after placing it.
+
+![Shapes menu open beside the example chat](pictures/shapes.webp)
+
+Choose **Crop → Freehand** and trace around what you want to keep. Release to close the shape. The checkerboard shows transparent pixels. Crop again to narrow it, undo the last cut with **Command–Z**, or choose **Remove crop** to restore the full picture with your marks.
+
+![A freehand crop of a chart with transparent edges](pictures/crop.webp)
 
 Use **Redact** to cover private details. **Export** makes a separate file with the marks applied.
 
@@ -78,7 +114,7 @@ Use `--redact-text "Project name"` to cover all matches for a phrase. Add `--arr
 
 Use **Backdrop** to frame a picture and **Effects** to add finishes. Save a sequence under **Presets** to reuse it. Pack a preset as a `.shatter-effects` file to take its settings and image assets to another Mac.
 
-![A border applied in the Effects panel](pictures/finishes.png)
+![A border applied in the Effects panel](pictures/finishes.webp)
 
 ## Record and trim a video
 
@@ -186,6 +222,7 @@ In a checkout, you can open the Library, type, click and inspect the result with
 tools/dev up --no-keys
 tools/dev import examples/dashboard.png --json
 tools/dev window show library --json
+tools/dev window wait-key search
 tools/dev window press search
 tools/dev window type dashboard
 tools/dev window shot result.png

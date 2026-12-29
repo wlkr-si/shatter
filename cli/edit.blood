@@ -168,13 +168,19 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 request = shatter.put(request, "pad", "$pad")
             }
         }
-        "crop" if count == 7 => {
-            let crop = "{}"
+        "crop" if count == 5 && args[3] == "freehand" => {
+            let points = json_input(args[4], "[", 8_388_608)
+            if !shatter.parse_json(points).is_array() { return usage("Give freehand a list of [x,y] points, a readable file or - for stdin.") }
+            request = shatter.put(request, "crop", shatter.put(r#"{"shape":"freehand"}"#, "points", points))
+        }
+        "crop" if count == 7 || count == 8 && args[3] == "ellipse" => {
+            let crop = if count == 8 { r#"{"shape":"ellipse"}"# } else { "{}" }
             let keys: Vec<str> = ["x", "y", "w", "h"]
             for i in 0..4 {
-                let coordinate = shatter.parse_json(args[3 + i])
+                let value = args[count - 4 + i]
+                let coordinate = shatter.parse_json(value)
                 if !coordinate.is_number() { return usage("Give a numeric value for ${keys[i]}.") }
-                crop = shatter.put(crop, keys[i], args[3 + i])
+                crop = shatter.put(crop, keys[i], value)
             }
             request = shatter.put(request, "crop", crop)
         }

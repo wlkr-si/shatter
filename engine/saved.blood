@@ -20,6 +20,31 @@ priv fn same_stamp(a: str, b: str) -> bool {
     true
 }
 
+priv fn current_saved_copy(meta: str, plan: str, guard: str) -> bool needs { World } fails { std.sys.IoError } {
+    let path = shatter.text(plan, "path")
+    let id = shatter.text(meta, "id")
+    if !shatter.capture_id(id) || shatter.text(meta, "saved") != path { return false }
+    let file = shatter.field(meta, "saved_file").encode()
+    if shatter.text(file, "format") != shatter.text(plan, "format") { return false }
+    let .Some(revision) = shatter.field(file, "revision").as_u64() else { return false }
+    let stamp = shatter.field(file, "stamp").encode()
+    let .Ok(before) = try std.sys.Fs.lstat(path) else { return false }
+    if !(before.kind is .File) || watch_key(before) != shatter.text(stamp, "identity") || before.len != (shatter.field(stamp, "bytes").as_u64() ?? std.u64.MAX) { return false }
+    if !same_stamp(shatter.field(copy_stamp(path), "stamp").encode(), stamp) { return false }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if share_problem(upload_check(guard)) { return false }
+    let current = capture(id)
+    if shatter.text(current, "saved") != path || shatter.field(current, "saved_file").encode() != file { return false }
+    let dir = "${home()}/captures/$id"
+    let history = optional_document("$dir/edit-history.json")?
+    if history.is_empty() {
+        if revision != 0 || has_edit(dir) { return false }
+    } else if shatter.field(history, "revision").as_u64() != .Some(revision) { return false }
+    let .Ok(after) = try std.sys.Fs.lstat(path) else { return false }
+    after.kind is .File && watch_key(after) == watch_key(before) && after.changed.ns == before.changed.ns
+}
+
 priv fn record_saved(id: str, out: str, quality: f64, output: str) -> str needs { World } {
     let issue = try { write_saved(id, out, quality, output)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
     if issue.is_empty() { return "" }

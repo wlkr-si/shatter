@@ -29,6 +29,14 @@ Solid Redact left zero words. The earlier default Blur left both larger rows com
 
 ### Canvas and crop
 
+Choose Crop, then Rectangle, Ellipse or Freehand. Drag around what to keep and release. The last point of a freehand loop connects to the first automatically. A checkerboard shows the parts that will be transparent. **Remove crop** restores the full picture with its marks. Undo and Redo include the outline.
+
+Use original pixel coordinates in `edit ID crop 20 30 400 280`, `edit ID crop ellipse 20 30 400 280` or `edit ID crop freehand '[[20,30],[420,30],[350,240],[70,310]]'`. For a longer path, pass `-` and pipe the array to standard input. Freehand accepts 3 to 4096 points. The frame encloses their outermost pixels. At crossings the fill alternates between inside and outside.
+
+A second crop can narrow an ellipse or a freehand outline. The earlier outlines stay in `crop_masks` so the transparent corners stay clear. A crop with no visible intersection fails and leaves the picture as it was. Undo drops the latest cut. **Remove crop** clears the frame and its masks together.
+
+The `edit.crop` request takes `{"crop":{"shape":"ellipse","x":20,"y":30,"w":400,"h":280}}` or `{"crop":{"shape":"freehand","points":[[20,30],[420,30],[350,240],[70,310]]}}`. Keep the shape on a four-point freehand loop to distinguish it from perspective correction. Use `{"crop":null}` to clear it. Marks are applied before the mask. Effects and the backdrop follow it.
+
 `settings set auto_grow_canvas true` lets new, moved, duplicated or changed marks extend an uncropped picture. The default is off. Shatter records the resulting margins in `outset` so reopening, sharing and undoing keep the same canvas. Each side can grow by up to 8192 pixels within the 128 megapixel limit. Moving back or clearing marks keeps that space. Undo restores the earlier size.
 
 `edit ID insert below FILE` or `edit ID insert right FILE` takes a picture at its natural size and adds it along the current bottom or right edge, aligned left or top. This is an ordinary image mark with its own copy of the file. Clear a crop first. The request is `edit.insert` with `side` and `path`.
@@ -164,6 +172,10 @@ The review checks for unusual strings, uncertain or clipped text, unmatched fiel
 
 An ID requests the saved edit. Text, codes and look use its visible pixels and report `edited:true` for an edited picture. Text also reports `redacted:true` when a solid cover is present. Coordinates refer to the rendered image. History search drops the earlier reading as soon as an edit is published. Only words from the visible result can match. History hides the source paths and labels for edited captures. Use `history show ID --original` only when the original is wanted.
 
+An animation uses one edit document across the whole sequence. Crop, marks, effects and the backdrop apply to every frame. Use `export ID --out NAME.gif`, `.apng` or `.webp` to keep the motion. A still format such as PNG or JPEG uses the first frame. For a temporary animated PNG preview, call `history playback ID --if-unchanged VERSION` with the `image_version` from `history show ID`.
+
+History marks a picture as edited while it has an edit document or an undo stack. After the last visible change is undone, `edit ID show` reports `edited:false` and Redo remains available. The Library still uses the rendered copy.
+
 A replacement preview over a saved edit requires `render ID --edit DOCUMENT --original`. This lets the editor position marks before geometry effects. Export always uses the saved edit. Effects previews append effects to that edit. Updating it replaces the thumbnail, refreshes pins and dismisses the previous toast. A workflow checks earlier text against the visible edit. It keeps the reading when the words and requested match boxes agree and supersedes a reading that could reveal covered words.
 
 The path of an original, render, preview or thumbnail in the library means the same as the capture ID once it has an edit. This also holds for links to it and for image marks. Files left in the trash are refused.
@@ -235,6 +247,8 @@ Choose Default, Sharing, Editing or Archiving with `video-purpose-default`, `vid
 ## Picture editor
 
 Draw with Pen, Marker or Freeform from the first press through release. Returning to the starting point keeps the loop. A new stroke can start over a previous one. Choose Select to move a mark. Shatter keeps long strokes within 4,096 points by thinning earlier points as the stroke grows.
+
+Text and Callout preview the pending words on the picture. Return, changing tools, switching pages and copying the picture finish a label. Escape discards the draft. Choosing another layer commits the change first. Each label is one edit. When text is selected in the field, Command–C copies that selection.
 
 The editor carries the displayed picture version into actions that use its pixels. If another window or command changes the picture, reopen it before copying or saving. A solid cover in an overlap follows the corresponding pixels in a stitched page even when a different frame supplies that part of the page.
 

@@ -25,8 +25,10 @@ pub struct Coast {
 }
 
 pub fn coast(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
+    let preview = s.poll_text(tx);
     let e = &mut s.editor;
-    let Some(glide) = &e.coast else { return false };
+    let changed = e.poll_copy(tx);
+    let Some(glide) = &e.coast else { return changed || preview };
     let duration = (now - glide.start).max(0.) as f32;
     let left = rune::deceleration::FAST.powf(duration * 1000.);
     let frame = Frame::new(e, glide.viewport[0], glide.viewport[1]);
@@ -131,6 +133,15 @@ fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
     if matches!(e.tool, "line" | "arrow" | "pen" | "marker" | "freeform" | "rect" | "ellipse" | "triangle" | "star" | "polygon") {
         m["width"] = json!(e.width)
     }
+    if e.repeating()
+        && let Some(previous) = e.style().filter(|m| kind(m) == e.tool)
+    {
+        for key in ["color", "width", "size", "shadow", "dash", "heads", "head", "style"] {
+            if !previous[key].is_null() {
+                m[key] = previous[key].clone();
+            }
+        }
+    }
     m
 }
 
@@ -177,26 +188,43 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
     if tx.button() == rune::PointerButton::Middle {
         return Some(Operation::Pan(frame.clamp_pan(e.pan)));
     }
+    let picture = Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]);
+    let handle = if e.tool == "select" || e.repeating() {
+        e.current().filter(|m| m["locked"] != true && m["hidden"] != true).and_then(|m| {
+            let b = frame.bounds(e, m);
+            targets(m, frame, b)
+                .iter()
+                .enumerate()
+                .map(|(i, q)| (i, (d.x - q[0]).hypot(d.y - q[1])))
+                .filter(|(_, distance)| *distance <= 8.)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| Operation::Resize(m.clone(), i, frame.map(handles(m, b)[i])))
+        })
+    } else {
+        None
+    };
+    if handle.is_none() && !picture.contains([d.x, d.y], 0.001) && !matches!(e.tool, "select" | "hand") {
+        return None;
+    }
     e.cursor = None;
+    e.copied_until = None;
     tx.blur();
     e.palette.dismiss();
     e.font = None;
     e.input = None;
+    if handle.is_some() {
+        return handle;
+    }
+    if e.repeating()
+        && let Some(m) = e.current().filter(|m| hit(m, p, 5. / frame.scale, frame.bounds(e, m)))
+    {
+        return Some(Operation::Move(m.clone()));
+    }
     match e.tool {
         "select" => {
-            if let Some(m) = e.current().filter(|m| m["locked"] != true && m["hidden"] != true)
-                && let Some((i, _)) = targets(m, frame, frame.bounds(e, m))
-                    .iter()
-                    .enumerate()
-                    .map(|(i, q)| (i, (d.x - q[0]).hypot(d.y - q[1])))
-                    .filter(|(_, distance)| *distance <= 8.)
-                    .min_by(|a, b| a.1.total_cmp(&b.1))
-            {
-                return Some(Operation::Resize(m.clone(), i, frame.map(handles(m, frame.bounds(e, m))[i])));
-            }
-            if !Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]).contains([d.x, d.y], 5.) {
+            if !picture.contains([d.x, d.y], 5.) {
                 e.selected.clear();
-                return (e.zoom > 1.).then(|| Operation::Pan(frame.clamp_pan(e.pan)));
+                return (e.view_zoom() > e.fit_zoom(frame.viewport)).then(|| Operation::Pan(frame.clamp_pan(e.pan)));
             }
             let found = e.marks().iter().rev().find(|m| hit(m, p, 5. / frame.scale, frame.bounds(e, m))).cloned();
             tx.scroll_to_instant("inspector", 0., 0.);
@@ -208,7 +236,7 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
                     return None;
                 }
                 Some(Operation::Move(m))
-            } else if e.zoom > 1. {
+            } else if e.view_zoom() > e.fit_zoom(frame.viewport) {
                 Some(Operation::Pan(frame.clamp_pan(e.pan)))
             } else {
                 None
@@ -220,8 +248,25 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
     }
 }
 
+impl Editor {
+    fn lasso(&self) -> bool {
+        self.tool == "crop" && self.crop_shape == "freehand"
+    }
+
+    fn tracing(&self) -> bool {
+        self.lasso() || matches!(self.tool, "pen" | "marker" | "freeform")
+    }
+
+    fn snap_drawing(&self) -> bool {
+        !self.lasso() && matches!(self.tool, "arrow" | "line" | "rect" | "ellipse" | "triangle" | "star" | "polygon" | "crop")
+    }
+}
+
 fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: bool) {
     tx.instant();
+    if d.phase == Phase::Down && tx.button() != rune::PointerButton::Middle && !s.finish_text() {
+        return;
+    }
     let e = &mut s.editor;
     if tx.button() != rune::PointerButton::Middle && e.before_effects.is_some() && !e.editing_marks() && e.tool == "select" {
         return;
@@ -230,17 +275,13 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
     let snapping = !d.press_mods().alt && !tx.mods().cmd;
     if d.phase == Phase::Down {
         e.coast = None;
-        let inside = Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]).contains([d.x, d.y], 0.);
-        if !inside && !matches!(e.tool, "select" | "hand") && tx.button() != rune::PointerButton::Middle {
-            return;
-        }
         let Some(op) = start(e, p, d, frame, tx) else { return };
-        if matches!(op, Operation::Draw)
-            && matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "triangle" | "star" | "polygon" | "crop")
-            && snapping
-        {
+        if matches!(op, Operation::Draw) && e.snap_drawing() && snapping {
             let (offset, _) = snap(e, frame, Bounds(p, p), "");
             p = std::array::from_fn(|i| p[i] + offset[i])
+        }
+        if matches!(op, Operation::Draw) && e.tool == "crop" {
+            p = frame.crop_point(p, e.source_size);
         }
         e.drag = Some(Gesture { op, guides: [None; 2], start: p, end: p, mark: Value::Null, path: vec![p] });
     }
@@ -255,8 +296,9 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
 fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release: Option<Point>, snapping: bool, tx: &mut Tx) {
     let e = &mut s.editor;
     let Some(mut g) = e.drag.take() else { return };
-    if let Operation::Resize(_, _, origin) = &g.op {
-        p = frame.unmap([origin[0] + dx, origin[1] + dy]);
+    if let Operation::Resize(mark, _, origin) = &g.op {
+        let at = [origin[0] + dx, origin[1] + dy];
+        p = if kind(mark) == "step" { frame.unmap_handle(at) } else { frame.unmap(at) };
     }
     let mut delta = [p[0] - g.start[0], p[1] - g.start[1]];
     let moved = dx.hypot(dy) > 2.;
@@ -269,7 +311,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
                 Some((Bounds(translate(a), translate(b)), field(m, "id")))
             }
             Operation::Resize(m, _, _) if kind(m) != "cut" => Some((Bounds(p, p), field(m, "id"))),
-            Operation::Draw if matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "triangle" | "star" | "polygon" | "crop") => {
+            Operation::Draw if e.snap_drawing() => {
                 Some((Bounds(p, p), ""))
             }
             _ => None,
@@ -283,6 +325,9 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
             }
         }
     }
+    if matches!(g.op, Operation::Draw) && e.tool == "crop" {
+        p = frame.crop_point(p, e.source_size);
+    }
     g.end = p;
     if matches!(&g.op,Operation::Move(m) if kind(m)=="cut") {
         delta = delta.map(f32::round)
@@ -291,7 +336,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
         Operation::Move(m) => shift(m, delta),
         Operation::Resize(m, i, _) => preview(m, resize(m, frame.bounds(e, m), *i, p)),
         Operation::Draw => {
-            if matches!(e.tool, "pen" | "marker" | "freeform") {
+            if e.tracing() {
                 if g.path.last() != Some(&p) {
                     if g.path.len() == 4096 {
                         let mut keep = false;
@@ -306,7 +351,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
                     e.drag = Some(g);
                     return;
                 }
-                if g.path.len() == 1 && e.tool != "freeform" {
+                if g.path.len() == 1 && matches!(e.tool, "pen" | "marker") {
                     g.path.push(p);
                 }
             }
@@ -364,14 +409,25 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
                 }
                 return;
             }
-            if e.tool == "freeform" && g.path.len() < 3 {
+            if (e.tool == "freeform" || e.lasso()) && g.path.len() < 3 {
                 return;
             }
             match e.tool {
-                "crop" => json!({"ask":"edit.crop","crop":Bounds(g.start,p).patch()}),
+                "crop" => {
+                    if !e.lasso() && (p[0] == g.start[0] || p[1] == g.start[1]) {
+                        return;
+                    }
+                    let mut crop = Bounds(g.start, p).patch();
+                    if e.lasso() {
+                        crop = json!({"shape":"freehand","points":g.path});
+                    } else if e.crop_shape == "ellipse" {
+                        crop["shape"] = json!("ellipse");
+                    }
+                    json!({"ask":"edit.crop","crop":crop})
+                }
                 "emoji" | "image" | "text" | "callout" => {
                     if e.tool == "callout" {
-                        let size = (e.short_side / 30.).round().max(14.);
+                        let size = (e.short_side() / 30.).round().max(14.);
                         if !moved || n(&g.mark, "w") < 3. * size {
                             g.mark["w"] = json!((8. * size).min(frame.crop.rect()[2].max(1.)));
                         }
@@ -391,7 +447,8 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
         }
         _ => return,
     };
-    if !matches!(e.tool, "crop" | "cut" | "pen" | "marker") {
+    let queued = e.repeating() && action["ask"] == "edit.add";
+    if !queued && !matches!(e.tool, "crop" | "cut" | "pen" | "marker") {
         e.pending_mark = Some(g.mark)
     }
     s.edit(action)
@@ -413,6 +470,7 @@ fn key(s: &mut Window, frame: Frame, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if !finish {
             let p = frame.unmap(cursor.at);
+            let p = if e.tool == "crop" { frame.crop_point(p, e.source_size) } else { p };
             let op = match e.tool {
                 "hand" => Operation::Pan(frame.clamp_pan(e.pan)),
                 "words" => Operation::Words,
@@ -434,6 +492,15 @@ fn key(s: &mut Window, frame: Frame, event: &KeyEvent, tx: &mut Tx) -> bool {
         advance(s, frame, frame.unmap(at), delta, finish.then_some([0.; 2]), false, tx);
     }
     true
+}
+
+fn oval([x, y, w, h]: [f32; 4], map: impl Fn(Point) -> Point) -> Vec<Point> {
+    (0..=96)
+        .map(|i| {
+            let t = std::f32::consts::TAU * i as f32 / 96.;
+            map([x + w * (1. + t.cos()) / 2., y + h * (1. + t.sin()) / 2.])
+        })
+        .collect()
 }
 
 fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
@@ -494,16 +561,12 @@ fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
                 color,
             )
         }
-        "ellipse" => shape.stroke(
-            (0..=64)
-                .map(|i| {
-                    let t = std::f32::consts::TAU * i as f32 / 64.;
-                    map([x + w * (1. + t.cos()) / 2., y + h * (1. + t.sin()) / 2.])
-                })
-                .collect::<Vec<_>>(),
-            width,
-            color,
-        ),
+        "ellipse" => shape.stroke(oval(b.rect(), map), width, color),
+        "step" if m["id"].is_null() => {
+            let [cx, cy] = map(b.center());
+            let r = (w * f.scale * 0.5).max(4.);
+            shape.rounded_rect([cx - r, cy - r, 2. * r, 2. * r], r, color)
+        }
         "redact" => shape.fill(b.corners().map(map), color),
         "rect" => {
             let [a, b, c, d] = b.corners().map(map);
@@ -518,6 +581,9 @@ fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
 
 fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
     let mut shape = inspector::outlines(e, f, k);
+    if e.text_picture().is_some() {
+        return shape;
+    }
     for item in &e.edits {
         if !item.mark.is_null() {
             shape = stroke(shape, &item.mark, f.bounds(e, &item.mark), f, k);
@@ -539,10 +605,21 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
             shape = shape.rect(Bounds(f.map(b.0), f.map(b.1)).rect(), k.danger.alpha(0.24));
         }
     }
-    if let Some(g) = &e.drag
-        && matches!(g.op, Operation::Draw)
-        && matches!(e.tool, "pen" | "marker" | "freeform")
-    {
+    if let Some(g) = &e.drag && matches!(g.op, Operation::Draw) && e.tool == "crop" {
+        let outline = if e.lasso() {
+            outline("polygon", g.path.iter().map(|p| f.map(*p)).collect())
+        } else if e.crop_shape == "ellipse" {
+            oval(Bounds(g.start, g.end).rect(), |p| f.map(p))
+        } else {
+            let [a, b, c, d] = Bounds(g.start, g.end).corners().map(|p| f.map(p));
+            vec![a, b, c, d, a]
+        };
+        if outline.len() > 1 {
+            shape = shape.stroke(outline.clone(), 3.5, Color::BLACK.alpha(0.65)).stroke(outline, 1.5, k.focus);
+        }
+        return shape;
+    }
+    if let Some(g) = &e.drag && matches!(g.op, Operation::Draw) && e.tracing() {
         let path = outline(e.tool, g.path.iter().map(|p| f.map(*p)).collect());
         let color = rune::hex(&e.color).unwrap_or(k.focus);
         return if path.len() < 2 {
@@ -604,9 +681,18 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
 pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
     let frame = Frame::new(e, w, h);
     let mut mat = el().key("canvas").role("image").label(format!("{} canvas", e.name)).size(w, h).fill(k.mat).clip_rounded(6.);
-    let mut picture =
-        el().picture(&e.id).instant_changes().absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).a11y_hidden();
+    let [iw, ih] = e.oriented();
+    let [left, top] = frame.offset;
+    let [width, height] = frame.size;
+    let mut picture = el()
+        .picture(&e.id)
+        .label(format!("[{iw},{ih},{left},{top},{width},{height}]"))
+        .instant_changes()
+        .absolute(frame.offset[0], frame.offset[1])
+        .size(frame.size[0], frame.size[1])
+        .a11y_hidden();
     if let Some(image) = e.displayed() {
+        picture = picture.pixels_tile(ui::transparency(), [16.; 2]).pixels_tint(k.ink.alpha(0.08));
         for (i, &(offset, ref tile)) in image.tiles.iter().enumerate() {
             let (tw, th) = tile.size();
             let (tw, th) = (tw as f32 * frame.scale, th as f32 * frame.scale);
@@ -634,24 +720,6 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
             )
             .child(picture)
             .child(canvas(overlay(e, frame, k)).absolute(0., 0.).size(w, h).a11y_hidden())
-            .on_layout_tx(|s: &mut Window, [_, _, w, h], tx| {
-                let e = &mut s.editor;
-                let viewport = [w, h];
-                let scale = tx.scale();
-                if e.viewport != viewport || e.backing_scale != scale {
-                    e.viewport = viewport;
-                    e.backing_scale = scale;
-                    e.cancel_drag();
-                    e.pointer = None;
-                    e.pan = Frame::new(e, w, h).clamp_pan(e.pan);
-                    if e.tool == "redact" {
-                        e.show_place();
-                    }
-                    tx.instant();
-                } else {
-                    tx.live_only();
-                }
-            })
             .pointer_buttons([rune::PointerButton::Middle])
             .on_drag(move |s: &mut Window, d, tx| gesture(s, d, tx, frame, k.reduced))
             .on_pointer_move_local(|s: &mut Window, p, tx| {

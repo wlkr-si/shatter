@@ -281,7 +281,7 @@ static NSDictionary *FileRepresentation(NSString *path, NSUInteger *remaining, B
       CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)bytes, NULL);
       NSDictionary *props = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
       double pixels = [props[@"PixelWidth"] doubleValue] * [props[@"PixelHeight"] doubleValue];
-      if (source && pixels > 0 && pixels * 4 <= *remaining) {
+      if (source && CGImageSourceGetCount(source) == 1 && pixels > 0 && pixels * 4 <= *remaining) {
         BOOL fitsRaw = [props[@"Depth"] unsignedIntegerValue] == 8 && pixels * 4 + 1024 * 1024 <= *remaining;
         if (single && fitsRaw && atomic_load(&pendingTiffCount) < 2) {
           item[@"tiffLimit"] = @(*remaining);

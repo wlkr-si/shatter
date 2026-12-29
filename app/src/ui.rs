@@ -1,6 +1,19 @@
 use super::*;
 use rune::{Align, Color, ScrollSpec, TextStyle, text, text_input};
 
+pub fn transparency() -> &'static rune::Pixels {
+    static TILE: std::sync::OnceLock<rune::Pixels> = std::sync::OnceLock::new();
+    TILE.get_or_init(|| {
+        let mut alpha = vec![0; 16 * 16 * 4];
+        for (index, pixel) in alpha.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if (index % 16 < 8) == (index / 16 < 8) {
+                pixel.fill(255);
+            }
+        }
+        rune::Pixels::from_rgba(16, 16, alpha)
+    })
+}
+
 #[derive(Clone, Copy)]
 pub struct KeyCursor {
     pub at: [f32; 2],

@@ -8,10 +8,12 @@ pub(super) struct Viewer {
     picture: Option<FilePicture>,
     loading: bool,
     entering_path: bool,
-    zoom: f32,
+    zoom: Option<f32>,
     size: [f32; 2],
+    backing: f32,
     pan: [f32; 2],
     origin: [f32; 2],
+    pointer: Option<[f32; 2]>,
     wheel: f32,
     moved: bool,
     importing: Option<ImportPreview>,
@@ -48,15 +50,19 @@ struct FilePicture {
     path: String,
     name: String,
     pixels: Pixels,
-    animated: bool,
+    size: [f32; 2],
+    requested: u32,
+    frames: usize,
+    playback: OnceCell<rune::AnimationControl>,
     previous: bool,
     next: bool,
 }
 
-fn picture(path: &str, direction: &str) -> Reply<FilePicture> {
+fn picture(path: &str, direction: &str, requested: u32) -> Reply<FilePicture> {
     let out = line::temporary("png");
     let output = out.to_str().ok_or("Could not prepare the preview path.")?;
-    let mut args = vec!["view", path, "--out", output];
+    let limit = requested.to_string();
+    let mut args = vec!["view", path, "--out", output, "--max", &limit];
     if !direction.is_empty() {
         args.push(direction)
     }
@@ -66,7 +72,10 @@ fn picture(path: &str, direction: &str) -> Reply<FilePicture> {
         Ok(FilePicture {
             path: field(&reply, "path").into(),
             name: field(&reply, "name").into(),
-            animated: reply["frames"].as_u64().unwrap_or(1) > 1,
+            frames: reply["frames"].as_u64().unwrap_or(1) as usize,
+            playback: OnceCell::new(),
+            size: [reply["w"].as_u64().unwrap_or(width as u64) as f32, reply["h"].as_u64().unwrap_or(height as u64) as f32],
+            requested,
             pixels: Pixels::from_rgba(width, height, pixels),
             previous: reply["previous"] == true,
             next: reply["next"] == true,
@@ -103,9 +112,10 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
         tx.blur();
     }
     viewer.loading = true;
+    let edge = viewer.preview_edge();
     let ticket = s.library.viewer_ticket;
     s.run(
-        move || Ok(picture(&path, if step.is_some() { "" } else { direction })),
+        move || Ok(picture(&path, if step.is_some() { "" } else { direction }, edge)),
         move |s, result| {
             if s.library.viewer_ticket != ticket {
                 return;
@@ -115,7 +125,7 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
             match result {
                 Ok(picture) => {
                     if s.library.prefs["viewer_keep_zoom"] != true || direction.is_empty() {
-                        viewer.zoom = 1.;
+                        viewer.zoom = None;
                     }
                     viewer.pan = [0.; 2];
                     if let (Some(plan), Some(index)) = (&mut viewer.importing, step) {
@@ -124,6 +134,7 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
                     viewer.path = TextEdit::new(&picture.path);
                     viewer.entering_path = false;
                     viewer.picture = Some(picture);
+                    refine(s);
                 }
                 Err(message) => {
                     if direction.is_empty() {
@@ -138,9 +149,8 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
 
 fn start(s: &mut Window, tx: &mut Tx) {
     s.library.viewer_ticket = s.library.viewer_ticket.wrapping_add(1);
-    let mut viewer = Viewer::default();
-    viewer.zoom = 1.;
-    s.library.viewer = Some(viewer);
+    s.library.viewer = Some(Viewer::default());
+    tx.instant();
     tx.focus_when_shown("folder-picture-path", true);
 }
 
@@ -179,14 +189,28 @@ fn cancel_import(s: &mut Window, tx: &mut Tx) {
 
 pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(viewer) = &mut s.library.viewer else { return false };
+    let viewing =
+        viewer.picture.is_some() && !viewer.entering_path && !tx.text_focused() && (tx.focused().is_none() || tx.focus_within("folder-viewer"));
     match event.key {
         Key::Escape if viewer.importing.is_some() => cancel_import(s, tx),
-        Key::Escape if viewer.entering_path && viewer.picture.is_some() => {
+        Key::Escape if viewer.entering_path => {
+            if let Some(pic) = &viewer.picture {
+                viewer.path = TextEdit::new(&pic.path);
+            }
             viewer.entering_path = false;
             tx.focus_when_shown("folder-edit-path", true);
         }
         Key::Escape => close(s, tx),
-        Key::Left | Key::Right | Key::Up | Key::Down if event.mods.shift && !viewer.entering_path && viewer.zoom > 1. => {
+        Key::Command('0') if viewing => set_zoom(s, None, None, tx),
+        Key::Text(ref text) if viewing && text == "1" && !event.mods.cmd && !event.mods.ctrl && !event.mods.alt && !event.mods.shift => {
+            let at = viewer.pointer;
+            set_zoom(s, Some(1.), at, tx);
+        }
+        Key::Command('+' | '=' | '-') if viewing => {
+            let at = viewer.pointer;
+            zoom(s, if event.key == Key::Command('-') { 0.8 } else { 1.25 }, at, tx);
+        }
+        Key::Left | Key::Right | Key::Up | Key::Down if event.mods.shift && viewing => {
             match event.key {
                 Key::Left => viewer.pan[0] += 32.,
                 Key::Right => viewer.pan[0] -= 32.,
@@ -203,18 +227,86 @@ pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn zoom(s: &mut Window, factor: f32, tx: &mut Tx) {
-    if let Some(v) = &mut s.library.viewer {
-        tx.instant();
-        v.zoom = (v.zoom * factor).clamp(1., 8.);
-        v.clamp_pan();
+fn set_zoom(s: &mut Window, zoom: Option<f32>, at: Option<[f32; 2]>, tx: &mut Tx) {
+    let Some(v) = &mut s.library.viewer else { return };
+    let before = v.scale();
+    let [min, max] = v.range();
+    v.zoom = zoom.map(|z| z.clamp(min, max));
+    let factor = v.scale() / before;
+    v.pan = std::array::from_fn(|i| {
+        let point = at.map_or(0., |p| p[i] - v.size[i] / 2.);
+        point + (v.pan[i] - point) * factor
+    });
+    v.clamp_pan();
+    tx.instant();
+    refine(s);
+}
+
+fn zoom(s: &mut Window, factor: f32, at: Option<[f32; 2]>, tx: &mut Tx) {
+    let Some(v) = &s.library.viewer else { return };
+    if factor.is_finite() && factor > 0. {
+        let next = v.scale() * factor;
+        set_zoom(s, Some(next), at, tx);
     }
 }
 
+fn refine(s: &mut Window) {
+    let Some(v) = &mut s.library.viewer else { return };
+    let scale = v.scale().min(1.);
+    let Some(pic) = &mut v.picture else { return };
+    let [w, h] = pic.size;
+    let edge = w.max(h);
+    let limit = (edge * (12_582_912. / (w * h)).sqrt().min(1.)).min(8192.) as u32;
+    if pic.requested >= limit || edge * scale <= pic.requested as f32 + 1. {
+        return;
+    }
+    pic.requested = limit;
+    let path = pic.path.clone();
+    let ticket = s.library.viewer_ticket;
+    s.dispatch(
+        move || {
+            let result = picture(&path, "", limit);
+            (path, result)
+        },
+        move |s, (path, result)| {
+            if s.library.viewer_ticket != ticket {
+                return;
+            }
+            let Some(v) = &mut s.library.viewer else { return };
+            let Some(pic) = v.picture.as_mut().filter(|p| p.path == path && p.requested == limit) else { return };
+            match result {
+                Ok(sharp) if sharp.size == pic.size => pic.pixels = sharp.pixels,
+                Ok(_) => s.fail("The picture changed. Open it again.".into()),
+                Err(why) => s.fail(why),
+            }
+        },
+    );
+}
+
 impl Viewer {
+    fn preview_edge(&self) -> u32 {
+        (self.size[0].max(self.size[1]) * self.backing).ceil().clamp(1280., 3072.) as u32
+    }
+    fn fit(&self) -> f32 {
+        let Some(pic) = &self.picture else { return 1. };
+        let [w, h] = pic.size;
+        ((self.size[0] / w).min(self.size[1] / h) * self.backing).max(0.00001)
+    }
+    fn scale(&self) -> f32 {
+        self.zoom.unwrap_or_else(|| self.fit())
+    }
+    fn range(&self) -> [f32; 2] {
+        let fit = self.fit();
+        [(fit / 10.).min(0.1), (fit * 8.).max(8.)]
+    }
+    fn displayed(&self) -> [f32; 2] {
+        let Some(pic) = &self.picture else { return [0.; 2] };
+        let scale = self.scale() / self.backing.max(1.);
+        pic.size.map(|n| n * scale)
+    }
     fn clamp_pan(&mut self) {
-        for i in 0..2 {
-            let bound = self.size[i] * (self.zoom - 1.) / 2.;
+        for (i, length) in self.displayed().into_iter().enumerate() {
+            let bound = ((length - self.size[i]) / 2.).max(0.);
             self.pan[i] = self.pan[i].clamp(-bound, bound);
         }
     }
@@ -248,6 +340,7 @@ fn import(s: &mut Window, tx: &mut Tx) {
         return s.fail("Shatter is not running. Open it and try again.".into());
     };
     v.loading = true;
+    let edge = v.preview_edge();
     let preferred = v.picture.as_ref().filter(|_| !v.entering_path).map(|pic| pic.name.clone());
     let ticket = s.library.viewer_ticket;
     s.run(
@@ -258,7 +351,7 @@ fn import(s: &mut Window, tx: &mut Tx) {
                 let preview = if dry && !names.is_empty() {
                     let index = names.iter().position(|name| Some(name) == preferred.as_ref()).unwrap_or_default();
                     let plan = ImportPreview { folder: path, names, index };
-                    let pic = picture(&plan.path(index), "")?;
+                    let pic = picture(&plan.path(index), "", edge)?;
                     Some((plan, pic))
                 } else {
                     None
@@ -285,7 +378,7 @@ fn import(s: &mut Window, tx: &mut Tx) {
                     let failed = line::items(&data, "failed").len();
                     let dropped = v.dropped;
                     if let Some((plan, pic)) = preview {
-                        v.zoom = 1.;
+                        v.zoom = None;
                         v.pan = [0.; 2];
                         v.path = TextEdit::new(&pic.path);
                         v.picture = Some(pic);
@@ -323,8 +416,47 @@ fn import(s: &mut Window, tx: &mut Tx) {
     );
 }
 
+fn zoom_controls(viewer: &Viewer, picture: &FilePicture, k: Look) -> El {
+    let [min, max] = viewer.range();
+    let scale = viewer.scale();
+    let percent = scale * 100.;
+    let mut label = if percent < 0.05 {
+        "<0.1%".into()
+    } else if (percent.round() - percent).abs() < 0.05 {
+        format!("{percent:.0}%")
+    } else {
+        format!("{percent:.1}%")
+    };
+    let (w, h) = picture.pixels.size();
+    if picture.size[0].max(picture.size[1]) * scale.min(1.) > w.max(h) as f32 + 1. {
+        label.push_str(" preview");
+    }
+    row()
+        .center_y()
+        .gap(4.)
+        .child(
+            button(k, "zoom-fit", "Fit", false, |s, tx| set_zoom(s, None, None, tx))
+                .px(8.)
+                .help("Fit picture")
+                .help_keys(["⌘", "0"])
+                .a11y_selected(viewer.zoom.is_none()),
+        )
+        .child(
+            button(k, "zoom-actual", "Actual size", false, |s, tx| set_zoom(s, Some(1.), None, tx))
+                .px(8.)
+                .help("Actual size")
+                .help_keys(["1"])
+                .a11y_selected(viewer.zoom == Some(1.)),
+        )
+        .child(glyph(k, "zoom-out", "Zoom out", &icons::MINUS, |s, tx| zoom(s, 0.8, None, tx)).help_keys(["⌘", "−"]).disabled(scale <= min))
+        .child(row().min_w(54. * k.scale).center().child(k.status(&label, 13.).key("zoom-scale")))
+        .child(glyph(k, "zoom-in", "Zoom in", &icons::PLUS, |s, tx| zoom(s, 1.25, None, tx)).help_keys(["⌘", "+"]).disabled(scale >= max))
+}
+
 pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
-    let input = k.prompted(&viewer.path, "folder-picture-path", "Picture path")
+    let mut transport = None;
+    let input = k
+        .prompted(&viewer.path, "folder-picture-path", "Picture path")
         .spellcheck(false)
         .w_full()
         .on_edit_opt(|s: &mut Window| s.library.viewer.as_mut().map(|v| &mut v.path))
@@ -387,7 +519,21 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
         controls =
             controls.child(button(k, "import-folder", "Import folder", false, import).disabled(viewer.loading || viewer.path.text.trim().is_empty()));
     }
-    let mut canvas = el().grow(1.).min_h(0.).w_full().fill(k.mat).radius(6.).border(1., k.line);
+    let mut extra = None;
+    let mut canvas = el().grow(1.).min_h(0.).w_full().fill(k.mat).radius(6.).border(1., k.line).on_layout_tx(|s: &mut Window, [_, _, w, h], tx| {
+        let Some(v) = &mut s.library.viewer else { return };
+        let backing = tx.scale().max(1.);
+        if v.size != [w, h] || v.backing != backing {
+            v.size = [w, h];
+            v.backing = backing;
+            v.pointer = None;
+            v.clamp_pan();
+            tx.instant();
+            refine(s);
+        } else {
+            tx.live_only();
+        }
+    });
     if let Some(picture) = &viewer.picture {
         if viewer.importing.is_none() && !viewer.entering_path {
             controls = controls.child(
@@ -399,13 +545,17 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
                 })
                 .disabled(viewer.loading),
             );
-            controls = controls
-                .child(glyph(k, "zoom-out", "Zoom out", &icons::MINUS, |s, tx| zoom(s, 0.8, tx)).disabled(viewer.zoom <= 1.))
-                .child(button(k, "zoom-fit", &format!("{:.0}%", viewer.zoom * 100.), false, |s, tx| zoom(s, 0., tx)).help("Fit picture").w(64.))
-                .child(glyph(k, "zoom-in", "Zoom in", &icons::PLUS, |s, tx| zoom(s, 1.25, tx)).disabled(viewer.zoom >= 8.))
-                .child(glyph(k, "folder-full-screen", "Toggle full screen", &icons::FOCUS, |_, tx| tx.toggle_full_screen()));
         }
         if !viewer.entering_path {
+            let zoom = zoom_controls(viewer, picture, k);
+            if viewer.size[0] < 810. * k.scale {
+                extra = Some(row().w_full().center().child(zoom));
+            } else {
+                controls = controls.child(zoom);
+            }
+            if viewer.importing.is_none() {
+                controls = controls.child(glyph(k, "folder-full-screen", "Toggle full screen", &icons::FOCUS, |_, tx| tx.toggle_full_screen()));
+            }
             let previous = viewer.importing.as_ref().map_or(picture.previous, |plan| plan.neighbor(false).is_some());
             let next = viewer.importing.as_ref().map_or(picture.next, |plan| plan.neighbor(true).is_some());
             controls = controls
@@ -420,29 +570,50 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
                         .opacity(if next { 1. } else { 0.32 }),
                 );
         }
-        let [w, h] = viewer.size;
-        let z = viewer.zoom;
-        let mut face = el().absolute((1. - z) * w / 2. + viewer.pan[0], (1. - z) * h / 2. + viewer.pan[1]).size(w * z, h * z).inert();
-        if picture.animated
-            && !k.reduced
-            && s.library.prefs["library_animation"] == true
+        let [w, h] = viewer.displayed();
+        let snap = |p: f32| (p * viewer.backing).round() / viewer.backing.max(1.);
+        let left = snap((viewer.size[0] - w) / 2. + viewer.pan[0]);
+        let top = snap((viewer.size[1] - h) / 2. + viewer.pan[1]);
+        let mut face = el()
+            .key("folder-image")
+            .absolute(left, top)
+            .size(w, h)
+            .instant_changes()
+            .inert()
+            .pixels_tile(ui::transparency(), [16.; 2])
+            .pixels_tint(k.ink.alpha(0.08));
+        let pixels = if picture.frames > 1
             && let Some(cache) = &s.cache
         {
-            let image = cache.file(&picture.path, 1280., 2.);
-            face = face.pixels_fit(if image.error().is_some() { &picture.pixels } else { image.pixels() }, SurfaceFit::Fit);
+            let limits = cache.default_limits().with_stream_animations_over(48 * 1024 * 1024);
+            let image = cache.file_with_limits(&picture.path, 1280., 2., limits);
+            if image.error().is_some() || image.frame_count() == 1 {
+                picture.pixels.clone()
+            } else {
+                let control = picture.playback.get_or_init(|| playback(k, &s.library.prefs));
+                transport = Some(frame_controls(k, control, picture.frames));
+                image.controlled(control)
+            }
         } else {
-            face = face.pixels_fit(&picture.pixels, SurfaceFit::Fit);
-        }
+            picture.pixels.clone()
+        };
+        face = face.child(el().absolute(0., 0.).size(w, h).pixels(&pixels).inert());
         canvas = canvas
             .key("folder-picture")
             .role("image")
             .label(library_text(&picture.name))
             .clip_rounded(6.)
             .child(face)
-            .on_layout(|s: &mut Window, [_, _, w, h]| {
+            .on_pointer_move_local(|s: &mut Window, p, tx| {
                 if let Some(v) = &mut s.library.viewer {
-                    v.size = [w, h];
-                    v.clamp_pan();
+                    v.pointer = Some([p.x, p.y]);
+                    tx.live_only();
+                }
+            })
+            .on_hover_change(|s: &mut Window, over, tx| {
+                if !over && let Some(v) = &mut s.library.viewer {
+                    v.pointer = None;
+                    tx.live_only();
                 }
             })
             .on_drag(|s: &mut Window, d: &mut Drag, tx| {
@@ -459,12 +630,16 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
                 if m.cancelled {
                     return false;
                 }
-                zoom(s, 1. + m.delta, tx);
+                zoom(s, 1. + m.delta, Some([m.x, m.y]), tx);
                 true
             })
             .on_wheel(|s: &mut Window, e, tx| {
                 if e.cancelled || e.momentum {
                     return false;
+                }
+                if e.mods.cmd || e.mods.ctrl {
+                    zoom(s, (e.dy / 200.).exp().clamp(0.2, 5.), Some([e.x, e.y]), tx);
+                    return true;
                 }
                 let Some(v) = &mut s.library.viewer else { return false };
                 if e.phase == rune::GesturePhase::Began || !e.precise {
@@ -486,5 +661,13 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
                 true
             });
     }
-    col().key("folder-viewer").w_full().grow(1.).min_h(0.).px(24.).pt(8.).pb(20.).gap(8.).child(controls).child(canvas)
+    let mut page = col().key("folder-viewer").w_full().grow(1.).min_h(0.).px(24.).pt(8.).pb(20.).gap(8.).child(controls.instant_changes());
+    if let Some(extra) = extra {
+        page = page.child(extra);
+    }
+    page = page.child(canvas);
+    if let Some(transport) = transport {
+        page = page.child(transport);
+    }
+    page
 }

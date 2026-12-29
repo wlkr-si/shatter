@@ -1,0 +1,101 @@
+namespace shatter
+
+priv fn Selection.brush(s: Selection) -> str {
+    if s.mode != "capture" { return "" }
+    let tool = if s.selected > 0 { s.strokes[s.selected-1].kind.clone() }
+        else if s.next_tool.is_empty() { s.tool.clone() } else { s.next_tool.clone() }
+    match tool {
+        "arrow" | "line" | "pen" | "rect" | "ellipse" | "oval" | "marker" | "text" | "callout" | "step" => tool,
+        _ => "",
+    }
+}
+
+priv fn brush_color(tool: str, name: str) -> str {
+    match name {
+        "default" => match tool {
+            "marker" => "#FFE600",
+            "step" | "callout" => "#D52C24",
+            "text" => "#FFFFFF",
+            _ => "#FF3B30",
+        },
+        "red" => if tool == "step" || tool == "callout" { "#D52C24" } else { "#FF3B30" },
+        "amber" => "#FF9500",
+        "yellow" => "#FFE600",
+        "green" => "#12C464",
+        "blue" => "#007AFF",
+        "black" => "#000000",
+        "white" => "#FFFFFF",
+        _ => if name.len() == 7 && hex_color(name) { name.clone() } else { "" }
+    }
+}
+
+pub fn Selection.set_style(mut s: Selection, color: str, weight: str) -> str {
+    if s.dragging { return "Finish dragging first." }
+    let tool = s.brush()
+    if tool.is_empty() { return "Choose a pen, shape, arrow, highlighter or label first." }
+    if color.is_empty() && weight.is_empty() { return "Choose a color or weight." }
+    if !weight.is_empty() && weight != "thin" && weight != "regular" && weight != "bold" { return "Choose thin, regular or bold." }
+    if tool == "marker" && !weight.is_empty() { return "Drag the highlighter to set its size." }
+    if s.selected > 0 {
+        let i = s.selected-1
+        let prior = s.strokes[i].pose()
+        if !color.is_empty() {
+            if brush_color(tool, color).is_empty() { return "Use red, amber, yellow, green, blue, black, white, default or #RRGGBB." }
+            s.strokes[i].ink = if color == "default" { "" } else { color.clone() }
+        }
+        if !weight.is_empty() { s.strokes[i].weight = if weight == "regular" { "" } else { weight.clone() } }
+        s.revised(i,prior)
+        return ""
+    }
+    if !color.is_empty() {
+        if brush_color(tool, color).is_empty() { return "Use red, amber, yellow, green, blue, black, white, default or #RRGGBB." }
+        let selected = if color == "default" { "" } else { color.clone() }
+        if tool == "marker" { s.highlighter = selected } else { s.ink = selected }
+    }
+    if !weight.is_empty() { s.weight = if weight == "regular" { "" } else { weight.clone() } }
+    if s.draft.label() { style_draft(mut s) }
+    ""
+}
+
+priv fn style_draft(mut s: Selection) {
+    let tool = s.brush()
+    if tool.is_empty() { return }
+    s.draft.ink = if tool == "marker" { s.highlighter.clone() } else { s.ink.clone() }
+    if tool != "marker" { s.draft.weight = s.weight.clone() }
+}
+
+pub fn Selection.style(s: Selection) -> str {
+    let tool = s.brush()
+    if tool.is_empty() { return "{}" }
+    let selected = if s.selected > 0 { s.strokes[s.selected-1].ink.clone() }
+        else if tool == "marker" { s.highlighter.clone() } else { s.ink.clone() }
+    let color = brush_color(tool, if selected.is_empty() { "default" } else { selected })
+    let style = std.json.object()
+    style.push("color", .Str { value: color })
+    if tool != "marker" {
+        let weight = if s.selected > 0 { s.strokes[s.selected-1].weight.clone() } else { s.weight.clone() }
+        style.push("weight", .Str { value: if weight.is_empty() { "regular" } else { weight } })
+    }
+    if s.panel == "style" {
+        let colors = std.json.object()
+        for name in ["red","amber","yellow","green","blue","black","white"] {
+            colors.push(name, .Str { value: brush_color(tool, name) })
+        }
+        style.push("colors", colors.finish())
+    }
+    style.finish().encode()
+}
+
+priv fn draw_style(m: PickStroke, mut mark: Map<str, std.json.Value>) {
+    if !m.ink.is_empty() {
+        let color = brush_color(m.kind, m.ink)
+        if !color.is_empty() { mark.insert("color", .Str { value: color }) }
+    }
+    if m.weight.is_empty() { return }
+    let key = if m.label() || m.kind == "step" { "size" } else { "width" }
+    let n = number(mark, key)
+    if n <= 0.0 { return }
+    let size = if key == "size" { if m.weight == "thin" { n * 0.75 } else { n * 1.5 } }
+        else if m.weight == "thin" { n / 2.0 } else { n * 2.0 }
+    place_number(mut mark, key, std.num.max(1.0, size.round()))
+}

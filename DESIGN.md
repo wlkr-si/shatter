@@ -72,6 +72,7 @@ The window stands on [Astral](https://board.wlkr.si/guide.md), light drawn in gr
 - Settings has a slider for the grain and one for the highlight, because screens differ. Each fades one picture from nothing at 0 to its strongest at 100. Shane chose the defaults, 43 and 45, with those sliders in the open app. Leave them there.
 - Keep the grain still and even. Never give it a shape, a bright spot or movement.
 - Leave menus, fields, cards and the mat around a picture solid, so they sit on the grain.
+- Show transparent pixels in the editor over quiet checks, eight points to a side. Keep the checks inside the picture and out of every export.
 - Add the highlight only where there is room: an empty page, the capture details and the Capture menu. It is one soft crack of light in the lower right corner, a sheen and not specks, running from upper right to lower left like the shading in the icons. Leave it out of lists, small menus and Settings, except while its slider is being set.
 - Keep text over either one at 4.5 to 1 or better, even at 100.
 - With Increase Contrast, draw neither.
@@ -125,11 +126,19 @@ Use the same critically damped spring in the shutter and the window. Divide 9.25
 - Show the keyboard focus ring immediately. Tint on hover over 100 ms. Press to 97% and release over 125 ms each way. Keep text fields still.
 - Carry the picture between its tile, Space preview and editor in 170 ms. Escape can reverse it at any point. Fade between neighbors over 100 ms and keep a ready image in view while the next one loads.
 - Let the grid settle in 160 ms. Hold new arrivals while the pointer is over the grid. Keep the tools for a selection below the grid.
+- Keep the selection in the order the person picked it. Space, Join and Copy follow that order. Inside Preview, put a short confirmation in the header and keep the controls still. Leave a failed save visible until dismissed.
+- Open animations on the first frame unless autoplay is enabled. Always start paused with Reduce Motion. Keep Play and both frame controls beside the picture.
 - Open panels and menus from their control at 95% over 160 ms. Leave at 96% over 100 ms. Give a removal one line of undo.
 - Draw, resize, pan and magnify directly with the hand. Snap within four points of an edge or center and show a one-point guide. Hold Command to bypass snapping. Option at press also bypasses snapping. Stop a glide at the boundary or the next touch.
 - With Reduce Motion, use Rune’s in-place fades of at most 180 ms. Skip travel, scale and inertial panning. Stop requesting frames at rest.
 
 ### On the screen
+
+Keep the initial drag fast. A tool chosen before the release keeps the selection on screen, ready to draw. Keep the familiar tools in reach and put the rest in **Mark up**. Show the selected mark’s handles on the picture and its color and weight on the plate. Keep the highlighter’s color separate from the pen.
+
+Use the same names for drawing tools in the selector and editor. Keep Arrow and Step active between marks. Label the three crop shapes and show transparent pixels on a quiet checkerboard. Use **1** for actual size and **Command–0** for Fit. Show typed labels on the picture before committing them. Keep the whole label as one undo step.
+
+Put Join’s ordered pictures beside a preview of the result. Let people move a frame, set its duration and watch the loop before saving. For scrolling pages show the assembled pixels and the output size. Keep both columns visible at the smallest supported width.
 
 The selection, its buttons, the preview, pins and the recording control are drawn in `native/` with the system font, so they feel part of the Mac. The selection and the preview stay dark over any picture. The recording control and the menu use the app appearance, which defaults to the system. Give the recording control a visible edge in both appearances.
 

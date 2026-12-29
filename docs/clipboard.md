@@ -4,7 +4,7 @@ These are AppKit measurements with synthetic files on named pasteboards for [#83
 
 ## Copy
 
-Each cell shows the choice at `4c71b0f` → the new choice. A single value stayed the same. File means a file URL, text means plain UTF-8, and – means no requested type. The video and selection rows start with the CLI, which previously refused both. Library Copy previously sent the movie path as text.
+These measurements predate the animated edit support in 0.0.8. Each cell shows the choice at `4c71b0f` → the new choice. A single value stayed the same. File means a file URL, text means plain UTF-8, and – means no requested type. The video and selection rows start with the CLI, which previously refused both. Library Copy previously sent the movie path as text.
 
 | Kind | Chat and mail | Documents | Web editors | Code and terminals | Finder | Design tools | Spreadsheets |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -24,6 +24,12 @@ Each cell shows the choice at `4c71b0f` → the new choice. A single value staye
 - Tabs and newlines survived in plain text and TSV. The fixture receipt yielded nine rows with two columns in table mode. The native color decoded as opaque sRGB (231, 229, 224) and plain text stayed `#E7E5E0`. A loopback share returned HTTP 201 and its link matched both URL and text. A pre-upload prediction can also carry a temporary receipt type for withdrawal.
 
 While the same resident owns a copy, adding a cover can refresh that picture on its board. Removing a cover on another picture leaves the already covered file in the selection. A new resident discards clipboard tracking at startup. Copy again after editing across a restart. A file already dropped or pasted elsewhere is independent.
+
+### Animated pictures in 0.0.8
+
+A GIF with an arrow or a crop offers the rendered GIF and a file URL. Edited animated PNG and WebP offer animated PNG and a file URL. `clipboard read` uses the offered image type for the first matching item. A Mac can synthesize TIFF for a GIF even when the app offers only GIF data. Choosing that TIFF loses every frame after the first.
+
+On a named Mac pasteboard, edited GIF, animated PNG and WebP each kept the three delays of 170, 430 and 920 ms and three plays. Every frame retained the transparent margin and the opaque arrow over it. The GIF readback matched all three decoded frames. The animated PNG readback also matched the exported bytes.
 
 ## Drag
 

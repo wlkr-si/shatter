@@ -85,6 +85,26 @@ Use `share delete RECEIPT --yes` with approval to move that copy to Trash.
 
 ## Capture or inspect
 
+For an annotated selection, open a file overlay, choose a tool before releasing and trace twice. The first drag sets the area and the second points to a detail. Each mark stays editable.
+
+```sh
+shatter overlay open examples/dashboard.png --after-select capture --json
+shatter overlay tool arrow --json
+shatter overlay style blue bold --json
+shatter overlay trace '[[27,102],[1173,770]]' --json
+shatter overlay trace '[[718,148],[565,302]]' --json
+shatter overlay select 1 --json
+shatter overlay key right --shift --json
+shatter overlay state --json
+shatter overlay press return --json
+```
+
+Use `overlay down X Y`, `overlay move X Y --brief` and `overlay up X Y` for a continuous gesture. Read `overlay state` for the complete marks or `overlay shot FILE` for the view. `overlay select 0` clears the handles. `overlay key undo` and `overlay key redo` reverse and restore changes.
+
+Use `edit ID crop ellipse X Y W H` or `edit ID crop freehand '[[10,10],[400,40],[360,300],[80,210]]'` in original pixels. A further crop keeps the previous outline. In the window, press the crop tool, choose a shape and use `window trace image POINTS` with displayed pixels. Press `1` for actual size or `cmd+0` for Fit.
+
+Use `history join ID1 ID2 --mode gif --delay-ms 800 --dry-run --json` to check a looping GIF. Repeat without `--dry-run` to create it. The first edited picture sets the frame size. Each ID contributes one frame. For files outside the Library use `video join A.png B.png --out loop.gif --delay-ms 800`. Use `history join ID1 ID2 --mode stitch --preview --json` to inspect the stitched picture at `preview` without importing a result. Use `history playback ID --if-unchanged TOKEN --json` for a temporary animated PNG of an edited sequence. Get the token from `history show ID --json` at `image_version`. For a larger folder preview use `view FILE --out preview.png --max 4096`.
+
 ```sh
 shatter capture region 20 20 200 100 --from FILE --no-save --no-copy
 shatter look FILE --find 'some words'

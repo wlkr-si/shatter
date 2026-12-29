@@ -581,6 +581,17 @@ static void Heal(uint8_t *data, size_t w, size_t h, CGRect r, CGRect bounds) {
   }
 }
 
+static CGRect Inside(CGRect r) {
+  CGFloat x = ceil(CGRectGetMinX(r)), y = ceil(CGRectGetMinY(r));
+  CGRect whole = CGRectMake(x, y, floor(CGRectGetMaxX(r)) - x, floor(CGRectGetMaxY(r)) - y);
+  return whole.size.width > 0 && whole.size.height > 0 ? whole : CGRectNull;
+}
+
+static NSArray *CropMasks(NSDictionary *edit) {
+  NSArray *masks = edit[@"crop_masks"] ?: @[];
+  return edit[@"crop"][@"shape"] ? [masks arrayByAddingObject:edit[@"crop"]] : masks;
+}
+
 static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
   NSString *kind = m[@"kind"];
   CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
@@ -594,9 +605,17 @@ static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
   CGContextRef patch = Canvas(w, h);
   if (!patch) return NO;
   CGImageRef image = CGBitmapContextCreateImage(c);
+  CGRect source = bounds;
+  if (image && m[@"sourceCrop"]) {
+    source = Inside(ShatterRect(m[@"sourceCrop"]));
+    CGImageRef clipped = ShatterCropImage(image, source, m[@"sourceMasks"]);
+    CGImageRelease(image);
+    image = clipped;
+  }
+  if (!image) { CGContextRelease(patch); return NO; }
   CGContextTranslateCTM(patch, -r.origin.x, -r.origin.y);
   Rotate(patch, CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)), -angle);
-  Draw(patch, image, bounds);
+  Draw(patch, image, source);
   CGImageRelease(image);
   uint8_t *data = CGBitmapContextGetData(patch);
   if ([kind isEqual:@"pixelate"]) {
@@ -849,8 +868,14 @@ static void Markers(CGContextRef c, NSArray *run, CGFloat unit) {
   CGContextEndTransparencyLayer(c);
 }
 
-static NSArray *MarkLayers(NSArray *marks, ShatterError error) {
+static NSArray *MarkLayers(NSArray *marks, NSDictionary *edit, ShatterError error) {
   NSMutableArray *layers = [NSMutableArray array], *spots = [NSMutableArray array];
+  NSMutableArray *covers = [NSMutableArray array];
+  for (NSDictionary *m in marks)
+    if ([m[@"kind"] isEqual:@"redact"] && ![m[@"hidden"] boolValue]) [covers addObject:m];
+  NSUInteger painted = 0;
+  NSArray *masks = CropMasks(edit);
+  NSDictionary *crop = edit[@"crop"];
   NSInteger n = 0;
   for (NSDictionary *m in marks) {
     NSString *kind = m[@"kind"];
@@ -864,6 +889,17 @@ static NSArray *MarkLayers(NSArray *marks, ShatterError error) {
       layer[@"n"] = @(n);
     }
     if ([m[@"hidden"] boolValue] || [kind isEqual:@"cut"]) continue;
+    if ([kind isEqual:@"redact"]) painted++;
+    if ([kind isEqual:@"magnify"] || [kind isEqual:@"erase"] || [kind isEqual:@"blur"] || [kind isEqual:@"pixelate"]) {
+      if (crop && (!crop[@"points"] || masks.count)) {
+        layer[@"sourceCrop"] = crop;
+        layer[@"sourceMasks"] = masks;
+      }
+      if (painted < covers.count) {
+        layer[@"covers"] = covers;
+        layer[@"painted"] = @(painted);
+      }
+    }
     if ([kind isEqual:@"spotlight"]) {
       if (!spots.count) [layers addObject:@{@"spots":spots}];
       [spots addObject:m];
@@ -888,6 +924,19 @@ static NSArray *MarkLayers(NSArray *marks, ShatterError error) {
 }
 
 static BOOL PaintLayer(CGContextRef c, NSDictionary *layer, CGFloat unit, ShatterError error) {
+  NSArray *covers = layer[@"covers"];
+  if (covers.count) {
+    CGRect source = CGRectInset(CGRectIntegral(ShatterRect(layer)), -2, -2);
+    for (NSUInteger i = [layer[@"painted"] unsignedIntegerValue]; i < covers.count; i++) {
+      NSDictionary *cover = covers[i];
+      if (![cover[@"rotate"] doubleValue] && ![layer[@"rotate"] doubleValue] &&
+          !CGRectIntersectsRect(source, CGRectIntegral(ShatterRect(cover)))) continue;
+      CGContextSaveGState(c);
+      BOOL ok = Paint(c, cover, unit, error);
+      CGContextRestoreGState(c);
+      if (!ok) return NO;
+    }
+  }
   if (layer[@"spots"]) Spotlights(c, layer[@"spots"]);
   else if (layer[@"markers"]) Markers(c, layer[@"markers"], unit);
   else return Paint(c, layer, unit, error);
@@ -904,7 +953,7 @@ CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *ma
   [NSGraphicsContext saveGraphicsState];
   NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
   NSError *error = nil;
-  NSArray *layers = MarkLayers(marks, &error);
+  NSArray *layers = MarkLayers(marks, nil, &error);
   for (NSDictionary *layer in layers) {
     CGContextSaveGState(c);
     BOOL painted = PaintLayer(c, layer, unit, &error);
@@ -1118,12 +1167,6 @@ static CGImageRef CutStrips(CGImageRef source, NSArray *cuts, NSInteger offset, 
   return result;
 }
 
-static CGRect Inside(CGRect r) {
-  CGFloat x = ceil(CGRectGetMinX(r)), y = ceil(CGRectGetMinY(r));
-  CGRect whole = CGRectMake(x, y, floor(CGRectGetMaxX(r)) - x, floor(CGRectGetMaxY(r)) - y);
-  return whole.size.width > 0 && whole.size.height > 0 ? whole : CGRectNull;
-}
-
 static CGImageRef Perspective(CGImageRef image, NSArray *points, ShatterError error) {
   CGFloat height = CGImageGetHeight(image);
   NSMutableDictionary *params = [NSMutableDictionary dictionary];
@@ -1148,8 +1191,10 @@ static CGImageRef Perspective(CGImageRef image, NSArray *points, ShatterError er
 
 static CGContextRef Finish(CGContextRef c, NSDictionary *edit, ShatterError error) {
   CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
-  NSArray *corners = edit[@"crop"][@"points"];
-  CGRect crop = edit[@"crop"] && !corners ? Inside(ShatterRect(edit[@"crop"])) : bounds;
+  NSDictionary *region = edit[@"crop"];
+  NSArray *masks = CropMasks(edit);
+  NSArray *corners = masks.count ? nil : region[@"points"];
+  CGRect crop = region && !corners ? Inside(ShatterRect(region)) : bounds;
   NSArray *effects = edit[@"effects"];
   NSDictionary *back = edit[@"backdrop"];
   if (effects && ![effects isKindOfClass:NSArray.class]) {
@@ -1163,10 +1208,10 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, ShatterError erro
   NSMutableArray *cuts = [NSMutableArray array];
   for (NSDictionary *m in edit[@"marks"])
     if ([m[@"kind"] isEqual:@"cut"] && ![m[@"hidden"] boolValue]) [cuts addObject:m];
-  if (!corners && !cuts.count && !back && !effects.count && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
+  if (!masks.count && !corners && !cuts.count && !back && !effects.count && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
   CGImageRef image = CGBitmapContextCreateImage(c);
-  if (image && !CGRectEqualToRect(crop, bounds)) {
-    CGImageRef cropped = CGImageCreateWithImageInRect(image, crop);
+  if (image && (masks.count || !CGRectEqualToRect(crop, bounds))) {
+    CGImageRef cropped = ShatterCropImage(image, crop, masks);
     CGImageRelease(image);
     image = cropped;
   }
@@ -1219,39 +1264,29 @@ static NSString *Stamp(NSString *path) {
           s.st_mtimespec.tv_sec, s.st_mtimespec.tv_nsec, s.st_ctimespec.tv_sec, s.st_ctimespec.tv_nsec];
 }
 
-static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError error) {
-  static NSString *key;
-  static NSData *base, *prefix;
-  static NSArray *previous;
-  static NSUInteger w, h, depth;
-  NSString *stamp = Stamp(path);
-  if (!stamp) {
-    *error = ShatterRefusal(@"not-found", @"The original picture was not found.");
-    return NULL;
-  }
-  if (![key isEqual:stamp]) {
-    CGImageRef image = Decode(path, error);
-    if (!image) return NULL;
-    NSUInteger width = CGImageGetWidth(image), height = CGImageGetHeight(image);
-    CGContextRef decoded = Canvas(width, height);
-    if (decoded) Draw(decoded, image, CGRectMake(0, 0, width, height));
-    CGImageRelease(image);
-    if (!decoded) return NULL;
-    if (![stamp isEqual:Stamp(path)]) {
-      CGContextRelease(decoded);
-      ShatterFail(error, @"conflict", @"The original picture changed while rendering.");
-      return NULL;
-    }
-    key = stamp;
-    w = width;
-    h = height;
-    base = [[NSData alloc] initWithBytesNoCopy:CGBitmapContextGetData(decoded) length:w * h * 4
-                           deallocator:^(void *bytes, NSUInteger length) { CGContextRelease(decoded); }];
-    prefix = nil;
-    previous = nil;
-    depth = 0;
-  }
-  NSArray *layers = MarkLayers(edit[@"marks"], error);
+@interface SHComposite : NSObject {
+  NSData *base, *prefix;
+  NSArray *previous;
+  NSUInteger w, h, depth;
+}
+@end
+
+@implementation SHComposite
+- (instancetype)initWithImage:(CGImageRef)image {
+  self = [super init];
+  if (!self) return nil;
+  w = CGImageGetWidth(image);
+  h = CGImageGetHeight(image);
+  CGContextRef decoded = Canvas(w, h);
+  if (!decoded) return nil;
+  Draw(decoded, image, CGRectMake(0, 0, w, h));
+  base = [[NSData alloc] initWithBytesNoCopy:CGBitmapContextGetData(decoded) length:w * h * 4
+                         deallocator:^(void *bytes, NSUInteger length) { CGContextRelease(decoded); }];
+  return self;
+}
+
+- (CGContextRef)paint:(NSDictionary *)edit cache:(BOOL)cache error:(ShatterError)error {
+  NSArray *layers = MarkLayers(edit[@"marks"], edit, error);
   if (!layers) return NULL;
   NSDictionary *outset = edit[@"outset"];
   size_t left = [outset[@"left"] unsignedIntegerValue], top = [outset[@"top"] unsignedIntegerValue];
@@ -1262,7 +1297,7 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
   while (common < MIN(layers.count, previous.count) && [previous[common] isEqual:layers[common]]) common++;
   NSUInteger target = layers.count ? MIN(layers.count - 1, common) : 0;
   if (!previous.count) target = layers.count ? layers.count - 1 : 0;
-  if (expanded || base.length > 96 * 1024 * 1024) target = 0;
+  if (!cache || expanded || base.length > 96 * 1024 * 1024) target = 0;
   BOOL reuse = !expanded && prefix && common >= depth && target >= depth;
   NSUInteger start = reuse ? depth : 0;
   CGContextRef c = Canvas(width, height);
@@ -1294,7 +1329,7 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
       if (!ok) break;
     }
     if (ok) {
-      if (!expanded) {
+      if (cache && !expanded) {
         previous = layers;
         prefix = next;
         depth = target;
@@ -1306,6 +1341,35 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
     [NSGraphicsContext restoreGraphicsState];
     CGContextRelease(c);
   }
+}
+
+@end
+
+static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError error) {
+  static NSString *key;
+  static SHComposite *stored;
+  NSString *stamp = Stamp(path);
+  if (!stamp) {
+    *error = ShatterRefusal(@"not-found", @"The original picture was not found.");
+    return NULL;
+  }
+  if (![key isEqual:stamp]) {
+    CGImageRef image = Decode(path, error);
+    if (!image) return NULL;
+    SHComposite *decoded = [[SHComposite alloc] initWithImage:image];
+    CGImageRelease(image);
+    if (!decoded) {
+      ShatterFail(error, @"refused", @"The composite is too large.");
+      return NULL;
+    }
+    if (![stamp isEqual:Stamp(path)]) {
+      ShatterFail(error, @"conflict", @"The original picture changed while rendering.");
+      return NULL;
+    }
+    key = stamp;
+    stored = decoded;
+  }
+  return [stored paint:edit cache:YES error:error];
 }
 
 static BOOL InRange(id value, double min, double max) {
@@ -1384,7 +1448,19 @@ static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
     NSString *bad = BadGeometry(edit[key],[key isEqual:@"backdrop"]);
     if (bad) return [NSString stringWithFormat:@"Invalid %@ field %@.",key,bad];
   }
-  if (edit[@"crop"][@"points"] && [edit[@"crop"][@"points"] count] != 4) return @"Give four crop corners.";
+  NSDictionary *crop = edit[@"crop"];
+  NSArray *earlier = edit[@"crop_masks"];
+  if (earlier && (![earlier isKindOfClass:NSArray.class] || earlier.count > 15 || !crop))
+    return @"Give the crop and up to 15 earlier outlines.";
+  for (NSDictionary *mask in CropMasks(edit)) {
+    if (BadGeometry(mask, NO)) return @"Give a valid crop outline.";
+    if ([mask[@"shape"] isEqual:@"freehand"]) {
+      if ([mask[@"points"] count] < 3 || [mask[@"points"] count] > 4096) return @"Give a freehand crop 3 to 4096 points.";
+    } else if (![mask[@"shape"] isEqual:@"ellipse"] || mask[@"points"]) {
+      return @"Choose an ellipse or freehand crop.";
+    }
+  }
+  if (!crop[@"shape"] && crop[@"points"] && ([crop[@"points"] count] != 4 || earlier.count)) return @"Give four crop corners.";
   NSDictionary *outset = edit[@"outset"];
   if (outset && ![outset isKindOfClass:NSDictionary.class]) return @"Give a canvas margin object.";
   for (NSString *key in outset) {
@@ -1447,6 +1523,16 @@ static CGContextRef Notes(CGContextRef picture, NSArray *marks, ShatterError err
   return canvas;
 }
 
+static CGContextRef FinishComposite(CGContextRef canvas, NSDictionary *edit, ShatterError error) {
+  if (!canvas) return NULL;
+  CGContextRef finished = Finish(canvas, edit, error);
+  CGContextRelease(canvas);
+  if (!finished) return NULL;
+  CGContextRef result = Notes(finished, edit[@"marks"], error);
+  CGContextRelease(finished);
+  return result;
+}
+
 static ShatterOp const Render = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"] ?: input[@"in"] ?: input[@"source"];
   NSString *out = input[@"out"];
@@ -1474,18 +1560,27 @@ static ShatterOp const Render = ^NSDictionary *(NSDictionary *input, ShatterErro
   @synchronized (lock) {
     c = Composite(path, edit, error);
   }
-  if (!c) return nil;
-  CGContextRef finished = Finish(c, edit, error);
-  CGContextRelease(c);
-  if (!finished) return nil;
-  c = Notes(finished, edit[@"marks"], error);
-  CGContextRelease(finished);
+  c = FinishComposite(c, edit, error);
   if (!c) return nil;
   size_t w = CGBitmapContextGetWidth(c), h = CGBitmapContextGetHeight(c);
   if (!raw) {
     CGImageRef image = CGBitmapContextCreateImage(c);
     CGContextRelease(c);
-    NSDictionary *reply = ShatterWritePicture(image, input, error);
+    if (!image) return ShatterFail(error, @"failed", @"Could not read the picture pixels.");
+    NSDictionary *reply = [input[@"motion"] boolValue] ? ShatterWriteEditedAnimation(image, input,
+        ^CGImageRef(CGImageRef frame, ShatterError failure) {
+          SHComposite *decoded = [[SHComposite alloc] initWithImage:frame];
+          if (!decoded) {
+            ShatterFail(failure, @"refused", @"The composite is too large.");
+            return NULL;
+          }
+          CGContextRef result = FinishComposite([decoded paint:edit cache:NO error:failure], edit, failure);
+          if (!result) return NULL;
+          CGImageRef next = CGBitmapContextCreateImage(result);
+          CGContextRelease(result);
+          if (!next) ShatterFail(failure, @"failed", @"Could not read the animation frame.");
+          return next;
+        }, error) : ShatterWritePicture(image, input, error);
     if (image) CGImageRelease(image);
     return reply;
   }

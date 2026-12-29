@@ -49,7 +49,9 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "window.click" | "window.double-click" => r#"{"value":"12 16"}"#,
         "window.drop" => "{\"value\":${quote("library $dir/sample.png")}}",
         "window.drag" => r#"{"value":"1 2 34 56"}"#,
+        "window.trace" => r#"{"value":"[[1,2],[6,8],[34,56]]"}"#,
         "window.scroll" => r#"{"value":"-20"}"#,
+        "window.wait-key" => r#"{"value":"window-ready"}"#,
         "window.wait" | "window.type" | "window.press" => r#"{"value":"Library"}"#,
         "window.film" => r#"{"window":0,"duration":1}"#,
         "window.inspect" => r#"{"id":1}"#,
@@ -68,7 +70,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "history.search" => r#"{"query":"rough"}"#,
         "history.join" => "{\"ids\":[$id,$id],\"mode\":\"vertical\"}",
         "history.tag" => "{\"id\":$id,\"tag\":\"rough\"}",
-        "edit.flush" | "history.show" | "restore" | "history.remove" | "edit.show" | "edit.redo" | "edit.undo" |
+        "edit.flush" | "history.show" | "history.playback" | "restore" | "history.remove" | "edit.show" | "edit.redo" | "edit.undo" |
         "edit.reset" | "edit.finish-review" | "system.share" => "{\"id\":$id}",
         "edit.add" => "{\"id\":$id,\"mark\":{\"kind\":\"step\",\"x\":16,\"y\":20,\"n\":2}}",
         "edit.move" | "edit.set" | "edit.order" | "edit.remove" => "{\"id\":$id,\"mark_id\":\"m1\",\"dx\":1,\"dy\":2,\"index\":0,\"mark\":{\"x\":42}}",

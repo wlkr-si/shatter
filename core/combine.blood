@@ -18,6 +18,7 @@ pub fn combine_layout(request: str, paths: Vec<str>, sizes: Vec<PictureSize>, ga
     let end = if vertical { "right" } else { "bottom" }
     let position = if align.is_null() { start.clone() } else { align.as_str() ?? "" }
     if position != start && position != "center" && position != end { return refuse("usage", "Align to $start, center or $end.") }
+    let dry = flag(request, "dry")
     let tiles: Vec<str> = []
     let length: u64 = 0
     let breadth: u64 = 0
@@ -36,7 +37,8 @@ pub fn combine_layout(request: str, paths: Vec<str>, sizes: Vec<PictureSize>, ga
             let across = breadth + (if position == end { spare } else if position == "center" { spare / 2 } else { 0 })
             let x = if vertical { across } else { along }
             let y = if vertical { along } else { across }
-            tiles.push("{\"path\":${quote(paths[i])},\"x\":$x,\"y\":$y}")
+            let tile = if dry { "\"w\":${sizes[i].w},\"h\":${sizes[i].h}" } else { "\"path\":${quote(paths[i])}" }
+            tiles.push("{$tile,\"x\":$x,\"y\":$y}")
             along += if vertical { sizes[i].h } else { sizes[i].w }
         }
         length = std.num.max(length, along)
@@ -46,9 +48,8 @@ pub fn combine_layout(request: str, paths: Vec<str>, sizes: Vec<PictureSize>, ga
     }
     let width = if vertical { breadth } else { length }
     let height = if vertical { length } else { breadth }
-    let data = "{\"w\":$width,\"h\":$height}"
-    if flag(request, "dry") { return put(put(data, "dry", "true"), "changed", "false") }
-    data = put(data, "tiles", "[${std.text.join(tiles, ",")}]")
+    let data = "{\"w\":$width,\"h\":$height,\"tiles\":[${std.text.join(tiles, ",")}]}"
+    if dry { return put(put(data, "dry", "true"), "changed", "false") }
     if !fill.is_null() { data = put(data, "fill", fill.encode()) }
     put_text(data, "out", text(request, "out"))
 }

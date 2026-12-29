@@ -8,6 +8,7 @@ pub(super) struct Form {
     input: TextEdit,
     purpose: usize,
     lossless: bool,
+    adjusting: bool,
     cut: Option<Reply<Cut>>,
     detail: Option<Reply<String>>,
     error: String,
@@ -17,7 +18,12 @@ pub(super) struct Form {
 
 impl Form {
     fn ready(&self) -> bool {
-        self.saving.is_none() && matches!(self.detail, Some(Ok(_)))
+        self.saving.is_none() && matches!(self.detail, Some(Ok(_))) && (!self.lossless || matches!(self.cut, Some(Ok(_))))
+    }
+    fn invalidate(&mut self) {
+        self.cut = None;
+        self.detail = None;
+        self.error.clear();
     }
     fn extension(&self) -> &'static str {
         match self.op {
@@ -101,22 +107,46 @@ impl Window {
         v.tool = "";
         v.message = None;
         self.notice.clear();
+        tx.focus_when_shown("video-out", true);
+        if v.export.as_ref().is_some_and(|form| form.op == op) {
+            return;
+        }
         v.export = Some(Form {
             op,
             input: TextEdit::new(""),
             purpose: 0,
             lossless: false,
+            adjusting: false,
             cut: None,
             detail: None,
             error: String::new(),
             saving: None,
             elapsed: 0,
         });
-        tx.focus_when_shown("video-out", true);
-        self.prepare_export(tx)
-    }
-    fn prepare_export(&mut self, tx: &mut Tx) {
         tx.instant();
+        self.prepare_export()
+    }
+    pub(super) fn change_range(&mut self, dragging: bool, change: impl FnOnce(&mut Movie)) {
+        let Some(v) = &mut self.movie else { return };
+        let previous = (v.from, v.to);
+        change(v);
+        let Some(form) = v.export.as_mut().filter(|f| f.op != "frame") else { return };
+        if !form.adjusting && previous == (v.from, v.to) {
+            return;
+        }
+        form.invalidate();
+        form.adjusting = dragging;
+        if !dragging {
+            self.prepare_export();
+        }
+    }
+    pub(super) fn refresh_video_export(&mut self) {
+        let Some(form) = self.movie.as_mut().and_then(|v| v.export.as_mut()) else { return };
+        form.invalidate();
+        form.adjusting = false;
+        self.prepare_export()
+    }
+    fn prepare_export(&mut self) {
         let generation = self.editor_generation();
         let Some(v) = &mut self.movie else { return };
         let clip = Clip::new(v);
@@ -124,13 +154,12 @@ impl Window {
         let Some(form) = &mut v.export else { return };
         form.error.clear();
         form.detail = None;
-        form.lossless = false;
         let (op, purpose, ext) = (form.op, form.purpose, form.extension());
         if op == "frame" {
             form.detail = Some(Ok(String::new()));
             return;
         }
-        let check = op == "trim" && form.cut.is_none();
+        let check = op == "trim" && purpose == 0 && form.cut.is_none();
         let guard = (v.path.clone(), v.revision().clone(), from, to, v.gif, op, purpose);
         self.run(
             move || {
@@ -156,12 +185,20 @@ impl Window {
                 }
                 if let Some(v) = &mut s.movie
                     && let Some(form) = &mut v.export
+                    && !form.adjusting
                     && (v.path.clone(), v.state["revision"].clone(), v.from, v.to, v.gif, form.op, form.purpose) == guard
                 {
                     if cut.is_some() {
+                        if matches!(cut, Some(Err(_))) {
+                            form.lossless = false;
+                        }
                         form.cut = cut
                     }
-                    form.detail = Some(detail)
+                    let failed = detail.is_err();
+                    form.detail = Some(detail);
+                    if failed {
+                        s.failed_at("video-error");
+                    }
                 }
             },
         )
@@ -175,9 +212,11 @@ impl Window {
         if !form.ready() {
             return;
         }
+        v.message = None;
         let out = form.input.text.trim().to_owned();
         if !std::path::Path::new(&out).is_absolute() {
             form.error = "Choose an absolute output path.".into();
+            self.failed_at("video-error");
             return;
         }
         let (op, purpose, lossless) = (form.op, form.purpose, form.lossless);
@@ -221,7 +260,10 @@ impl Window {
                         v.export = None;
                         v.message = Some((format!("Exported {}", editor::caption(&path)), false))
                     }
-                    Err(reason) => form.error = reason,
+                    Err(reason) => {
+                        form.error = reason;
+                        s.failed_at("video-error");
+                    }
                 }
             },
         )
@@ -251,7 +293,8 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
                 button(k, "gif-colors", PALETTES[v.gif.palette].0, false, |s, tx| {
                     if let Some(v) = &mut s.movie {
                         v.gif.palette = (v.gif.palette + 1) % PALETTES.len();
-                        s.prepare_export(tx)
+                        tx.instant();
+                        s.prepare_export()
                     }
                 })
                 .w(135. * k.scale)
@@ -261,7 +304,8 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
                 button(k, "gif-dither", if v.gif.no_dither { "Dither off" } else { "Dither on" }, false, |s, tx| {
                     if let Some(v) = &mut s.movie {
                         v.gif.no_dither = !v.gif.no_dither;
-                        s.prepare_export(tx)
+                        tx.instant();
+                        s.prepare_export()
                     }
                 })
                 .w(94. * k.scale)
@@ -277,11 +321,13 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
                     if let Some(form) = s.movie.as_mut().and_then(|v| v.export.as_mut()).filter(|form| form.purpose != purpose) {
                         let old = form.extension();
                         form.purpose = purpose;
+                        form.lossless = false;
                         let path = std::path::Path::new(&form.input.text);
                         if old != form.extension() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(old)) {
                             form.input = TextEdit::new(path.with_extension(form.extension()).to_string_lossy().into_owned())
                         }
-                        s.prepare_export(tx)
+                        tx.instant();
+                        s.prepare_export()
                     }
                 })
                 .px(8.)
@@ -304,7 +350,11 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
                 .disabled(!available)
                 .opacity(if available { 1. } else { 0.5 })
                 .a11y_selected(f.lossless)
-                .help(if available { "Use the keyframe range without encoding again" } else { "Lossless is unavailable for this range" }),
+                .help(if available {
+                    "Use the keyframe range without encoding again"
+                } else {
+                    "Lossless is unavailable for this range"
+                }),
             )
         }
     }

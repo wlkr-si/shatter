@@ -52,15 +52,19 @@ priv fn preview_size(request: str) -> u64 {
     option_count(request, "max", 640)
 }
 
-priv fn look_preview(path: str, size: u64, reply: str) -> str needs { World } {
+priv fn preview_path(extension: str) -> str needs { World } {
     let folder = "${home()}/run/outbox"
     let now = std.sys.Clock.now()
     for entry in std.sys.Fs.list(folder) ?? [] {
-        if !entry.name.starts_with("transfer-look-") || !entry.name.ends_with(".jpg") { continue }
+        if !entry.name.starts_with("transfer-look-") || !(entry.name.ends_with(".jpg") || entry.name.ends_with(".png")) { continue }
         let stamp = std.num.parse_u64(entry.name[14..entry.name.len() - 4]) ?? now
         if stamp < now && now - stamp > 600_000_000_000 { std.sys.Fs.remove("$folder/${entry.name}") ?? () }
     }
-    let out = "$folder/transfer-look-$now.jpg"
+    "$folder/transfer-look-$now.$extension"
+}
+
+priv fn look_preview(path: str, size: u64, reply: str, extension: str = "jpg") -> str needs { World } {
+    let out = preview_path(extension)
     let result = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"max\":$size,\"exclusive\":true}")
     if !shatter.text(result, "error").is_empty() { return result }
     shatter.put_text(reply, "preview", out)

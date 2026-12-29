@@ -120,7 +120,14 @@ impl Item {
         !self.edited && self.meta["kind"] != "video" && *self.animated.get_or_init(|| moving(Path::new(field(&self.meta, "original"))))
     }
     fn image(&self, cache: &ImageCache, path: &Path, size: f32) -> Image {
-        if path != self.path && self.animated() { cache.file(path, size, 2.) } else { cache.file_scaled(path, size, 2.) }
+        if path != self.path && (self.animated() || self.edited_animation()) {
+            cache.file_with_limits(path, size, 2., cache.default_limits().with_stream_animations_over(48 * 1024 * 1024))
+        } else {
+            cache.file_scaled(path, size, 2.)
+        }
+    }
+    fn edited_animation(&self) -> bool {
+        self.edited && self.meta["kind"] != "video" && self.meta["frames"].as_u64().is_some_and(|n| n > 1)
     }
     fn id(&self) -> &str {
         &self.id
@@ -177,10 +184,26 @@ struct Preview {
     full: Image,
     shown: Image,
     thumb: Image,
+    playback: OnceCell<rune::AnimationControl>,
+}
+struct MotionPreview {
+    source: Arc<Picture>,
+    path: Option<PathBuf>,
+    pending: Option<std::os::unix::net::UnixStream>,
+}
+impl Drop for MotionPreview {
+    fn drop(&mut self) {
+        if let Some(socket) = self.pending.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
 }
 impl Preview {
+    fn full_ready(&self) -> bool {
+        self.full.is_resident() || self.full.is_animated() || rune::is_headless() && self.full.is_ready() && self.full.error().is_none()
+    }
     fn advance(&mut self) -> bool {
-        if self.full.is_resident() && self.shown.id() != self.full.id() {
+        if self.shown.id() != self.full.id() && self.full_ready() {
             self.shown = self.full.clone();
             return true;
         }
@@ -197,6 +220,11 @@ type Grid = Rc<Vec<(usize, usize, bool)>>;
 struct Picture {
     id: String,
     version: String,
+}
+
+struct Confirmation {
+    text: String,
+    until: Instant,
 }
 
 #[derive(Default)]
@@ -233,6 +261,7 @@ pub struct Library {
     details: bool,
     draft: Option<details::Draft>,
     pub(super) large: bool,
+    confirmation: Option<Confirmation>,
     tag: Option<TextEdit>,
     filters: [String; 4],
     choices: [Vec<String>; 4],
@@ -249,6 +278,7 @@ pub struct Library {
     refresh_restored: bool,
     scroll_y: Rc<Cell<f32>>,
     preview: RefCell<Option<Preview>>,
+    motion: Option<MotionPreview>,
     generation: Arc<AtomicU64>,
 }
 fn screen_access(reply: Value) -> Option<(bool, bool)> {
@@ -256,6 +286,84 @@ fn screen_access(reply: Value) -> Option<(bool, bool)> {
 }
 
 impl Window {
+    fn begin_preview(&mut self) {
+        if let Some(done) = self.library.confirmation.take()
+            && !self.error
+            && self.notice == done.text
+        {
+            self.notice.clear();
+        }
+        self.library.large = true;
+        self.load_playback();
+    }
+    fn preview_step(&mut self, next: bool) {
+        self.library.preview_step(next);
+        self.load_playback();
+    }
+    fn load_playback(&mut self) {
+        let l = &mut self.library;
+        let Some(item) = l.position().map(|p| &l.items[l.visible[p]]).filter(|it| it.edited_animation()) else {
+            l.motion = None;
+            return;
+        };
+        let Some(version) = item.image_version() else {
+            l.motion = None;
+            return;
+        };
+        if l.motion.as_ref().is_some_and(|m| m.source.id == item.id() && m.source.version == version) {
+            return;
+        }
+        let source = Arc::new(Picture { id: item.id().into(), version: version.into() });
+        let input = json!({"ask":"history.playback","id":source.id,"if_unchanged":source.version});
+        l.motion = None;
+        let Some((handle, _)) = &self.worker else { return };
+        let handle = handle.clone();
+        let Ok((socket, cancel)) = line::connect("shatter.sock").and_then(|socket| Ok((socket.try_clone()?, socket))) else {
+            return self.fail("Shatter is not running. Open it and try again.".into());
+        };
+        l.motion = Some(MotionPreview { source: source.clone(), path: None, pending: Some(cancel) });
+        std::thread::spawn(move || {
+            let result = line::ask_on(socket, input, Duration::from_secs(150));
+            handle.update(move |s, tx| {
+                let l = &mut s.library;
+                if !l.large || !l.motion.as_ref().is_some_and(|m| Arc::ptr_eq(&m.source, &source)) {
+                    return;
+                }
+                if l.unchanged_picture(&source).is_none() {
+                    l.motion = None;
+                    return;
+                }
+                match result {
+                    Ok(reply) => {
+                        if let Some(motion) = &mut l.motion {
+                            motion.pending = None;
+                            motion.path = Some(field(&reply, "path").into());
+                        }
+                    }
+                    Err(why) => {
+                        l.motion = None;
+                        s.fail(why);
+                    }
+                }
+                tx.instant();
+            });
+        });
+    }
+    fn toggle_preview(&mut self, tx: &mut Tx) {
+        let l = &mut self.library;
+        if l.large {
+            return l.close_preview(tx);
+        }
+        if let Some(i) = l.pick_order.first().and_then(|id| l.index(id)) {
+            l.selected = Some(l.items[i].meta.clone());
+        } else if let Some(&i) = l.visible.first() {
+            l.pick(i, false, false);
+        } else {
+            return;
+        }
+        self.begin_preview();
+        tx.focus_when_shown("close-preview", true);
+    }
     fn set_screen_access(&mut self, (denied, files_only): (bool, bool)) {
         self.library.denied = denied;
         self.library.files_only = files_only;
@@ -331,7 +439,11 @@ impl Library {
         self.layout_version
     }
     pub fn end_preview(&mut self) {
+        if self.large {
+            self.confirmation = None;
+        }
         self.large = false;
+        self.motion = None;
         self.preview.take();
     }
     fn close_details(&mut self, tx: &mut Tx) {
@@ -340,12 +452,29 @@ impl Library {
             tx.focus_when_shown(format!("details-{}", self.items[self.visible[pos]].id()), tx.by_keys());
         }
     }
-    fn toggle_preview(&mut self, tx: &mut Tx) {
-        if self.large {
-            self.close_preview(tx)
+    fn confirm(&mut self, notice: &mut String, text: String) {
+        if !self.large {
+            notice.clone_from(&text);
+        }
+        self.confirmation = Some(Confirmation { text, until: Instant::now() + Duration::from_millis(1400) });
+    }
+    fn preview_position(&self) -> Option<(usize, usize)> {
+        if self.pick_order.len() > 1 {
+            let id = field(self.selected.as_ref()?, "id");
+            Some((self.pick_order.iter().position(|v| v == id)?, self.pick_order.len()))
         } else {
-            self.large = true;
-            tx.focus_when_shown("close-preview", true);
+            Some((self.position()?, self.visible.len()))
+        }
+    }
+    fn preview_step(&mut self, next: bool) {
+        if self.pick_order.len() <= 1 {
+            self.adjacent(next, false);
+            return;
+        }
+        let Some((pos, _)) = self.preview_position() else { return };
+        let to = if next { pos.checked_add(1) } else { pos.checked_sub(1) };
+        if let Some(i) = to.and_then(|p| self.pick_order.get(p)).and_then(|id| self.index(id)) {
+            self.selected = Some(self.items[i].meta.clone());
         }
     }
     fn close_preview(&mut self, tx: &mut Tx) {
@@ -354,6 +483,7 @@ impl Library {
         tx.unclipped_flights();
     }
     pub fn leave_grid(&mut self) {
+        self.confirmation = None;
         self.compare = None;
         self.join = None;
         self.resize = None;
@@ -397,7 +527,9 @@ impl Library {
     }
     pub fn ready(&self) -> bool {
         let loaded = |img: &Image| img.is_ready() || img.error().is_some();
-        let ready = self.images.borrow().iter().all(|(_, _, image)| loaded(image)) && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full));
+        let ready = self.images.borrow().iter().all(|(_, _, image)| loaded(image))
+            && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full))
+            && self.join.as_ref().is_none_or(join::Join::ready);
         self.loading_images.set(!ready);
         ready
     }
@@ -433,9 +565,22 @@ impl Library {
         }
         self.thumbnail(cache, &self.items[i]).warm()
     }
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self, tx: &mut Tx) -> bool {
+        let frame = self.join.as_mut().is_some_and(|j| j.poll(tx));
+        let mut expired = false;
+        if self.large
+            && let Some(done) = &self.confirmation
+        {
+            if let Some(delay) = done.until.checked_duration_since(Instant::now()) {
+                tx.wake_after(delay);
+            } else {
+                self.confirmation = None;
+                tx.instant();
+                expired = true;
+            }
+        }
         let loaded = self.loading_images.get() && self.ready();
-        (self.large || self.prefs["library_preview"] == true) && self.preview.get_mut().as_mut().is_some_and(Preview::advance) || loaded
+        (self.large || self.prefs["library_preview"] == true) && self.preview.get_mut().as_mut().is_some_and(Preview::advance) || loaded || expired || frame
     }
     fn update(&mut self, entries: Vec<Item>, cache: Option<&ImageCache>) {
         if !std::mem::take(&mut self.refresh_restored)
@@ -486,6 +631,11 @@ impl Library {
     fn image_version(&self, id: &str) -> Option<&str> {
         self.items[self.index(id)?].image_version()
     }
+    fn save_label(&self, id: &str) -> String {
+        let Some(i) = self.index(id) else { return id.to_owned() };
+        let item = &self.items[i];
+        if item.current() { safe_text(name(&item.meta), 32) } else { id.to_owned() }
+    }
     fn picked_pictures(&self) -> Option<Vec<Picture>> {
         self.pick_order.iter().map(|id| Some(Picture { id: id.clone(), version: self.image_version(id)?.to_owned() })).collect()
     }
@@ -511,6 +661,7 @@ impl Library {
         let id = item.id().to_owned();
         self.draft = None;
         self.selected = Some(item.meta.clone());
+        let extend = extend && self.picks.contains(&self.anchor);
         if !toggle {
             self.clear_picks()
         }
@@ -524,7 +675,8 @@ impl Library {
             if !self.picks.insert(id.clone()) {
                 self.picks.remove(&id);
                 self.pick_order.retain(|v| v != &id);
-                self.selected = self.visible.iter().map(|&j| &self.items[j]).find(|v| self.picks.contains(v.id())).map(|v| v.meta.clone());
+                self.anchor = self.pick_order.last().cloned().unwrap_or_default();
+                self.selected = self.index(&self.anchor).map(|i| self.items[i].meta.clone());
             } else {
                 self.pick_order.push(id);
             }
@@ -809,6 +961,9 @@ impl Window {
                         Err(why) => return s.fail(why),
                     };
                     s.library.update(items, s.cache.as_ref());
+                    if s.library.large {
+                        s.load_playback();
+                    }
                     s.library.displayed_query = query;
                     if page == "Editor" {
                         return s.open_editor();
@@ -843,7 +998,7 @@ impl Window {
         }
         if !self.library.large && self.library.items[i].meta["match_boxes"].as_array().is_some_and(|boxes| !boxes.is_empty()) {
             self.library.pick(i, false, false);
-            self.library.large = true;
+            self.begin_preview();
         } else {
             self.open_capture(i);
         }
@@ -1046,12 +1201,49 @@ impl Library {
         if self.large
             && let Some(p) = self.preview.borrow().as_ref()
             && p.path.parent() == item.path.parent()
-            && p.full.is_resident()
+            && p.full_ready()
         {
             return Some(p.full.clone());
         }
         Some(self.thumbnail(cache, item))
     }
+}
+
+fn playback(k: Look, prefs: &Value) -> rune::AnimationControl {
+    let control = rune::AnimationControl::new();
+    if k.reduced || prefs["library_animation"] != true {
+        control.pause();
+        control.seek_frame(0);
+    }
+    control
+}
+
+fn frame_controls(k: Look, control: &rune::AnimationControl, frames: usize) -> El {
+    let previous = control.clone();
+    let play = control.clone();
+    let next = control.clone();
+    let playing = control.is_playing();
+    let progress = if playing {
+        format!("{frames} frames")
+    } else {
+        format!("Frame {} of {frames}", control.current_frame() + 1)
+    };
+    row()
+        .key("preview-frames")
+        .w_full()
+        .center_y()
+        .justify_center()
+        .gap(8.)
+        .child(glyph(k, "preview-frame-previous", "Previous frame", &icons::CHEVRONLEFT, move |_, _| previous.step(-1)))
+        .child(
+            button(k, "preview-play", if playing { "Pause" } else { "Play" }, true, move |_, _| {
+                if play.is_playing() { play.pause() } else { play.play() }
+            })
+            .w(72. * k.scale)
+            .px(4.),
+        )
+        .child(glyph(k, "preview-frame-next", "Next frame", &icons::CHEVRONRIGHT, move |_, _| next.step(1)))
+        .child(k.label(&progress, k.soft, 13., 500.).key("preview-frame").w(148. * k.scale).font(k.text(13., 500.).mono()))
 }
 
 fn preview(s: &Window, k: Look, item: &Item) -> El {
@@ -1064,17 +1256,51 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
     let panel = if s.library.large { panel.picture(item.id()) } else { panel };
     let panel = panel.role("image").label(library_text(name(&item.meta)));
     let panel = if field(&item.meta, "match_directory").is_empty() { panel } else { panel.transition(Transition::none()) };
-    let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
+    let path = if item.edited || item.meta["kind"] == "video" {
+        s.library.motion.as_ref()
+            .filter(|m| m.source.id == item.id() && m.source.version == field(&item.meta, "image_version"))
+            .and_then(|m| m.path.as_ref())
+            .unwrap_or(&item.path)
+            .clone()
+    } else {
+        field(&item.meta, "original").into()
+    };
     let mut preview = s.library.preview.borrow_mut();
     if preview.as_ref().is_none_or(|p| p.path != path) {
         let full = item.image(cache, &path, 1280.);
         full.warm();
         thumb.warm();
-        *preview = Some(Preview { path, full, shown: thumb.clone(), thumb })
+        *preview = Some(Preview { path, full, shown: thumb.clone(), thumb, playback: OnceCell::new() })
     }
     let p = preview.as_mut().unwrap();
     p.advance();
-    let mut panel = s.library.paint(panel, &p.shown, k);
+    let panel = panel.on_layout(|s: &mut Window, [_, _, w, h]| s.library.preview_size = [w, h]);
+    let [w, h] = s.library.preview_size;
+    let mut panel = if s.library.large && w > 0. && h > 0.
+        && let Some([iw, ih]) = p.shown.size()
+        && iw > 0 && ih > 0
+    {
+        let scale = (w / iw as f32).min(h / ih as f32);
+        let [pw, ph] = [iw, ih].map(|size| (size as f32 * scale).max(1.));
+        let background = el()
+            .key("preview-image")
+            .absolute((w - pw) * 0.5, (h - ph) * 0.5)
+            .size(pw, ph)
+            .instant_changes()
+            .inert()
+            .pixels_tile(ui::transparency(), [16.; 2])
+            .pixels_tint(k.ink.alpha(0.08));
+        let face = el().absolute(0., 0.).size(pw, ph).instant_changes();
+        let face = if p.shown.is_animated() {
+            let control = p.playback.get_or_init(|| playback(k, &s.library.prefs));
+            face.pixels_fit(&p.shown.controlled(control), SurfaceFit::Fit)
+        } else {
+            s.library.paint(face, &p.shown, k)
+        };
+        panel.child(background.child(face))
+    } else {
+        s.library.paint(panel, &p.shown, k)
+    };
     let meta = &item.meta;
     let Some(boxes) = meta["match_boxes"].as_array().filter(|v| !v.is_empty()) else { return panel };
     let width = meta["match_w"].as_f64().unwrap_or_default() as f32;
@@ -1082,8 +1308,6 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
     if width <= 0. || height <= 0. || (p.shown.id() != p.full.id() && p.shown.id() != p.thumb.id()) {
         return panel;
     }
-    panel = panel.on_layout(|s: &mut Window, [_, _, w, h]| s.library.preview_size = [w, h]);
-    let [w, h] = s.library.preview_size;
     let scale = (w / width).min(h / height);
     if scale > 0. {
         for (i, b) in boxes.iter().enumerate() {
@@ -1276,15 +1500,19 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
                     "select" => s.library.pick(i, false, false),
                     "preview" => {
                         s.library.pick(i, false, false);
-                        s.library.large = true;
+                        s.begin_preview();
                     }
                     _ => s.open_capture(i),
                 }
             }
         })
         .on_key(move |s: &mut Window, event, tx| {
-            if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down | Key::Enter) || matches!(&event.key, Key::Text(t) if t == " ") {
-                if !tx.key_repeat() && s.library.selected.as_ref().is_none_or(|meta| field(meta, "id") != key_id.as_ref()) {
+            let preview = matches!(&event.key, Key::Text(t) if t == " ");
+            if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down | Key::Enter) || preview {
+                if !tx.key_repeat()
+                    && !(preview && s.library.picks.contains(key_id.as_ref()))
+                    && s.library.selected.as_ref().is_none_or(|meta| field(meta, "id") != key_id.as_ref())
+                {
                     s.library.pick_id(&key_id, false, false);
                 }
                 return actions::key(s, event, tx);
@@ -1336,20 +1564,28 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
     );
     let edge = if list { 0. } else { 1. };
     let fill = if list { k.page.alpha(0.) } else { k.page };
-    let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick_id(&select_id, false, true))
-        .absolute(8., 8.)
-        .size(26., 26.)
-        .border(edge, k.line)
-        .fill(fill)
-        .role("checkbox")
-        .checked(selected)
-        .help(if selected { "Deselect" } else { "Select" })
-        .child(if selected {
-            el().size(15., 15.).center().radius(4.).fill(k.focus).child(icon(&icons::CHECK, 13.).color(k.page))
-        } else {
-            el().size(15., 15.).radius(4.).border(1.5, k.soft)
-        })
-        .group_opacity(if selected { 1. } else { 0. }, 1.);
+    let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, tx| {
+        let extend = tx.mods().shift;
+        s.library.pick_id(&select_id, extend, !extend);
+        if !tx.by_keys()
+            && let Some(pos) = s.library.position()
+        {
+            tx.focus_when_shown(format!("capture-{}", s.library.items[s.library.visible[pos]].id()), false);
+        }
+    })
+    .absolute(8., 8.)
+    .size(26., 26.)
+    .border(edge, k.line)
+    .fill(fill)
+    .role("checkbox")
+    .checked(selected)
+    .help(if selected { "Deselect" } else { "Select" })
+    .child(if selected {
+        el().size(15., 15.).center().radius(4.).fill(k.focus).child(icon(&icons::CHECK, 13.).color(k.page))
+    } else {
+        el().size(15., 15.).radius(4.).border(1.5, k.soft)
+    })
+    .group_opacity(if selected { 1. } else { 0. }, 1.);
     let details = glyph(k, &format!("details-{id}"), &format!("Details for {title}"), &icons::INFO, move |s, tx| {
         if let Some(i) = s.library.index(&details_id) {
             s.library.pick(i, false, false);
@@ -1536,11 +1772,11 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
     }
     bar
 }
-fn picture_choices(
+fn picture_choices<const N: usize>(
     k: Look,
     key: &str,
     label: &str,
-    values: [(&'static str, &'static str); 3],
+    values: [(&'static str, &'static str); N],
     current: &str,
     busy: bool,
     select: fn(&mut Window, &'static str),
@@ -1565,11 +1801,25 @@ fn picture_choices(
     controls
 }
 
-fn accepts_files(s: &Window) -> bool {
+fn selection_available(s: &Window) -> bool {
     let l = &s.library;
-    s.page == "Library" && s.words.is_none() && !s.capture_menu && !s.tools.menu
-        && l.viewer.is_none() && l.compare.is_none() && l.join.is_none() && l.resize.is_none() && !l.large && l.draft.is_none() && l.tag.is_none()
-        && !l.choose_columns && l.menu.is_none() && !(l.completing && !l.suggestions.is_empty())
+    s.page == "Library"
+        && s.words.is_none()
+        && !s.capture_menu
+        && !s.tools.menu
+        && l.viewer.is_none()
+        && l.compare.is_none()
+        && l.join.is_none()
+        && l.resize.is_none()
+        && l.draft.is_none()
+        && l.tag.is_none()
+        && !l.choose_columns
+        && l.menu.is_none()
+        && !(l.completing && !l.suggestions.is_empty())
+}
+
+fn accepts_files(s: &Window) -> bool {
+    !s.library.large && selection_available(s)
 }
 
 fn import_files(s: &mut Window, paths: &[PathBuf], tx: &mut Tx) {
@@ -1669,7 +1919,7 @@ fn library_alerts(mut page: El, l: &Library, k: Look, leading: f32) -> El {
 pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     let l = &s.library;
     if let Some(join) = &l.join {
-        return join::view(s, k, join);
+        return join::view(s, k, join, width);
     }
     if let Some(resize) = &l.resize {
         return resize::view(s, k, resize);
@@ -1682,18 +1932,61 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     }
     if l.large
         && let Some(pos) = l.position()
+        && let Some((page, total)) = l.preview_position()
     {
         let it = &l.items[l.visible[pos]];
         let current = it.current();
         let title = library_text(if current { name(&it.meta) } else { it.id() });
-        let mut actions = row().center_y().gap(8.);
+        let navigation = row()
+            .center_y()
+            .gap(4.)
+            .shrink_by(0.)
+            .child(
+                glyph(k, "preview-previous", "Previous capture", &icons::CHEVRONLEFT, |s, _| s.preview_step(false))
+                    .help_keys(["←"])
+                    .disabled(page == 0)
+                    .opacity(if page == 0 { 0.32 } else { 1. }),
+            )
+            .child(k.label(&format!("{} of {total}", page + 1), k.soft, 13., 500.).key("preview-position"))
+            .child(
+                glyph(k, "preview-next", "Next capture", &icons::CHEVRONRIGHT, |s, _| s.preview_step(true))
+                    .help_keys(["→"])
+                    .disabled(page + 1 == total)
+                    .opacity(if page + 1 == total { 0.32 } else { 1. }),
+            );
+        let count = l.picks.len();
+        let label = |action: &str| if count > 1 { format!("{action} {count}") } else { action.to_owned() };
+        let mut heading = row()
+            .min_w(0.)
+            .grow(1.)
+            .center_y()
+            .gap(8.)
+            .child(k.label(&title, k.ink, 14., 500.).min_w(0.).grow(1.).truncate_middle().help_when_truncated(title.clone()));
+        if let Some(done) = l.confirmation.as_ref().filter(|_| !s.error) {
+            heading = heading.child(
+                k.label(&done.text, k.focus, 13., 500.)
+                    .key("preview-confirmation")
+                    .role("status")
+                    .live_region(rune::LiveRegion::Polite)
+                    .max_w(width * 0.3)
+                    .truncate()
+                    .help_when_truncated(done.text.clone()),
+            );
+        }
+        let mut actions = row()
+            .center_y()
+            .shrink_by(0.)
+            .gap(8.)
+            .child(actions::action_button(k, "preview-copy", "copy", &label("Copy")))
+            .child(actions::action_button(k, "preview-save", "save", &label("Save")));
         if current && it.meta["kind"] != "video" {
-            let (id, name) = (it.id().to_owned(), title.to_owned());
+            let (id, name) = (it.id().to_owned(), title);
             actions = actions.child(button(k, "preview-words", "Words", false, move |s, tx| {
                 words::open(s, tx, name.clone(), words::Source::Capture(id.clone()));
             }));
         }
-        return col()
+        let picture = preview(s, k, it).w_full().min_h(0.).grow(1.);
+        let mut page = col()
             .key("large-preview")
             .min_h(0.)
             .w_full()
@@ -1707,10 +2000,20 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
                     .gap(12.)
                     .justify_between()
                     .center_y()
-                    .child(k.label(&title, k.ink, 14., 500.).truncate_middle().help_when_truncated(title))
-                    .child(actions.child(glyph(k, "close-preview", "Close preview", &icons::X, |s, tx| s.library.close_preview(tx)))),
+                    .child(navigation)
+                    .child(heading)
+                    .child(actions.child(glyph(k, "close-preview", "Close preview", &icons::X, |s, tx| s.library.close_preview(tx)).help_keys(["Esc"]))),
             )
-            .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
+            .child(picture);
+        if current && l.motion.as_ref().is_some_and(|m| m.pending.is_some()) {
+            page = page.child(row().key("preview-loading").w_full().h(32. * k.scale).center().child(k.status("Loading frames…", 13.).busy(true)));
+        } else if current
+            && let Some(p) = l.preview.borrow().as_ref()
+            && let Some(control) = p.playback.get()
+        {
+            page = page.child(frame_controls(k, control, p.shown.frame_count()));
+        }
+        return page;
     }
     let mut page = col().key("library").grow(1.).min_h(0.).w_full();
     if accepts_files(s) {

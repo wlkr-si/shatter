@@ -258,7 +258,7 @@ priv fn perspective_contains(corners: Vec<MarkPoint>, box: MarkBox, partial: boo
 
 priv fn perspective_corners(doc: EditDocument) -> Vec<MarkPoint> {
     let corners: Vec<MarkPoint> = []
-    if doc.crop is .Some(crop) && crop.lookup("points") is .Some(points) && points.len() == 4 {
+    if doc.crop is .Some(crop) && perspective_crop(crop) && crop.lookup("points") is .Some(points) && points.len() == 4 {
         for i in 0..4 { corners.push(edit_point(points.at(i) ?? .Null)) }
     }
     corners

@@ -1,0 +1,78 @@
+namespace shatter
+
+priv fn release_value(value: str) -> bool {
+    let parts = value.split("-")
+    let code = parts[0].split(".")
+    if code.len() != 3 || !code.all({ number => number.len() <= 5 && decimal(number) }) { return false }
+    if parts.len() == 1 { return true }
+    if parts.len() != 2 { return false }
+    let tag = parts[1].split(".")
+    tag.len() == 2 && (tag[0] == "rc" || tag[0] == "beta" || tag[0] == "alpha") && decimal(tag[1])
+}
+
+priv fn review_numbers(page: Reading) -> Vec<PickBox> {
+    let boxes: Vec<PickBox> = []
+    for i in 0..page.lines.len() {
+        let line = page.lines[i]
+        if line.words.len() != 1 { continue }
+        let label = stripped(std.text.lower(line.text), true)
+        if label != "tracking" && label != "version" && label != "build" && label != "release" { continue }
+        let .Some(box) = field_value(page, i, 1) else { continue }
+        let .Some(target) = page.lines.find({ next => line_box(next) == box }) else { continue }
+        let value = std.text.lower(target.text).replace(" ", "")
+        if label == "tracking" {
+            if decimal(value) && value.len() >= 10 && value.len() <= 30 { boxes.push(box) }
+        } else if release_value(value) { boxes.push(box) }
+    }
+    boxes
+}
+
+priv fn title_fragment(line: ReadLine, page: Reading) -> bool {
+    if line.confidence >= 0.5 || line.turn != 0 || line.y > page.h / 7 || line.y > line.h * 2 || line.words.len() > 3 { return false }
+    let name = std.text.lower(line.text).replace("•", " ").replace("·", " ").trim()
+    if name.len() < 3 || name.len() > 28 || name.split(" ").any({ word => private_caption(word) }) { return false }
+    for i in 0..name.len() {
+        if name.byte(i) != ' ' && !latin(name.byte(i)) { return false }
+    }
+    if name.contains(" ") || line.text.contains("•") || line.text.contains("·") { return true }
+    page.lines.any { other =>
+        same_row(line_box(other), line_box(line)) && other.x < line.x && (line.x - other.x - other.w).abs() <= line.h &&
+            other.confidence >= 0.9 && !private_caption(std.text.lower(other.text)) && !other.text.contains(":") && !other.text.contains("=")
+    }
+}
+
+priv fn possible_document_id(word: str) -> bool {
+    if word.len() < 7 || word.len() > 12 { return false }
+    let first: u64 = 0
+    while first < word.len() && first < 3 && latin(word.byte(first)) { first += 1 }
+    first > 0 && word.len() >= first + 6 && decimal(word[first..])
+}
+
+priv fn phone_in_prose(line: ReadLine, box: PickBox) -> bool {
+    if line.confidence < 0.9 || line.words.len() < 4 || has_digit(line.text) || line.text.contains("@") { return false }
+    for i in 1..line.words.len() - 2 {
+        if word_box(line.words[i]) != box || std.text.lower(line.words[i].text) != "phone" { continue }
+        let before = std.text.lower(line.words[i - 1].text)
+        if before != "the" && before != "my" && before != "your" { return false }
+        if std.text.lower(line.words[i + 1].text) != "is" { return false }
+        let next = std.text.lower(line.words[i + 2].text)
+        return next == "on" || next == "in" || next == "off" || next == "ringing" || next == "available" || next == "connected"
+    }
+    false
+}
+
+priv fn phone_fragment(line: ReadLine, i: u64, value: str, hits: Vec<PickBox>) -> Option<PickBox> {
+    if i + 1 < line.words.len() && value.starts_with("+") && has_digit(value) &&
+        hits.any({ hit => contains_center(hit, word_box(line.words[i + 1])) }) {
+        return .Some(word_box(line.words[i]))
+    }
+    if i == 0 || !value.starts_with("ext") && !value.starts_with("x") { return .None }
+    let prior = line.words[i - 1]
+    if !has_digit(prior.text) || !hits.any({ hit => contains_center(hit, word_box(prior)) }) { return .None }
+    if value == "ext" || value == "extension" || value == "x" {
+        if i + 1 < line.words.len() && has_digit(line.words[i + 1].text) { return .Some(cover_words(line.words, i, i + 2)) }
+    } else if has_digit(value) {
+        return .Some(word_box(line.words[i]))
+    }
+    .None
+}

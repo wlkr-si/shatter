@@ -48,9 +48,9 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 at += 2
             }
         }
-        "cutout" => {
+        "cutout" | "playback" => {
             let guarded = args.len() == 5 && args[3] == "--if-unchanged" && !args[4].starts_with("--")
-            if args.len() != 3 && !guarded { return usage("Use history cutout ID [--if-unchanged TOKEN].") }
+            if args.len() != 3 && !guarded { return usage("Use history $act ID [--if-unchanged TOKEN].") }
             request = shatter.put_text(request, "id", args[2])
             if guarded { request = shatter.put_text(request, "if_unchanged", args[4]) }
         }
@@ -60,13 +60,21 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 let arg = args[at]
                 at += 1
                 if !arg.starts_with("--") { ids.push(arg.clone()); continue }
+                if arg == "--preview" && shatter.field(request, "preview").is_null() {
+                    request = shatter.put(request, "preview", "true")
+                    continue
+                }
                 if at >= args.len() || args[at].starts_with("--") { return usage("Give $arg a value.") }
                 match arg {
                     "--mode" if shatter.field(request, "mode").is_null() => { request = shatter.put_text(request, "mode", args[at]) }
+                    "--delay-ms" if shatter.field(request, "delay_ms").is_null() => {
+                        let delay = std.num.parse_u64(args[at]) ?? return usage("Give --delay-ms a whole number of milliseconds.")
+                        request = shatter.put(request, "delay_ms", "$delay")
+                    }
                     "--if-unchanged" if shatter.field(request, "if_unchanged").is_null() => {
                         request = shatter.put(request, "if_unchanged", std.json.encode(args[at].split(",")))
                     }
-                    _ => return usage("Use --mode vertical, horizontal or stitch and one optional --if-unchanged token list."),
+                    _ => return usage("Use history join ID ID... [--mode vertical|horizontal|stitch|gif] [--delay-ms MS] [--preview] [--if-unchanged TOKEN,...]."),
                 }
                 at += 1
             }

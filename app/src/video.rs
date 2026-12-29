@@ -49,6 +49,7 @@ pub struct Movie {
     from: f64,
     to: f64,
     at: f64,
+    drag_origin: Option<f64>,
     selections: timeline::SelectionHistory,
     export: Option<export::Form>,
     gif: Gif,
@@ -64,9 +65,6 @@ impl Movie {
     }
     pub fn has_form(&self) -> bool {
         self.export.is_some() || self.label.is_some()
-    }
-    fn warn(&mut self, text: String) {
-        self.message = Some((text, true))
     }
     fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0., 1.);
@@ -93,7 +91,6 @@ impl Movie {
         self.reveal(self.at)
     }
     fn set_end(&mut self, start: bool, at: f64) {
-        self.export = None;
         if start {
             self.from = at.clamp(0., (self.to - self.step).max(0.));
             self.seek(self.from)
@@ -148,6 +145,12 @@ fn encode(path: &str, from: f64, to: f64, out: &str, gif: Gif) -> Reply<Value> {
     file_command(&args)
 }
 impl Window {
+    fn movie_warning(&mut self, text: String) {
+        if let Some(v) = &mut self.movie {
+            v.message = Some((text, true));
+            self.failed_at("video-error");
+        }
+    }
     pub fn load_movie(&mut self, meta: Value) {
         self.library.selected = Some(meta);
         self.movie_error = None;
@@ -211,8 +214,8 @@ impl Window {
                         return;
                     }
                     Err(why) => {
-                        if !stale && let Some(v) = &mut s.movie {
-                            return v.warn(why);
+                        if !stale && s.movie.is_some() {
+                            return s.movie_warning(why);
                         }
                         s.movie = None;
                         s.movie_error = Some(why);
@@ -264,6 +267,7 @@ impl Window {
                     from: 0.,
                     to: length,
                     at: 0.,
+                    drag_origin: None,
                     selections: timeline::SelectionHistory::default(),
                     state,
                     selected,
@@ -276,10 +280,11 @@ impl Window {
                     removed: operation == "remove",
                     updating: false,
                     export: None,
-                    gif: Gif::default(),
+                    gif: prior.map_or_else(Gif::default, |v| v.gif),
                 };
                 if let Some(v) = previous.as_mut() {
                     movie.restore_timeline(v, &operation);
+                    movie.export = v.export.take().filter(|f| f.saving.is_none());
                 }
                 if rune::is_headless() {
                     let deadline = std::time::Instant::now() + Duration::from_millis(500);
@@ -288,19 +293,21 @@ impl Window {
                     }
                 }
                 s.movie = Some(movie);
+                s.refresh_video_export();
                 s.watch_editor();
             },
         )
     }
 }
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
-    let Some(v) = &mut s.movie else { return false };
+    let Some(v) = &s.movie else { return false };
     if v.updating || v.export.as_ref().is_some_and(|f| f.saving.is_some()) {
         return true;
     }
-    if timing::key(v, e, tx) {
+    if timing::key(s, e, tx) {
         return true;
     }
+    let Some(v) = &mut s.movie else { return false };
     match &e.key {
         Key::Escape if v.message.is_some() => v.message = None,
         Key::Command('z') => s.movie_request(json!({"action":if e.mods.shift {"redo"} else {"undo"}})),
@@ -355,13 +362,17 @@ pub fn unavailable(s: &Window, k: Look, width: f32) -> El {
     let name = editor::caption(if name.is_empty() { "Video" } else { name });
     let reason = editor::caption(s.movie_error.as_deref().unwrap_or_default());
     col().grow(1.).min_h(0.).w_full().center().child(
-        col().key("video-unavailable").w((width - 48.).min(420. * k.scale)).center().gap(10.)
+        col()
+            .key("video-unavailable")
+            .w((width - 48.).min(420. * k.scale))
+            .center()
+            .gap(10.)
             .child(k.label(&name, k.ink, 16., 600.).w_full().align(rune::Align::Center).truncate_middle().help_when_truncated(name))
             .child(k.failure(&reason).key("error").align(rune::Align::Center).wrap_anywhere().help(reason))
             .child(button(k, "back", "Library", false, |s, tx| {
                 tx.unclipped_flights();
                 s.library.restore_scroll(tx);
                 s.go("Library");
-            }))
+            })),
     )
 }

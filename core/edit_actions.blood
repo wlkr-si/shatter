@@ -123,7 +123,21 @@ pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str,
         }
         "crop" => {
             let v = field(request, "crop")
-            doc.crop = if v.is_null() { .None } else { .Some(fields_from(v, "crop")?) }
+            if v.is_null() {
+                doc.crop = .None
+                doc.crop_masks.clear()
+            } else {
+                let next = crop_outline(fields_from(v, "crop")?)?
+                if doc.crop is .Some(prior) && (prior.contains("shape") || !doc.crop_masks.is_empty()) {
+                    if perspective_crop(next) || !contains(mark_box(prior), mark_box(next)) {
+                        fail EditError { message: "Remove the crop before choosing an area outside it." }
+                    }
+                    if prior.contains("shape") && std.json.encode(prior) != std.json.encode(next) {
+                        doc.crop_masks.push(prior.clone())
+                    }
+                }
+                doc.crop = .Some(next)
+            }
         }
         "clear" => {
             for mark in doc.marks {
@@ -219,15 +233,22 @@ pub fn edit_place(mut doc: EditDocument, reading: str, visible: Option<VisibleRe
     let .Ok(page) = try std.json.decode<Reading>(sorted) else {
         fail EditError { code: "failed", message: "Could not read the word boxes." }
     }
-    if doc.crop is .Some(crop) && crop.contains("points") {
-        check_corners(crop, page.w.to_u64(), page.h.to_u64())?
+    if doc.crop is .Some(crop) {
+        if perspective_crop(crop) { check_corners(crop, page.w.to_u64(), page.h.to_u64())? }
         let corners = perspective_corners(doc)
+        let outlines = crop_outlines(doc)
+        let frame = mark_box(crop)
         for line in mut page.lines {
+            let before = line.words.len()
             line.words = line.words.clone().filter { word =>
-                perspective_contains(corners, placement_word(PickBox { x: word.x, y: word.y, w: word.w, h: word.h }), true)
+                let box = placement_word(word_box(word))
+                if !corners.is_empty() { perspective_contains(corners, box, true) }
+                else { intersects(frame, box) && crop_intersects(outlines, clipped(frame, box)) }
             }
+            if line.words.len() != before { line.text = std.text.join(line.words.map({ word => word.text.clone() }), " ") }
         }
         page.lines = page.lines.filter { line => !line.words.is_empty() }
+        page.text = std.text.join(page.lines.map({ line => line.text.clone() }), "\n")
         sorted = std.json.encode(page)
     }
     let place = placement(page, doc)

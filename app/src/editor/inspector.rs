@@ -22,6 +22,9 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
         .placeholder(hint, k.soft)
         .on_edit_opt(|s: &mut Window| s.editor.input.as_mut().map(|f| &mut f.edit))
         .on_key_preview(|s: &mut Window, event, tx| {
+            if tools::label_shortcut(s, event, tx) {
+                return true;
+            }
             if event.key != Key::Enter || event.mods.shift {
                 return false;
             }
@@ -173,7 +176,7 @@ pub(super) fn measure(k: Look, text: &str, color: rune::Color) -> El {
 
 fn set_number(s: &mut Window, key: &'static str, value: f32) {
     match key {
-        "view" => s.editor.zoom(value / 100. / s.editor.zoom),
+        "view" => s.editor.set_zoom(Some(value / 100.)),
         "shadow" | "pad" | "radius" => finish::adjust(s, key, value),
         _ if s.editor.current().is_some() => s.patch_mark(json!({(key):value})),
         _ => s.editor.width = value,
@@ -619,7 +622,7 @@ fn options(e: &Editor, k: Look) -> El {
     if tool == "words" {
         let words = e.selection();
         if !words.is_empty() {
-            box_ = box_.child(k.label(&words, k.ink, 13., 400.).wrap().w_full()).child(button(k, "copy-words", "Copy", false, |s, _| s.copy_words()));
+            box_ = box_.child(k.label(&words, k.ink, 13., 400.).wrap().w_full());
         }
         return box_;
     }
@@ -661,8 +664,33 @@ fn options(e: &Editor, k: Look) -> El {
             s.edit(json!({"ask":"edit.add","mark":{"kind":"redact","color":s.editor.color,"on":{"pattern":"private"}}}))
         }))
     }
-    if tool == "crop" && e.doc["crop"].is_object() {
-        box_ = box_.child(button(k, "uncrop", "Remove crop", false, |s, _| s.edit(json!({"ask":"edit.crop","crop":null}))))
+    if tool == "crop" {
+        let mut shapes = col().key("crop-shapes").w_full().gap(2.);
+        for (kind, label, icon) in [("rectangle", "Rectangle", &RECT), ("ellipse", "Ellipse", &ELLIPSE), ("freehand", "Freehand", &FREEFORM)] {
+            let chosen = e.crop_shape == kind;
+            shapes = shapes.child(
+                control(k, &format!("crop-{kind}"), label, move |s, tx| {
+                    s.editor.cancel_drag();
+                    s.editor.crop_shape = kind;
+                    if tx.by_keys() {
+                        tx.focus_when_shown("canvas", true);
+                    }
+                })
+                .a11y_selected(chosen)
+                .w_full()
+                .justify_start()
+                .gap(8.)
+                .px(8.)
+                .fill(if chosen { k.focus.alpha(0.14) } else { k.mat })
+                .child(ui::art(k, icon, 16., chosen))
+                .child(k.label(label, k.ink, 13., 500.).grow(1.).min_w(0.).truncate())
+                .child(rune::icon(&CHECK, 14.).color(k.focus).opacity(if chosen { 1. } else { 0. }).a11y_hidden()),
+            );
+        }
+        box_ = box_.child(shapes);
+        if e.doc["crop"].is_object() {
+            box_ = box_.child(button(k, "uncrop", "Remove crop", false, |s, _| s.edit(json!({"ask":"edit.crop","crop":null}))))
+        }
     }
     if matches!(
         tool,
@@ -790,6 +818,9 @@ fn layer_count(e: &Editor, k: Look) -> El {
             if !s.editor.marks().iter().any(|m| m["id"] == id) {
                 return s.fail("Enter an existing layer ID.".into());
             }
+            if !s.finish_text() {
+                return;
+            }
             tx.blur();
             s.editor.select(&id);
             tx.scroll_to_instant("inspector", 0., 0.);
@@ -874,6 +905,9 @@ pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32, height: 
 
 fn original(k: Look) -> El {
     control(k, "original", "Original", |s, tx| {
+        if !s.finish_text() {
+            return;
+        }
         tx.blur();
         tx.scroll_to_instant("inspector", 0., 0.);
         s.editor.select("")
@@ -892,11 +926,14 @@ fn layer(e: &Editor, k: Look, m: &Value) -> El {
     let hidden = m["hidden"] == true;
     let locked = m["locked"] == true;
     let on = e.selected == id;
-    let title = caption(&m["text"].as_str().unwrap_or(name).replace(['\n', '\r'], " "));
+    let title = caption(&e.label_text(m).unwrap_or(name).replace(['\n', '\r'], " "));
     let select = id.to_owned();
     let show = select.clone();
     let label = format!("{name} {id}");
     let mut item = control(k, &format!("layer-{id}"), &label, move |s, tx| {
+        if !s.finish_text() {
+            return;
+        }
         tx.blur();
         tx.scroll_to_instant("inspector", 0., 0.);
         s.editor.select(&select);

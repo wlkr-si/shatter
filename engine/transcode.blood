@@ -18,7 +18,7 @@ priv fn movie_snapshot(path: str) -> FilmSnapshot needs { World } fails { std.sy
     let id = library_owner(std.sys.Fs.resolve(path)?)?
     let dir = "${home()}/captures/$id"
     let revision = source_revision(id)
-    let (saved, stack) = if id.is_empty() { ("", "") } else { edit_snapshot("$dir/edit.json", "$dir/edit-history.json", true)? }
+    let (saved, stack, _) = if id.is_empty() { ("", "", "") } else { edit_snapshot("$dir/edit.json", "$dir/edit-history.json", true)? }
     FilmSnapshot { id, dir, path:path.clone(), saved, stack, revision }
 }
 

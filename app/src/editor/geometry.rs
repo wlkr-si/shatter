@@ -329,7 +329,8 @@ impl Editor {
 }
 impl Frame {
     pub fn new(e: &Editor, w: f32, h: f32) -> Self {
-        let scale = ((w - 32.) / e.oriented()[0]).min((h - 32.) / e.oriented()[1]).max(0.00001) * e.zoom;
+        let zoom = e.zoom.unwrap_or_else(|| e.fit_zoom([w, h]));
+        let scale = zoom / e.backing_scale;
         let crop = &e.doc["crop"];
         let backdrop = &e.doc["backdrop"];
         let pad = if e.tool != "words" && backdrop.is_object() && backdrop["kind"] != "smart" {
@@ -349,13 +350,26 @@ impl Frame {
         let crop = Bounds(start, [start[0] + e.size()[0] - pad * 2., start[1] + e.size()[1] - pad * 2.]);
         let mut frame = Self { turns: e.turns, scale, size, offset: [0.; 2], viewport: [w, h], crop, origin: [crop.0[0] - pad, crop.0[1] - pad] };
         let pan = frame.clamp_pan(e.pan);
-        frame.offset = std::array::from_fn(|i| (frame.viewport[i] - size[i]) / 2. + pan[i]);
+        frame.offset = std::array::from_fn(|i| {
+            let start = (frame.viewport[i] - size[i]) / 2. + pan[i];
+            if zoom.fract() == 0. {
+                ((start + e.canvas_origin[i]) * e.backing_scale).round() / e.backing_scale - e.canvas_origin[i]
+            } else {
+                start
+            }
+        });
         frame
     }
     pub fn clamp_pan(self, pan: Point) -> Point {
         std::array::from_fn(|i| {
             let limit = ((self.size[i] - self.viewport[i]) / 2. + 16.).max(0.);
             pan[i].clamp(-limit, limit)
+        })
+    }
+    pub fn crop_point(self, p: Point, source: Point) -> Point {
+        std::array::from_fn(|i| {
+            let low = self.crop.0[i].max(0.);
+            p[i].clamp(low, self.crop.1[i].min(source[i]).max(low))
         })
     }
     pub fn bounds(self, e: &Editor, m: &Value) -> Bounds {
@@ -388,7 +402,12 @@ impl Frame {
         std::array::from_fn(|i| self.offset[i] + q[i])
     }
     pub fn unmap(self, p: Point) -> Point {
-        let [x, y] = std::array::from_fn(|i| (p[i] - self.offset[i]).clamp(0., self.size[i]));
+        self.pixel(std::array::from_fn(|i| (p[i] - self.offset[i]).clamp(0., self.size[i])))
+    }
+    pub fn unmap_handle(self, p: Point) -> Point {
+        self.pixel(std::array::from_fn(|i| p[i] - self.offset[i]))
+    }
+    fn pixel(self, [x, y]: Point) -> Point {
         let [w, h] = self.size;
         let q = match self.turns {
             1 => [y, w - x],
@@ -396,6 +415,11 @@ impl Frame {
             3 => [h - y, x],
             _ => [x, y],
         };
-        std::array::from_fn(|i| self.origin[i] + q[i] / self.scale)
+        let span = w.max(h).max(self.viewport[0]).max(self.viewport[1]) / self.scale;
+        std::array::from_fn(|i| {
+            let pixel = self.origin[i] + q[i] / self.scale;
+            let tolerance = (4. * f32::EPSILON * (span + pixel.abs())).min(0.125);
+            if (pixel - pixel.round()).abs() <= tolerance { pixel.round() } else { pixel }
+        })
     }
 }

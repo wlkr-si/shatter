@@ -4,6 +4,7 @@ namespace shatter.engine
 priv struct LastArea {
     rect: shatter.PickBox
     file_scale: i64
+    file_size: shatter.PickBox = shatter.PickBox {}
     canvas: shatter.PickBox = shatter.PickBox {}
     areas: Vec<shatter.PickArea> = []
     separate: bool = false
@@ -45,7 +46,7 @@ priv fn remember_area(last: LastArea) needs { std.sys.Fs, std.sys.Env } {
 }
 
 priv fn pick_again(state: PickState, areas: Vec<shatter.PickArea>) -> LastArea {
-    let saved = LastArea { rect: state.selection.extent(), file_scale: state.file_scale, canvas: state.selection.bounds, separate: state.selection.combine == "separate" }
+    let saved = LastArea { rect: state.selection.extent(), file_scale: state.file_scale, file_size: state.file_size, canvas: state.selection.bounds, separate: state.selection.combine == "separate" }
     for area in areas {
         let outline = shatter.PickArea { rect: area.rect, shape: area.shape.clone(), points: area.points.clone() }
         for mark in area.strokes {
@@ -63,34 +64,33 @@ priv fn plain_area(last: LastArea) -> bool {
 priv fn check_file_area(input: str, path: str) -> str needs { World } {
     let raw = shatter.field(input, "file_canvas")
     if raw.is_null() { return "" }
-    let size = std.json.decode<shatter.PickBox>(raw.encode()) ?? shatter.PickBox {}
+    let canvas = std.json.decode<shatter.PickBox>(raw.encode()) ?? shatter.PickBox {}
+    let file = std.json.decode<shatter.PickBox>(shatter.field(input, "file_size").encode()) ?? shatter.PickBox {}
     let scale = shatter.field(input, "file_scale").as_i64() ?? 0
     let info = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
     if !shatter.text(info, "error").is_empty() { return info }
     let width = shatter.field(info, "w").as_i64() ?? 0
     let height = shatter.field(info, "h").as_i64() ?? 0
-    if scale < 1 || scale > 8 || !size.valid() || width / scale != size.w || height / scale != size.h {
+    if scale < 1 || scale > 8 || !canvas.valid() || width != file.w || height != file.h ||
+        (width + scale - 1) / scale != canvas.w || (height + scale - 1) / scale != canvas.h {
         return shatter.refuse("refused", "This picture is a different size. Select the area again.")
     }
     ""
 }
 
-priv fn area_pixels(last: LastArea) -> shatter.PickBox {
-    let box = last.rect
-    let factor = last.file_scale
-    shatter.PickBox {
-        x: (box.x - last.canvas.x) * factor, y: (box.y - last.canvas.y) * factor
-        w: box.w * factor, h: box.h * factor
+priv fn file_area(input: str, last: LastArea, frame: shatter.PickFrame) -> str {
+    let target = shatter.put(shatter.put(input, "file_pixels", std.json.encode(frame.pixels)), "file_scale", "${last.file_scale}")
+    if last.canvas.valid() {
+        target = shatter.put(target, "file_canvas", std.json.encode(last.canvas))
+        target = shatter.put(target, "file_size", std.json.encode(last.file_size))
     }
+    target
 }
 
-priv fn pick_target(group: PickGroup, last: LastArea) -> str {
+priv fn pick_target(group: PickGroup, last: LastArea, frame: shatter.PickFrame) -> str {
     let target = "{\"kind\":\"region\",\"rect\":${std.json.encode(group.rect)},\"pointer\":false}"
     if last.file_scale > 0 {
-        let pick = LastArea { rect: group.rect, file_scale: last.file_scale, canvas: last.canvas }
-        target = shatter.put(target, "file", "true")
-        target = shatter.put(shatter.put(target, "file_pixels", std.json.encode(area_pixels(pick))), "file_scale", "${last.file_scale}")
-        if last.canvas.valid() { target = shatter.put(target, "file_canvas", std.json.encode(last.canvas)) }
+        target = file_area(shatter.put(target, "file", "true"), last, frame)
     }
     if group.areas.len() > 1 || group.areas[0].shape != "rectangle" {
         let shapes: Vec<shatter.PickArea> = []
@@ -114,8 +114,7 @@ priv fn last_input(request: str) -> str needs { World } {
     if !issue.is_empty() { return issue }
     let input = shatter.put(shatter.put_text(request, "kind", "region"), "rect", std.json.encode(last.rect))
     if last.file_scale > 0 {
-        input = shatter.put(shatter.put(input, "file_pixels", std.json.encode(area_pixels(last))), "file_scale", "${last.file_scale}")
-        if last.canvas.valid() { input = shatter.put(input, "file_canvas", std.json.encode(last.canvas)) }
+        input = file_area(input, last, last.rect.project(last.file_scale, last.canvas, last.file_size))
     }
     if !plain_area(last) { input = shatter.put(input, "areas", std.json.encode(last.areas)) }
     shatter.put(input, "previous", std.json.encode(last.sources))
@@ -130,7 +129,7 @@ priv fn restore_area(mut state: PickState, marking: bool) -> str needs { World }
     let issue = check_sources(last.sources)
     if !issue.is_empty() { return issue }
     if !marking && !plain_area(last) { return shatter.refuse("refused", "Choose a rectangular area for this action.") }
-    if state.file_scale != last.file_scale || last.canvas.valid() && last.canvas != s.bounds || s.bounds.union(last.rect) != s.bounds {
+    if state.file_scale != last.file_scale || last.canvas.valid() && (last.canvas != s.bounds || last.file_size != state.file_size) || s.bounds.union(last.rect) != s.bounds {
         return shatter.refuse("not-found", "The last area does not fit this picture. Select it again.")
     }
     state.selection.areas = last.areas.clone()
@@ -146,7 +145,9 @@ priv fn last_edit(input: str, frame: str) -> str {
     if scale < 1 || scale > 8 || areas.is_empty() { return shatter.refuse("refused", "Choose the area again.") }
     let masked = areas.len() > 1 || areas[0].shape != "rectangle"
     let selection = shatter.Selection { bounds, areas }
-    "{\"marks\":${selection.marks(bounds, scale)},\"preserve_alpha\":$masked}"
+    let projection = bounds.project(scale)
+    if (try std.json.decode<shatter.PickBox>(shatter.field(input, "file_pixels").encode())) is .Ok(pixels) { projection.pixels = pixels }
+    "{\"marks\":${selection.marks(projection)},\"preserve_alpha\":$masked}"
 }
 
 priv fn remember_frame(input: str, id: str) needs { World } {

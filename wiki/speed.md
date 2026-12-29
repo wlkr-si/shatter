@@ -503,3 +503,19 @@ Use a signed release build of each version in a separate development home with s
 Time each round trip to the resident with a monotonic clock. Discard the first pass at each size in each block and keep nine small and six large samples. Add the capture and preview times for each pass before taking the median. For the separate reader run, increase the top and left inset by one pixel per pass. Check both representations have data. Keep the normal clipboard untouched.
 
 For a build-only check, run the release packaging step again with a Cargo target and build directory that refer to the same folder through different paths. Cargo reused the release helper in 0.15 seconds. Packaging took 1.62 seconds. The compiled helper had the same bytes and the signed helper retained the same code hash. A distinct shared build directory still forces a refresh.
+
+## Drawing over a selection, 2026-12-29
+
+The selector used to return every earlier mark, its points and the undo state after each pointer move. With three long pen strokes already on the screen, the request went from 5.28 ms to 0.38 ms on the same M1 Max. The ordinary command can still ask for the full state. The selector uses the shorter reply during a stroke and gets the full result on release.
+
+| Earlier pen strokes | 0.0.7 full | 0.0.8 full | 0.0.8 brief | 0.0.8 brief, 90th percentile |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.640 | 0.661 | 0.560 | 0.987 |
+| 1 | 2.285 | 1.202 | 0.390 | 0.608 |
+| 3 | 5.279 | 2.541 | 0.376 | 0.509 |
+
+Each cell is in milliseconds. The first three time columns show medians. These are resident request times, including the local socket. They exclude screen acquisition, the display refresh and the time between physical mouse events.
+
+Use signed release builds in separate development homes. Open the example dashboard with Adjust, drag from (40, 10) to (1160, 735) and choose Pen. Trace zero, one or three 512-point ellipses centered on (600, 353) with radii 402 and 254. Start a stroke at (990, 352). Time each of 120 moves around the ellipse, opening a new local connection for each request. For the last two columns send `brief:true` on `overlay.act` moves. Release and read `overlay.state`.
+
+A separate pass traced a 440-point freehand region, added three long strokes, sent 232 moves in the next stroke and tried Undo and Redo. Both replies led to identical full states at three points during the stroke and at the end. The 1002 × 624 exported PNG also matched byte for byte.

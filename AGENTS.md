@@ -16,6 +16,7 @@ Read [docs/architecture.md](docs/architecture.md) before changing code, [docs/ed
 - **Privacy.** Never commit a picture of the real screen, a home folder path, or a real person's text. Make pictures from `examples/`.
 - No comments in code. No automated test suites. Prove work on the real app with command output or a picture.
 - For capture changes, run a fresh first-use pass through the Mac controls. Follow mouse-down, drag and release from the AppKit view to the resulting picture. A successful command alone missed a broken mouse path.
+- Make the everyday capture, markup and handoff fast and easy first. Leave fine tuning, including privacy warning thresholds, until that flow feels right.
 - After a run, keep the result and how to reproduce it. Remove disposable test homes, generated pictures, recordings and duplicate exports once checked. Don’t archive bulk test output. Protect originals, deliverables and rollback copies.
 - Try things in your own home: `tools/dev up` starts your build beside the installed one. Only `tools/install` touches `/Applications/Shatter.app`.
 - Keep the working desktop clear. Even an inactive macOS window can rearrange a tiled workspace. Use `tools/dev up --no-keys` and file examples. Use `shot` for a single pass, or `tools/dev window show --json` for a session and check `offscreen` is true. Close the session when done. Never open a desktop window, switch Spaces or use `--front` during agent trials unless the person asks for that live check.

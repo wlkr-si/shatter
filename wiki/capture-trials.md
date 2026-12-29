@@ -2,6 +2,20 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.8
+
+- Press **A** during a selection drag and release. Draw an arrow, move its end, nudge it and change its weight. Try Undo and Redo. Use the Mark up menu to add different tools on the same selection. Confirm, open the picture and inspect the saved layers. See [pen timing](speed.md#drawing-over-a-selection-2026-12-29).
+- Select all of a 1199 × 797 image at 2×. All 955,603 pixels matched the source. Try a negative display origin and scales of 1×, 3× and 4×. Repeat the selection. A separate oval comparison across display boundaries had five alpha values differ by one level and no opaque pixel differences.
+- Draw a freehand crop on an existing picture. Add an ellipse or rectangle inside it. Keep the transparent corners, undo just the second crop and remove the remaining crop. Check Fit, actual size and pan at the edges.
+- Draw several arrows and numbered steps without picking the tool again. Copy immediately after release to a named board and compare the result with a fresh export. Try a label, Callout, multiline label, Cancel, a competing edit and closing the editor while typing. In two 1200 × 800 copies, all 960,000 pixels matched. Selected words still used text copy.
+- Pick pictures in a different order from the grid. Use Space to step through them, save or copy the set and return to the grid. A failed group save keeps only the pictures that need another try. Use Join to reorder the set and preview a loop at two speeds. Reverse a wide and a tall picture and compare the transparent margins. Check the same controls at 720 × 500 and 1120 × 760.
+- For a scrolling page use the dashboard, chat and settings examples stacked vertically. Take 740-pixel sections at offsets 0, 440, 880, 1320 and 1660. Use `history join ID... --mode stitch --preview` to inspect the result without adding it to the Library. The finished picture matched the 1200 × 2400 source pixel for pixel. A mismatched pair left Join disabled with a reason.
+- Crop an animation and draw an arrow across a transparent margin. Read the [clipboard measurements](../docs/clipboard.md#animated-pictures-in-008). The saved files and fresh exports matched in each of GIF, WebP and animated PNG. Undo and flush restored all three original saved copies. In the video editor, keep the format and purpose through a trim, then choose All and check that all 60 frames return.
+
+The signed 0.0.8 release ran 132 commands in an isolated Library with 5,000 entries. All 18 guide pictures matched an earlier development run byte for byte. The loopback receiver got the same PNG as the export. A separate observer counted 782 samples with zero visible development windows or activations.
+
+A 156-frame recording at 1280 × 1280 used to fail when Preview tried to prepare all its marked frames at full size. Its temporary preview now keeps all 7.8 seconds at 784 × 784. While preparation was in progress, the command to move to the next picture returned in 53 ms. No request or partial file remained after cancellation.
+
 ## What ran in 0.0.7
 
 - Open the dashboard, choose Freehand and trace a closed loop. Send the points through AppKit mouse-down, drag and release. Export the automatic result, repeat with Adjust and accept it. The 113-point loop made the same 135 × 243 image both ways. Repeating the last area on the same file also matched pixel for pixel. A second check repeated a selection with separate islands and covered pixels after restarting the resident.

@@ -136,17 +136,21 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, 
         details = shatter.put(details, "tags", r#"["estimated"]"#)
     }
     let render = shatter.copy_fields(plan, protection, ["covers"])
-    let record = save_stretch(render, input, client, details, shatter.text(request, "out"), sources)
+    let record = save_stretch(render, input, client, details, shatter.text(request, "out"), sources, shatter.flag(request, "preview"))
     shatter.put(record, "stitch", plan)
 }
 
-priv fn save_stretch(plan: str, input: str, client: i32, metadata: str, out: str, sources: Vec<SourceRevision>) -> str needs { World } {
+priv fn save_stretch(plan: str, input: str, client: i32, metadata: str, out: str, sources: Vec<SourceRevision>, preview: bool = false) -> str needs { World } {
     let path = "${home()}/run/outbox/transfer-stitch-${std.sys.Clock.now()}.png"
     let render = shatter.put(shatter.put_text(shatter.put(plan, "files", input), "out", path), "client", "$client")
     let result = shatter.native.call("stitch", render)
     if !shatter.text(result, "code").is_empty() { return result }
     defer { std.sys.Fs.remove(path) ?? () }
     if scroll_client_gone(client) { return scroll_canceled() }
+    if preview {
+        let dimensions = shatter.copy_fields(r#"{"changed":false}"#, result, ["w", "h"])
+        return look_preview(path, 1536, dimensions, "png")
+    }
     let record = ingest(path, metadata, sources)
     if !shatter.text(record, "code").is_empty() { return record }
     if !out.is_empty() {

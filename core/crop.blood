@@ -1,0 +1,70 @@
+namespace shatter
+
+priv struct CropOutline {
+    area: MarkBox
+    points: Vec<MarkPoint> = []
+}
+
+priv fn outline_of(crop: Map<str, std.json.Value>) -> CropOutline {
+    let outline = CropOutline { area: mark_box(crop) }
+    if crop.lookup("points") is .Some(points) {
+        for i in 0..points.len() { outline.points.push(edit_point(points.at(i) ?? .Null)) }
+    }
+    outline
+}
+
+priv fn crop_outlines(doc: EditDocument) -> Vec<CropOutline> {
+    let outlines: Vec<CropOutline> = []
+    for mask in doc.crop_masks { outlines.push(outline_of(mask)) }
+    if doc.crop is .Some(crop) && crop.contains("shape") { outlines.push(outline_of(crop)) }
+    outlines
+}
+
+priv fn outline_intersects(outline: CropOutline, box: MarkBox) -> bool {
+    let area = outline.area
+    if !intersects(area, box) || box.left >= box.right || box.top >= box.bottom { return false }
+    if outline.points.is_empty() {
+        let rx = (area.right - area.left) / 2.0
+        let ry = (area.bottom - area.top) / 2.0
+        if rx <= 0.0 || ry <= 0.0 { return false }
+        let x = area.left + rx
+        let y = area.top + ry
+        let dx = (x - std.num.clamp(x, box.left, box.right)) / rx
+        let dy = (y - std.num.clamp(y, box.top, box.bottom)) / ry
+        return dx * dx + dy * dy < 1.0
+    }
+    let center = MarkPoint { x: (box.left + box.right) / 2.0, y: (box.top + box.bottom) / 2.0 }
+    let inside = false
+    let a = outline.points[outline.points.len() - 1]
+    for b in outline.points {
+        if crossing(a, b, box) > 0.0 { return true }
+        if (a.y > center.y) != (b.y > center.y) && (turn(a, b, center) > 0.0) == (b.y > a.y) { inside = !inside }
+        a = b
+    }
+    inside
+}
+
+priv fn crop_intersects(outlines: Vec<CropOutline>, area: MarkBox) -> bool {
+    outlines.all { outline => outline_intersects(outline, area) }
+}
+
+pub fn check_new_mark(doc: EditDocument, w: u64, h: u64) fails { EditError } {
+    let .Some(crop) = doc.crop else { return }
+    if doc.marks.is_empty() || (!crop.contains("shape") && doc.crop_masks.is_empty()) { return }
+    let outlines = crop_outlines(doc)
+    let frame = mark_box(crop)
+    let mark = doc.marks[doc.marks.len() - 1]
+    let kind = mark_text(mark, "kind")
+    if (mark.get("hidden") ?? .Null).as_bool() ?? false { return }
+    if kind == "magnify" && number(mark, "rotate") == 0.0 && !crop_intersects(outlines, clipped(frame, mark_box(mark))) {
+        fail EditError { code: "refused", message: "Choose a visible part of the picture to magnify." }
+    }
+    let place = Placement { frame, limit: frame, unit: stroke_unit(std.num.min(w, h)).to_f64(), span: 0.0, words: [] }
+    reserve_mark(mut place, mark)
+    if place.ink.is_empty() { return }
+    let box = place.ink[0]
+    for i in 1..place.ink.len() { box = placement_union(box, place.ink[i]) }
+    if !crop_intersects(outlines, clipped(frame, box)) {
+        fail EditError { code: "refused", message: "Place the mark on a visible part of the picture." }
+    }
+}

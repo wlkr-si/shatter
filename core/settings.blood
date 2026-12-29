@@ -63,8 +63,8 @@ priv fn editor_keys() -> std.json.Value {
         "pen":["p"],"marker":["m"],"text":["t"],"callout":["q"],"step":["s"],"cursor":["k"],
         "redact":["x"],"pixelate":["i"],"blur":["b"],"spotlight":["f"],"magnify":["g"],"erase":["e"],
         "image":["j"],"crop":["c"],"emoji":["u"],"cut":["d"],"words":["w"],
-        "undo":["cmd+z","ctrl+z"],"redo":["cmd+shift+z","ctrl+y"],"export":["cmd+e"],"copy-words":["cmd+c"],
-        "zoom-in":["cmd+="],"zoom-out":["cmd+-"],"fit":["cmd+0"],"rotate-view":["shift+r"],
+        "undo":["cmd+z","ctrl+z"],"redo":["cmd+shift+z","ctrl+y"],"export":["cmd+e"],"copy":["cmd+c"],
+        "zoom-in":["cmd+="],"zoom-out":["cmd+-"],"actual-size":["1"],"fit":["cmd+0"],"rotate-view":["shift+r"],
         "hide-tools":["\\"],"duplicate":["cmd+d","ctrl+d"],"remove":["delete"],"clear":["shift+delete"],
         "front":["home"],"back":["end"],"raise":["pageup"],"lower":["pagedown"],"lock":[],"change-text":[],
         "fit-window":[],"customize":[],"shortcuts":[]

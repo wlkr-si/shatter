@@ -15,6 +15,7 @@ pub struct EditDocument {
     @std.Json(omit_empty: true) pub preserve_alpha: Option<bool> = .None
     @std.Json(omit_empty: true) pub outset: Option<EditOutset> = .None
     @std.Json(omit_empty: true) pub crop: Option<Map<str, std.json.Value>> = .None
+    @std.Json(omit_empty: true) pub crop_masks: Vec<Map<str, std.json.Value>> = []
     @std.Json(omit_empty: true) pub effects: Vec<Map<str, std.json.Value>> = []
     @std.Json(omit_empty: true) pub backdrop: Option<Map<str, std.json.Value>> = .None
     @std.Json(omit_empty: true) pub review: Vec<ReviewPlace> = []
@@ -114,6 +115,7 @@ priv fn check_fields(m: Map<str, std.json.Value>, kind: str, fields: str, requir
         if !allowed.contains(key) { fail EditError { message: "Unknown $kind field $key." } }
         let v = m.get(key) ?? std.json.Value.Null
         let valid = match key {
+            "shape" if kind == "crop" => v.as_str() == .Some("ellipse") || v.as_str() == .Some("freehand"),
             "shadow" if kind == "backdrop" => edit_field("dim", v),
             "style" if kind == "arrow" => v.as_str() == .Some("classic") || v.as_str() == .Some("tapered"),
             "colors" if kind != "backdrop" => edit_field(key, v) && v.len() >= 2,
@@ -193,13 +195,19 @@ pub fn edit_decode(json: str) -> EditDocument fails { EditError } {
     if obj is .Object { keys, .. } {
         for i in 0..keys.len() {
             let k = keys[i]
-            if k != "version" && k != "marks" && k != "crop" && k != "outset" && k != "backdrop" && k != "effects" && k != "preserve_alpha" && k != "review" {
+            if k != "version" && k != "marks" && k != "crop" && k != "crop_masks" && k != "outset" && k != "backdrop" && k != "effects" && k != "preserve_alpha" && k != "review" {
                 fail EditError { message: "Unknown document field $k." }
             }
         }
     }
     let doc = std.json.decode<EditDocument>(json) catch { std.json.Bad { .. } => fail EditError { message: "Give a JSON edit document with a marks array." } }
     if doc.version != 1 { fail EditError { message: "Use edit version 1." } }
+    if doc.crop is .Some(crop) && mark_text(crop, "shape") == "freehand" { doc.crop = .Some(crop_outline(crop)?) }
+    if doc.crop_masks.len() > 15 { fail EditError { code: "refused", message: "Keep up to 16 crop outlines." } }
+    for mask in mut doc.crop_masks {
+        if mark_text(mask, "shape") == "freehand" { mask = crop_outline(mask)? }
+        else { check_fields(mask, "crop", "x y w h shape", "x y w h shape")? }
+    }
     doc
 }
 
@@ -246,6 +254,7 @@ pub fn draw_document(doc: EditDocument) -> str {
         }
     }
     if shift && (drawing.crop is .Some(crop)) {
+        for mask in mut drawing.crop_masks { shift_mark(mut mask, dx, dy) }
         let moved = crop.clone()
         shift_mark(mut moved, dx, dy)
         drawing.crop = .Some(moved)
@@ -388,6 +397,30 @@ priv fn check_closed_points(kind: str, points: std.json.Value) fails { EditError
     fail EditError { message: "Give $kind points that enclose an area." }
 }
 
+pub fn perspective_crop(crop: Map<str, std.json.Value>) -> bool {
+    crop.contains("points") && !crop.contains("shape")
+}
+
+priv fn crop_outline(crop: Map<str, std.json.Value>) -> Map<str, std.json.Value> fails { EditError } {
+    if mark_text(crop, "shape") != "freehand" { return crop.clone() }
+    let points = crop.get("points") ?? std.json.Value.Null
+    if points.len() > 4096 { fail EditError { code: "refused", message: "Use up to 4096 points for the freehand crop." } }
+    check_fields(crop, "crop", "shape points x y w h", "shape points")?
+    check_closed_points("freehand crop", points)?
+    let first = edit_point(points.at(0) ?? .Null)
+    let box = segment_box(first, first)
+    for i in 1..points.len() {
+        let p = edit_point(points.at(i) ?? .Null)
+        box.left = std.num.min(box.left, p.x)
+        box.top = std.num.min(box.top, p.y)
+        box.right = std.num.max(box.right, p.x)
+        box.bottom = std.num.max(box.bottom, p.y)
+    }
+    let area = crop.clone()
+    place_box(mut area, MarkBox { left: box.left.floor(), top: box.top.floor(), right: box.right.ceil(), bottom: box.bottom.ceil() })
+    area
+}
+
 priv fn check_corners(crop: Map<str, std.json.Value>, w: u64, h: u64) fails { EditError } {
     check_fields(crop, "crop", "points", "points")?
     let points = crop.get("points") ?? std.json.Value.Null
@@ -433,19 +466,33 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
             fail EditError { code: "refused", message: "The expanded picture is too large." }
         }
     }
-    if doc.crop is .Some(crop) && crop.contains("points") {
+    let point_count: u64 = 0
+    if !doc.crop_masks.is_empty() {
+        if doc.crop_masks.len() > 15 { fail EditError { code: "refused", message: "Keep up to 16 crop outlines." } }
+        let .Some(crop) = doc.crop else { fail EditError { message: "Give the crop for these outlines." } }
+        if perspective_crop(crop) { fail EditError { message: "Remove the crop before straightening the picture." } }
+        let frame = MarkBox { left: 0.0, top: 0.0, right: w.to_f64(), bottom: h.to_f64() }
+        for mask in doc.crop_masks {
+            let area = mark_box(mask)
+            if !contains(frame, area) { fail EditError { message: "Keep each outline inside the previous crop." } }
+            frame = area
+            if mask.lookup("points") is .Some(points) { point_count += points.len() }
+        }
+        if !contains(frame, mark_box(crop)) { fail EditError { message: "Remove the crop before enlarging it." } }
+    }
+    if doc.crop is .Some(crop) && perspective_crop(crop) {
         check_corners(crop, w, h)?
         if (doc.marks.any { m => mark_text(m, "kind") == "cut" && !((m.get("hidden") ?? .Null).as_bool() ?? false) }) {
             fail EditError { message: "Hide or remove strip cuts before a perspective crop." }
         }
     } else if doc.crop is .Some(crop) {
-        check_fields(crop, "crop", "x y w h", "x y w h")?
-        let x = (crop.get("x") ?? std.json.Value.Null).as_f64() ?? -1.0
-        let y = (crop.get("y") ?? std.json.Value.Null).as_f64() ?? -1.0
-        let width = (crop.get("w") ?? std.json.Value.Null).as_f64() ?? 0.0
-        let height = (crop.get("h") ?? std.json.Value.Null).as_f64() ?? 0.0
-        if x < 0.0 || y < 0.0 || x + width > w.to_f64() || y + height > h.to_f64() {
+        if mark_text(crop, "shape") != "freehand" { check_fields(crop, "crop", "x y w h shape", "x y w h")? }
+        let area = mark_box(crop)
+        if area.left < 0.0 || area.top < 0.0 || area.right > w.to_f64() || area.bottom > h.to_f64() {
             fail EditError { message: "Keep the crop inside the original picture." }
+        }
+        if area.left.ceil() >= area.right.floor() || area.top.ceil() >= area.bottom.floor() {
+            fail EditError { message: "Keep at least one whole pixel inside the crop." }
         }
     }
     if doc.backdrop is .Some(back) {
@@ -467,7 +514,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
     }
     let step: u64 = 0
     let rules = mark_schema()
-    let point_count: u64 = 0
+    if doc.crop is .Some(crop) && crop.lookup("points") is .Some(points) { point_count += points.len() }
     for m in mut doc.marks {
         let kind = mark_text(m, "kind")
         let .Some(rule) = rules.find { rule => rule.kind == kind } else {

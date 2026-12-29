@@ -2,12 +2,13 @@ namespace shatter.engine
 
 priv enum Step {
     Pointer { event: str },
+    Trace { points: Vec<Vec<f64>>, image: bool },
     Show { page: str },
     Press { target: str },
     Type { text: str },
     Key { chord: str },
     Scroll { by: f64 },
-    Wait { text: str },
+    Wait { text: str, key: bool },
 }
 
 priv struct Part {
@@ -21,7 +22,10 @@ priv struct Part {
     can: bool
 }
 
-priv struct Screen { page: str, width: u64, height: u64, parts: Vec<Part> }
+@derive(std.Json)
+priv struct EditorImage { id: str, pixels: Vec<f64>, rect: Vec<f64>, viewport: Vec<f64> }
+
+priv struct Screen { page: str, width: u64, height: u64, parts: Vec<Part>, image: Option<EditorImage> = .None }
 
 @derive(std.Json)
 priv struct Window {
@@ -36,6 +40,7 @@ priv struct Window {
     busy: bool = false
     @std.Json(omit_empty: true) alert: str = ""
     @std.Json(omit_empty: true) alert_id: str = ""
+    @std.Json(omit_empty: true) image: Option<EditorImage> = .None
     changed: bool = false
 }
 
@@ -179,6 +184,7 @@ priv fn screen(door: str, deadline: u64 = std.u64.MAX) -> Screen needs { World }
         if size.at_view(1) is .Some(h) { out.height = (h.as_f64() ?? 0.0).to_u64() }
     }
     let .Some(all) = tree.get_view("elements") else { return out }
+    let viewport: Vec<f64> = []
     for i in 0..all.len() {
         let .Some(e) = all.at_view(i) else { continue }
         if window_flag(e, "inert") { continue }
@@ -186,6 +192,17 @@ priv fn screen(door: str, deadline: u64 = std.u64.MAX) -> Screen needs { World }
         let part = Part { path: read(e, "path"), key: read(e, "key"), name: read(e, "label"), words: read(e, "text"),
             focused: window_flag(e, "focused"), disabled: window_flag(e, "disabled"), can: PRESSABLE.any({ p => p == role }), role }
         if part.path == "window" { out.page = std.text.ascii_lower_str(part.name) }
+        if part.key == "canvas" && e.get_view("rect") is .Some(bounds) {
+            viewport = std.json.decode<Vec<f64>>(bounds.to_owned().encode()) ?? []
+        }
+        if part.key.starts_with("picture-") && part.path.contains("/canvas/") && viewport.len() == 4 {
+            let frame = std.json.decode<Vec<f64>>(part.name) ?? []
+            if frame.len() == 6 && frame[0] > 0.0 && frame[1] > 0.0 && frame[4] > 0.0 && frame[5] > 0.0 {
+                let pixels: Vec<f64> = [frame[0], frame[1]]
+                let rect: Vec<f64> = [viewport[0] + frame[2], viewport[1] + frame[3], frame[4], frame[5]]
+                out.image = .Some(EditorImage { id: part.key[8..].clone(), pixels, rect, viewport: viewport.clone() })
+            }
+        }
         out.parts.push(part)
     }
     out
@@ -203,6 +220,7 @@ priv fn Part.line(p: Part) -> str {
 
 priv fn Screen.outline(s: Screen) -> str {
     let out = "${s.page}, ${s.width}x${s.height}\n"
+    if s.image is .Some(image) { out.push("image ${image.pixels[0]}x${image.pixels[1]} at ${std.json.encode(image.rect)}\n") }
     let named: str = ""
     for p in s.parts {
         if p.path == "window" || p.key.starts_with("window-failure-") || (p.name.is_empty() && p.words.is_empty()) { continue }
@@ -350,6 +368,7 @@ priv fn act_on(door: str, s: Screen, step: Step, agent: bool) needs { World } fa
     if agent { leave_to_person(s, step)? }
     match step {
         .Pointer { event } => input(door, event)?,
+        .Trace { points, image } => input(door, trace_input(s, points, image)?)?,
         .Show { page } => {
             let name = page_named(page)?
             if name == "tools" {
@@ -369,8 +388,9 @@ priv fn act_on(door: str, s: Screen, step: Step, agent: bool) needs { World } fa
             let half = std.json.encode(s.width / 2)
             input(door, "{\"type\":\"wheel\",\"x\":$half,\"y\":${s.height / 2},\"dy\":${std.json.encode(0.0 - by)}}")?
         }
-        .Wait { text } => {
-            try { let _ = rune(door, "wait", "{\"text\":${std.json.encode(text)},\"timeout\":20}")? } catch {
+        .Wait { text, key } => {
+            let query = shatter.put_text(r#"{"timeout":20}"#, if key { "key" } else { "text" }, text)
+            try { let _ = rune(door, "wait", query)? } catch {
                 WindowError { why, code } => {
                     if code == "failed" { fail WindowError { why: "'$text' did not appear within 20 seconds.", code: "not-found" } }
                     fail WindowError { why, code }
@@ -388,6 +408,7 @@ priv fn Step.read(line: str) -> Step fails { WindowError } {
     if rest.is_empty() { fail WindowError { why: "Give a window action and its value.", code: "usage" } }
     match words[0..cut] {
         "click" | "double-click" | "drag" => pointer_step(words[0..cut], rest)?,
+        "trace" => trace_step(rest)?,
         "drop" => {
             let split = rest.find(" ") ?? rest.len()
             let key = rest[0..split].clone()
@@ -403,9 +424,48 @@ priv fn Step.read(line: str) -> Step fails { WindowError } {
             .Key { chord: rest }
         }
         "scroll" => .Scroll { by: std.num.parse_f64(rest) ?? { fail WindowError { code: "usage", why: "Scroll by a number of points." } } },
-        "wait" => .Wait { text: rest },
-        other => fail WindowError { why: "A step starts with show, press, click, double-click, drag, drop, type, key, scroll or wait, not '$other'.", code: "usage" },
+        "wait" | "wait-key" => .Wait { text: rest, key: words[0..cut] == "wait-key" },
+        other => fail WindowError { why: "Unknown step '$other'. Use show, press, click, double-click, drag, trace, drop, type, key, scroll, wait or wait-key.", code: "usage" },
     }
+}
+
+priv fn trace_step(raw: str) -> Step fails { WindowError } {
+    let image = raw.starts_with("image ")
+    let points = std.json.decode<Vec<Vec<f64>>>(if image { raw[6..].trim() } else { raw.clone() }) ?? []
+    if points.len() < 2 || points.len() > 4094 {
+        fail WindowError { code: "usage", why: "Trace 2 to 4094 [x,y] pairs." }
+    }
+    let limit = if image { 131072.0 } else { 32768.0 }
+    if points.any({ pt => pt.len() != 2 || !pt.all({ n => n >= 0.0 && n <= limit }) }) {
+        fail WindowError { code: "usage", why: "Use [x,y] pairs inside the picture or window." }
+    }
+    .Trace { points, image }
+}
+
+priv fn trace_input(s: Screen, points: Vec<Vec<f64>>, image: bool) -> str fails { WindowError } {
+    if image && s.image.is_none() { fail WindowError { why: "Open a picture in the editor before tracing in image pixels." } }
+    let event = ""
+    for i in 0..points.len() {
+        let pt = points[i]
+        let x = pt[0]
+        let y = pt[1]
+        if image && s.image is .Some(picture) {
+            if x > picture.pixels[0] || y > picture.pixels[1] { fail WindowError { code: "usage", why: "Keep the path inside the displayed image." } }
+            x = picture.rect[0] + x * picture.rect[2] / picture.pixels[0]
+            y = picture.rect[1] + y * picture.rect[3] / picture.pixels[1]
+            let view = picture.viewport
+            if x < view[0] || x > view[0] + view[2] || y < view[1] || y > view[1] + view[3] {
+                fail WindowError { why: "Zoom out to show the whole path before tracing." }
+            }
+        } else if x > s.width.to_f64() || y > s.height.to_f64() {
+            fail WindowError { code: "usage", why: "Keep the path inside the window." }
+        }
+        let kind = if i == 0 { "down" } else { "move" }
+        if i > 0 { event.push(",") }
+        event.push("{\"type\":\"$kind\",\"x\":$x,\"y\":$y}")
+        if i + 1 == points.len() { event.push(",{\"type\":\"up\",\"x\":$x,\"y\":$y}") }
+    }
+    event
 }
 
 priv fn pointer_step(kind: str, rest: str) -> Step fails { WindowError } {
@@ -534,7 +594,7 @@ priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowErro
     let alert_id = if alert.is_empty() { "" } else { serial }
     let ready = s.parts.any({ p => p.key == "window-ready" })
     let offscreen = s.parts.any({ p => p.key == "window-offscreen" })
-    Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id }
+    Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id, image: s.image }
 }
 
 priv fn page_named(page: str) -> str fails { WindowError } {
@@ -665,7 +725,7 @@ priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World
     let root = home()
     let stamp = std.sys.Clock.now() % 100_000_000_000
     let door = "$root/run/s$stamp"
-    let args: Vec<str> = ["--inspect-socket", door.clone(), "--realtime", "--size", shot.size.clone(), "--scale", shot.scale.clone()]
+    let args: Vec<str> = ["--inspect-socket", door.clone(), "--realtime", "--shatter-snapshot", "--size", shot.size.clone(), "--scale", shot.scale.clone()]
     if !shot.page.is_empty() { args.push("--shatter-page=${shot.page}") }
     if !shot.theme.is_empty() { args.append_move(["--theme", shot.theme.clone()]) }
     if !shot.pasteboard.is_empty() { args.append_move(["--tool-pasteboard", shot.pasteboard.clone()]) }
@@ -802,7 +862,7 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
             let (previous, _) = before.failure()
             act_on(door, before, step, shatter.flag(request, "agent"))?
             let now = look_at_window()
-            now.changed = action != "wait"
+            now.changed = action != "wait" && action != "wait-key"
             if now.changed && !now.alert.is_empty() && (now.alert_id.is_empty() || now.alert_id != previous) {
                 return shatter.refuse("refused", now.alert)
             }

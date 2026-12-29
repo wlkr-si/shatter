@@ -36,6 +36,8 @@ BOOL ShatterRGBA(CGImageRef image, CGColorSpaceRef space, void *pixels, size_t s
 NSData *ShatterIndexedPixels(CGImageRef image, unsigned limit, BOOL dither, NSMutableData *palette, ShatterError error);
 NSDictionary *ShatterPictureOptions(NSDictionary *input, BOOL thumb, ShatterError error);
 NSDictionary *ShatterWritePicture(CGImageRef image, NSDictionary *input, ShatterError error);
+typedef CGImageRef (^ShatterFrameEdit)(CGImageRef source, ShatterError error);
+NSDictionary *ShatterWriteEditedAnimation(CGImageRef first, NSDictionary *input, ShatterFrameEdit edit, ShatterError error);
 typedef CGImageRef (^ShatterAnimationFrame)(NSUInteger i, NSUInteger count, size_t w, size_t h, ShatterError error);
 NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, size_t w, size_t h,
                                    NSArray<NSNumber *> *times, NSInteger loops, ShatterAnimationFrame frameAt, ShatterError error);

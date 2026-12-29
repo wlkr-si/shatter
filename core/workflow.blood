@@ -128,7 +128,7 @@ priv fn workflow_arguments(op: str) -> str {
         "remote.list" | "remote.download" | "remote.preview" | "remote.mkdir" => "uploader key",
         "remote.rename" => "uploader key target",
         "window.press" | "window.type" | "window.key" | "window.click" | "window.double-click" | "window.drag" |
-        "window.drop" | "window.scroll" | "window.wait" => "value",
+        "window.trace" | "window.drop" | "window.scroll" | "window.wait" | "window.wait-key" => "value",
         "window.show" => "page",
         "window.film" => "window",
         "window.shot" | "record.shot" | "overlay.shot" | "scroll.shot" | "tray.shot" | "toast.shot" | "shot" => "out",

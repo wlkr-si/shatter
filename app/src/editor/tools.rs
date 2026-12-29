@@ -13,11 +13,12 @@ const ACTIONS: &[(&str, &str)] = &[
     ("clear", "Clear marks"),
     ("undo", "Undo"),
     ("redo", "Redo"),
-    ("copy-words", "Copy words"),
+    ("copy", "Copy"),
     ("read-words", "Read and correct words"),
     ("export", "Export"),
     ("zoom-in", "Zoom in"),
     ("zoom-out", "Zoom out"),
+    ("actual-size", "Actual size"),
     ("fit", "Fit picture"),
     ("rotate-view", "Rotate view"),
     ("fit-window", "Fit window"),
@@ -127,6 +128,21 @@ pub(super) fn chord(event: &KeyEvent, tx: &Tx) -> Option<String> {
     Some(result)
 }
 
+pub(super) fn label_shortcut(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s.editor.writing() || !(event.mods.cmd || matches!(event.key, Key::Command(_))) {
+        return false;
+    }
+    let Some(key) = chord(event, tx) else { return false };
+    if key == "cmd+c" && s.editor.input.as_ref().is_some_and(|input| !input.edit.selected().is_empty()) {
+        return false;
+    }
+    let Some(action) = ["copy", "export"].into_iter().find(|id| s.editor.palette.keys(id).iter().any(|v| v == &key)) else { return false };
+    if !tx.key_repeat() {
+        s.editor_action(action, tx);
+    }
+    true
+}
+
 fn dismiss(s: &mut Window, tx: &mut Tx) {
     let p = &mut s.editor.palette;
     let target = match p.panel {
@@ -221,6 +237,9 @@ impl Window {
         if !applicable(&self.editor, id) {
             return;
         }
+        if !self.finish_text() {
+            return;
+        }
         let e = &mut self.editor;
         e.palette.dismiss();
         if TOOLS.iter().any(|t| t.0 == id) {
@@ -239,17 +258,19 @@ impl Window {
             "undo" if e.undo => self.edit(json!({"ask":"edit.undo"})),
             "redo" if e.redo => self.edit(json!({"ask":"edit.redo"})),
             "export" => self.export_field(tx),
-            "copy-words" if !e.picked.is_empty() => self.copy_words(),
+            "copy" => self.copy_editor(),
             "read-words" => {
                 let (name, id) = (e.name.clone(), e.id.clone());
                 words::open(self, tx, name, words::Source::Capture(id));
             }
             "zoom-in" => e.zoom_at_pointer(1.25, tx),
             "zoom-out" => e.zoom_at_pointer(0.8, tx),
+            "actual-size" => e.set_zoom(Some(1.)),
             "fit" => e.zoom(0.),
             "rotate-view" => {
                 e.turns = (e.turns + 1) % 4;
-                e.zoom(0.);
+                e.coast = None;
+                e.pan = [-e.pan[1], e.pan[0]];
                 e.pointer = None;
                 tx.instant();
             }
@@ -293,7 +314,7 @@ fn applicable(e: &Editor, id: &str) -> bool {
         "raise" | "front" => unlocked && m != e.marks().last(),
         "lower" | "back" => unlocked && m != e.marks().first(),
         "clear" => !e.marks().is_empty() && e.marks().iter().all(|m| m["locked"] != true),
-        "copy-words" => !e.picked.is_empty(),
+        "copy" => e.can_copy(),
         "read-words" => !e.id.is_empty(),
         "undo" => e.undo,
         "redo" => e.redo,
@@ -303,12 +324,12 @@ fn applicable(e: &Editor, id: &str) -> bool {
 
 fn menu_items(e: &Editor, panel: Panel) -> Vec<(&'static str, &'static str, bool)> {
     let sections: &[&[&str]] = match panel {
-        Panel::Context(_) if e.current().is_some() => &[&["duplicate", "lock", "raise", "lower", "remove"], &["undo"]],
-        Panel::Context(_) => &[&["undo", "clear", "copy-words"], &["zoom-in", "zoom-out", "fit", "rotate-view", "hide-tools"], &["export"]],
+        Panel::Context(_) if e.current().is_some() => &[&["duplicate", "lock", "raise", "lower", "remove"], &["undo"], &["copy", "export"]],
+        Panel::Context(_) => &[&["undo", "clear"], &["zoom-in", "zoom-out", "actual-size", "fit", "rotate-view", "hide-tools"], &["copy", "export"]],
         _ => &[
             &["change-text", "duplicate", "front", "raise", "lower", "back", "lock", "remove"],
-            &["undo", "redo", "clear", "copy-words", "read-words", "export"],
-            &["zoom-in", "zoom-out", "fit", "rotate-view", "hide-tools"],
+            &["undo", "redo", "clear", "read-words", "copy", "export"],
+            &["zoom-in", "zoom-out", "actual-size", "fit", "rotate-view", "hide-tools"],
             &["fit-window", "customize", "shortcuts"],
         ],
     };
@@ -320,6 +341,7 @@ fn menu_items(e: &Editor, panel: Panel) -> Vec<(&'static str, &'static str, bool
                 continue;
             }
             let title = match id {
+                "copy" => e.copy_title(),
                 "lock" if e.current().is_some_and(|m| m["locked"] == true) => "Unlock",
                 "hide-tools" if e.palette.hidden => "Show tools",
                 "raise" => "Bring forward",
@@ -530,12 +552,30 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
     let w = w - inset;
     let chrome = [width - w, height - ch];
     let canvas = canvas::view(e, k, w, ch)
-        .chain_on_layout_tx(move |s: &mut Window, _, tx| {
+        .on_layout_tx(move |s: &mut Window, [x, y, w, h], tx| {
             let e = &mut s.editor;
             e.palette.chrome = chrome;
-            tx.live_only();
+            let viewport = [w, h];
+            let scale = tx.scale();
+            if e.viewport != viewport || e.backing_scale != scale || e.canvas_origin != [x, y] {
+                e.canvas_origin = [x, y];
+                e.viewport = viewport;
+                e.backing_scale = scale;
+                e.cancel_drag();
+                e.pointer = None;
+                e.pan = Frame::new(e, w, h).clamp_pan(e.pan);
+                if e.tool == "redact" {
+                    e.show_place();
+                }
+                tx.instant();
+            } else {
+                tx.live_only();
+            }
         })
         .on_secondary_press_local(move |s: &mut Window, at, tx| {
+            if !s.finish_text() {
+                return;
+            }
             let e = &mut s.editor;
             if e.drag.is_some() {
                 e.cancel_drag();

@@ -2,13 +2,15 @@
 
 Capture, read, mark up, compare and share pictures on macOS. [Try a selection](https://wlkr.si/shatter) or start with the [guide](docs/guide.md).
 
-Press **Command–Shift–2** and drag. Press **F** before you drag to trace a freehand outline. Drag a picture or video into the Library to work with it locally. You can also drive Shatter [from a command](skills/shatter/SKILL.md).
+Press **Command–Shift–2** and drag. Press **F** to draw a freehand outline. Want to point something out? Press **A** while selecting, draw your arrow and hit **Return**.
 
-![An offscreen Shatter editor with marks on an example chat](docs/pictures/editor.webp)
+![Changing an arrow on a dashboard before capturing it](docs/pictures/move-arrow.png)
+
+Drop a file into the Library to edit a copy. Compare two versions, put them side by side or turn them into a looping GIF. You can also [drive Shatter by command](skills/shatter/SKILL.md).
 
 ## Install
 
-Shatter is alpha, version 0.0.7. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
+Shatter is alpha, version 0.0.8. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
 
 ```sh
 git clone https://github.com/wlkr-si/shatter && cd shatter

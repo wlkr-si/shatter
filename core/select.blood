@@ -8,6 +8,28 @@ pub struct PickBox {
     pub h: i64 = 0
 }
 
+pub struct PickFrame {
+    pub rect: PickBox
+    pub pixels: PickBox
+    pub scale: i64
+}
+
+pub fn PickBox.project(rect: PickBox, scale: i64, canvas: PickBox = PickBox {}, file: PickBox = PickBox {}) -> PickFrame {
+    let x = (rect.x - canvas.x) * scale
+    let y = (rect.y - canvas.y) * scale
+    let w = if file.valid() { std.num.min(rect.w * scale, file.w - x) } else { rect.w * scale }
+    let h = if file.valid() { std.num.min(rect.h * scale, file.h - y) } else { rect.h * scale }
+    PickFrame { rect, scale, pixels: PickBox { x, y, w, h } }
+}
+
+priv fn PickFrame.x(f: PickFrame, x: i64) -> i64 {
+    if x == f.rect.x + f.rect.w { f.pixels.w } else { (x - f.rect.x) * f.scale }
+}
+
+priv fn PickFrame.y(f: PickFrame, y: i64) -> i64 {
+    if y == f.rect.y + f.rect.h { f.pixels.h } else { (y - f.rect.y) * f.scale }
+}
+
 @derive(Copy, std.Json)
 pub struct PickModifiers {
     pub shift: bool = false
@@ -19,6 +41,8 @@ pub struct PickModifiers {
 @derive(std.Json)
 pub struct PickStroke {
     pub kind: str = ""
+    @std.Json(omit_empty: true) pub ink: str = ""
+    @std.Json(omit_empty: true) pub weight: str = ""
     pub x: i64 = 0
     pub y: i64 = 0
     pub x2: i64 = 0
@@ -64,8 +88,10 @@ pub fn Selection.area(s: Selection) -> PickArea {
 
 pub fn Selection.change_area(mut s: Selection, key: str) -> str {
     if s.dragging { return "Finish dragging first." }
+    let next = s.next_tool.clone()
     let problem = s.choose("select")
     if !problem.is_empty() { return problem }
+    if !s.fixed && (key == "rectangle" || key == "ellipse" || key == "freehand" || key == "more") { s.next_tool = next }
     match key {
         "more" => { s.more = !s.more }
         "joined" | "separate" => { s.combine = key.clone() }
@@ -88,6 +114,8 @@ pub fn Selection.change_area(mut s: Selection, key: str) -> str {
             s.areas.push(area)
             s.rect = PickBox {}
             s.strokes.clear()
+            let area_number = s.areas.len()
+            s.reassign_strokes(0,area_number)
             s.points.clear()
             s.fixed = false
             s.more = false
@@ -98,6 +126,9 @@ pub fn Selection.change_area(mut s: Selection, key: str) -> str {
             s.shape = previous.shape
             s.points = previous.points
             s.strokes = previous.strokes
+            s.forget_strokes()
+            let area_number = s.areas.len()+1
+            s.reassign_strokes(area_number,0)
             s.fixed = true
             s.size = PickBox {}
         }
@@ -181,14 +212,14 @@ priv fn Selection.trace(mut s: Selection, action: str) {
     }
 }
 
-pub fn area_marks(areas: Vec<PickArea>, index: u64, scale: i64) -> str {
+pub fn area_marks(areas: Vec<PickArea>, index: u64, frame: PickFrame) -> str {
     let marks: Vec<str> = []
-    let r = areas[index].rect
+    let r = frame.rect
     for i in 0..areas.len() {
         for m in areas[i].strokes {
             let hides = m.kind == "redact" || m.kind == "pixelate"
             let meets = std.num.min(m.x, m.x2) < r.x + r.w && std.num.max(m.x, m.x2) > r.x && std.num.min(m.y, m.y2) < r.y + r.h && std.num.max(m.y, m.y2) > r.y
-            if i == index || (hides && meets) { marks.push(stroke_json(m, r, areas[i].rect, scale)) }
+            if i == index || (hides && meets) { marks.push(stroke_json(m, frame, areas[i].rect)) }
         }
     }
     "[${std.text.join(marks, ",")}]"
@@ -230,6 +261,16 @@ pub struct Selection {
     pub size: PickBox = PickBox {}
     pub more: bool = false
     pub mode: str = "capture"
+    @std.Json(omit_empty: true) pub panel: str = ""
+    @std.Json(omit_empty: true) pub next_tool: str = ""
+    @std.Json(omit_empty: true) pub ink: str = ""
+    @std.Json(omit_empty: true) pub highlighter: str = ""
+    @std.Json(omit_empty: true) pub weight: str = ""
+    pub selected: u64 = 0
+    @std.Json(omit_empty: true) pub grab: Option<PickPose> = .None
+    @std.Json(omit_empty: true) pub grip: str = ""
+    @std.Json(omit_empty: true) pub history: Vec<PickChange> = []
+    @std.Json(omit_empty: true) pub undone: Vec<PickChange> = []
     pub sliders: str = "off"
     pub levels: Vec<f64> = []
     pub format: str = "hex"
@@ -382,7 +423,7 @@ priv fn ruler_distance(line: PickStroke, x: i64, y: i64) -> f64 {
     (px - dx*t)*(px - dx*t) + (py - dy*t)*(py - dy*t)
 }
 
-priv fn PickStroke.hit(m: PickStroke, x: i64, y: i64) -> bool {
+pub fn PickStroke.hit(m: PickStroke, x: i64, y: i64) -> bool {
     if m.kind == "arrow" || m.kind == "line" { return ruler_distance(m,x,y) <= 49.0 }
     if m.kind == "pen" {
         for i in 1..m.points.len() {
@@ -403,18 +444,6 @@ priv fn PickStroke.hit(m: PickStroke, x: i64, y: i64) -> bool {
     r.contains(x,y)
 }
 
-priv fn erase_hit(mut strokes: Vec<PickStroke>, x: i64, y: i64) -> bool {
-    let i = strokes.len()
-    while i > 0 {
-        i -= 1
-        if strokes[i].hit(x,y) {
-            let _ = strokes.remove(i) ?? PickStroke {}
-            return true
-        }
-    }
-    false
-}
-
 priv fn Selection.hits_mark(s: Selection, x: i64, y: i64) -> bool {
     if s.draft.visible() && s.draft.hit(x,y) { return true }
     for mark in s.strokes { if mark.hit(x,y) { return true } }
@@ -422,14 +451,19 @@ priv fn Selection.hits_mark(s: Selection, x: i64, y: i64) -> bool {
 }
 
 pub fn Selection.remove_mark(mut s: Selection, x: i64, y: i64) -> bool {
+    if s.dragging { return false }
     if s.fixed && s.rect.hit_shape(s.shape, s.points, x, y) {
-        if s.draft.visible() && s.draft.hit(x,y) { s.draft = PickStroke {}; return true }
-        if erase_hit(mut s.strokes,x,y) { return true }
+        if s.draft.visible() && s.draft.hit(x,y) { s.commit_stroke() }
+        let current = mark_at(s.strokes,x,y)
+        if current > 0 { return s.erase_stroke(current) }
     }
     let i = s.areas.len()
     while i > 0 {
         i -= 1
-        if s.areas[i].rect.hit_shape(s.areas[i].shape, s.areas[i].points, x, y) && erase_hit(mut s.areas[i].strokes,x,y) { return true }
+        if s.areas[i].rect.hit_shape(s.areas[i].shape, s.areas[i].points, x, y) {
+            let n = mark_at(s.areas[i].strokes,x,y)
+            if n > 0 { return s.erase_stroke(n, i+1) }
+        }
     }
     false
 }
@@ -490,7 +524,7 @@ pub fn Selection.ruler_key(mut s: Selection, key: str, shift: bool) -> bool {
 
 pub fn Selection.release_gesture(s: Selection, after_select: str) -> bool {
     !after_select.is_empty() && s.dragging && s.mode == "capture" && s.tool == "select" &&
-        !s.moving && s.areas.is_empty() && !s.size.valid() && !s.start.valid()
+        !s.moving && s.grab.is_none() && s.areas.is_empty() && !s.size.valid() && !s.start.valid()
 }
 
 priv fn Selection.capture_on_release(s: Selection, after_select: str, mods: PickModifiers) -> bool {
@@ -498,7 +532,18 @@ priv fn Selection.capture_on_release(s: Selection, after_select: str, mods: Pick
     s.fixed && capture != mods.command
 }
 
-pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: PickBox, mods: PickModifiers, after_select: str) -> bool {
+pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: PickBox, mods: PickModifiers, after_select: str, file: bool) -> bool {
+    if action == "down" { s.panel = "" }
+    let finish = s.point(action, x, y, snap, mods, after_select, file)
+    if action == "up" && s.fixed && !s.dragging && !s.next_tool.is_empty() && s.mode == "capture" {
+        let next = s.next_tool.clone()
+        let _ = s.choose(next)
+        return false
+    }
+    finish
+}
+
+priv fn Selection.point(mut s: Selection, action: str, x: i64, y: i64, snap: PickBox, mods: PickModifiers, after_select: str, file: bool) -> bool {
     let b = s.bounds
     let prev_x = s.x
     let prev_y = s.y
@@ -527,6 +572,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         return false
     }
     let inside = action == "down" && s.rect.hit_shape(s.shape, s.points, s.x, s.y)
+    if s.adjust_mark(action, inside, mods) { return false }
     if inside && mods.command && s.fixed && s.tool == "select" && s.hits_mark(s.x,s.y) {
         s.over = true
         s.tool = s.last_tool.clone()
@@ -536,15 +582,17 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         if inside {
             s.commit_stroke()
             s.draft = PickStroke { kind: s.tool.clone(), x: s.x, y: s.y, x2: s.x, y2: s.y }
+            style_draft(mut s)
             if s.tool == "step" {
                 s.draft.n = 1
-                for stroke in s.strokes { if stroke.kind == "step" { s.draft.n += 1 } }
+                for stroke in s.strokes { if stroke.kind == "step" { s.draft.n = std.num.max(s.draft.n, stroke.n + 1) } }
             }
             s.dragging = true
         }
         if s.dragging {
             s.draft.x2 = std.num.clamp(s.x, r.x, r.x + r.w)
             s.draft.y2 = std.num.clamp(s.y, r.y, r.y + r.h)
+            if mods.shift { s.draft.constrain(r) }
             if s.tool == "pen" {
                 let last = s.draft.points.len()
                 let pt = PickPoint { x: s.draft.x2, y: s.draft.y2 }
@@ -566,7 +614,10 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         return false
     }
     if action == "down" && !s.dragging && s.fixed { s.before_drag = s.area() }
-    if action == "up" { s.before_drag = PickArea {} }
+    if action == "up" {
+        if s.dragging && s.strokes.is_empty() && (!s.before_drag.strokes.is_empty() || !s.start.valid() && !s.moving) { s.forget_strokes() }
+        s.before_drag = PickArea {}
+    }
     if s.shape == "freehand" && !s.moving && (!s.fixed || action == "down" && !inside) {
         let release = action == "up" && s.release_gesture(after_select)
         s.trace(action)
@@ -599,7 +650,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
     if release && !s.release_dragged {
         let dx = span(s.x, s.anchor_x)
         let dy = span(s.y, s.anchor_y)
-        s.release_dragged = dx >= 4 || dy >= 4 || dx * dx + dy * dy >= 16
+        s.release_dragged = dx >= 4 || dy >= 4 || dx * dx + dy * dy >= 16 || (file && !s.release_snap.valid() && dx > 0 && dy > 0)
     }
     if release && !s.release_dragged {
         if action != "up" { return false }
@@ -641,6 +692,11 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
     let step: i64 = if mods.shift { 10 } else { 1 }
     match key {
         "backspace" | "delete" => {
+            if s.grab.is_some() { s.cancel_adjust(); return true }
+            if s.selected > 0 && !s.dragging {
+                let index = s.selected
+                return s.erase_stroke(index)
+            }
             if !s.dragging { return false }
             if s.tool == "select" {
                 let prior = s.before_drag.clone()
@@ -656,6 +712,7 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
             if s.over { s.over = false; s.tool = "select" }
             s.snapped = false
             s.space = false
+            s.next_tool = ""
             s.release_tab = false
             s.release_dragged = false
         }
@@ -670,6 +727,10 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
             if !s.rect.valid() { return false }
             let dx = if key == "right" { step } else if key == "left" { -step } else { 0 }
             let dy = if key == "down" { step } else if key == "up" { -step } else { 0 }
+            if s.selected > 0 {
+                if !s.dragging { s.nudge_mark(dx,dy) }
+                return true
+            }
             let old = s.rect
             if mods.control || mods.option {
                 if s.dragging || s.size.valid() || s.shape == "freehand" || mods.control && mods.option { return false }
@@ -696,25 +757,24 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
 
 pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
     if mods.shift {
+        if key == "cmd+z" { return "redo" }
         if key == "a" { return "aspect" }
         if key == "m" { return "ruler" }
         if key == "i" { return "picker" }
-        if !shape {
-            match key {
-                "l" => return "line",
-                "o" => return "oval",
-                "f" => return "pen",
-                "s" => return "step",
-                "c" => return "cursor",
-                "b" => return "blur",
-                "g" => return "magnify",
-                "d" => return "clone",
-                "e" => return "erase",
-                "p" => return "spotlight",
-                "t" => return "callout",
-                "j" => return "emoji",
-                _ => {},
-            }
+        match key {
+            "l" => return "line",
+            "o" => return "oval",
+            "f" => return "pen",
+            "s" => return "step",
+            "c" => return "cursor",
+            "b" => return "blur",
+            "g" => return "magnify",
+            "d" => return "clone",
+            "e" => return "erase",
+            "p" => return "spotlight",
+            "t" => return "callout",
+            "j" => return "emoji",
+            _ => {},
         }
     }
     match key {
@@ -730,6 +790,7 @@ pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
         "g" => "save-size",
         "y" => "saved",
         "." => "more",
+        "," => "style",
         "1" => "hex",
         "2" => "rgb",
         "3" => "hsl",
@@ -744,6 +805,7 @@ pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
         "i" | "p" => "pixelate",
         "x" | "cover" => "redact",
         "z" | "cmd+z" => "undo",
+        "cmd+shift+z" => "redo",
         "cmd+c" => "copy",
         "cmd+s" => "save",
         "n" => "pin",
@@ -754,6 +816,23 @@ pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
 }
 
 pub fn PickStroke.label(m: PickStroke) -> bool { m.kind == "text" || m.kind == "callout" || m.kind == "emoji" }
+
+pub fn PickStroke.constrain(mut m: PickStroke, box: PickBox) {
+    let dx = span(m.x, m.x2)
+    let dy = span(m.y, m.y2)
+    let side = std.num.max(dx, dy)
+    if m.kind == "line" || m.kind == "arrow" {
+        if dy * 1000 <= dx * 414 { m.y2 = m.y; return }
+        if dx * 1000 <= dy * 414 { m.x2 = m.x; return }
+        side = (dx + dy + 1) / 2
+    } else if m.kind != "rect" && m.kind != "ellipse" { return }
+    let west = m.x2 < m.x
+    let north = m.y2 < m.y
+    side = std.num.min(side, if west { m.x - box.x } else { box.x + box.w - m.x })
+    side = std.num.min(side, if north { m.y - box.y } else { box.y + box.h - m.y })
+    m.x2 = if west { m.x - side } else { m.x + side }
+    m.y2 = if north { m.y - side } else { m.y + side }
+}
 
 pub fn PickStroke.visible(m: PickStroke) -> bool {
     if m.label() { return !m.text.trim().is_empty() }
@@ -767,7 +846,10 @@ pub fn PickStroke.visible(m: PickStroke) -> bool {
 }
 
 pub fn Selection.commit_stroke(mut s: Selection) {
-    if s.draft.visible() { s.strokes.push(s.draft.clone()) }
+    if s.draft.visible() {
+        let mark = s.draft.clone()
+        s.append_stroke(mark)
+    }
     s.draft = PickStroke {}
 }
 
@@ -811,6 +893,7 @@ pub fn check_pick_bindings(name: str, value: std.json.Value) -> str {
     let seen: Set<str> = Set.new()
     if name == "overlay_order" {
         let buttons: Vec<str> = ["select","arrow","box","text","pen","highlight","pixelate","cover","undo","copy","save","pin","share","edit","more","return","capture","ruler","picker","rectangle","ellipse","freehand","saved","add","remove-area","joined","separate","crosshair","loupe","geometry","fit-content","toolbar","aspect","lock","off","save-size","hex","rgb","hsl","oklch","hsv","cmyk","alpha","decimal","template","sliders","palette"]
+        for key in ["tools","style","redo","line","oval","step","cursor","callout","emoji","blur","magnify","clone","erase","spotlight"] { buttons.push(key.clone()) }
         for i in 0..value.len() {
             let key = (value.at(i) ?? .Null).as_str() ?? ""
             if !buttons.contains(key) || !seen.insert(key) { return "Give each toolbar button key once. See overlay state." }
@@ -863,27 +946,32 @@ pub fn pick_alternate(options: std.json.Value, raw: str, shift: bool) -> str {
 }
 
 pub fn Selection.choose(mut s: Selection, tool: str) -> str {
-    if s.dragging { return "Finish dragging first." }
-    if tool == "undo" {
-        if !s.draft.kind.is_empty() { s.draft = PickStroke {} }
-        else if s.strokes.is_empty() { return "There are no marks to undo." }
-        else { let _ = s.strokes.pop() ?? PickStroke {} }
+    if s.dragging && (s.grab.is_some() || s.tool != "select" || s.mode != "capture" || tool == "undo" || tool == "redo") { return "Finish dragging first." }
+    if tool == "undo" || tool == "redo" { return s.rewind(tool == "redo") }
+    s.selected = 0
+    if tool != "ellipse" && !drawing_tools().contains(tool) { return "Choose a drawing tool from describe overlay." }
+    s.panel = ""
+    s.next_tool = ""
+    if tool != "select" && (s.dragging || !s.fixed || !s.rect.valid()) {
+        if s.mode != "capture" { return "Choose capture mode first." }
+        s.next_tool = tool.clone()
+        s.more = false
         return ""
     }
-    if tool != "ellipse" && !drawing_tools().contains(tool) { return "Choose a drawing tool from describe overlay." }
-    if tool != "select" && (!s.fixed || !s.rect.valid()) { return "Select an area before drawing." }
+    if s.dragging { return "" }
     s.commit_stroke()
     s.tool = if tool == "oval" { "ellipse" } else { tool.clone() }
     if tool != "select" { s.more = false; s.last_tool = s.tool.clone() }
     ""
 }
 
-priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str {
-    let x = (m.x - r.x) * scale
-    let y = (m.y - r.y) * scale
-    let x2 = (m.x2 - r.x) * scale
-    let y2 = (m.y2 - r.y) * scale
-    let short = (std.num.min(r.w, r.h) * scale).to_u64()
+priv fn stroke_json(m: PickStroke, frame: PickFrame, area: PickBox) -> str {
+    let x = frame.x(m.x)
+    let y = frame.y(m.y)
+    let x2 = frame.x(m.x2)
+    let y2 = frame.y(m.y2)
+    let scale = frame.scale
+    let short = std.num.min(frame.pixels.w, frame.pixels.h).to_u64()
     let unit = stroke_unit(short)
     let kind = if m.kind == "clone" { "magnify" } else { m.kind.clone() }
     let fields = match m.kind {
@@ -891,17 +979,15 @@ priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str
             let w = std.num.min<i64>(72, area.w)
             let h = std.num.min<i64>(48, area.h)
             let source = slide(PickBox { w, h }, m.x - w / 2, m.y - h / 2, area)
+            let left = frame.x(source.x)
+            let top = frame.y(source.y)
             let zoom: i64 = if m.kind == "magnify" { 2 } else { 1 }
-            "\"x\":${(source.x - r.x) * scale},\"y\":${(source.y - r.y) * scale},\"w\":${w * scale},\"h\":${h * scale},\"to\":{\"x\":$x2,\"y\":$y2},\"zoom\":$zoom"
+            "\"x\":$left,\"y\":$top,\"w\":${frame.x(source.x + w) - left},\"h\":${frame.y(source.y + h) - top},\"to\":{\"x\":$x2,\"y\":$y2},\"zoom\":$zoom"
         }
         "step" => "\"x\":$x,\"y\":$y,\"n\":${m.n}",
         "cursor" => "\"x\":$x,\"y\":$y,\"size\":${std.num.max(unit * 9, 24 * scale.to_u64())}",
         "line" | "arrow" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2",
-        "pen" => {
-            let points: Vec<str> = []
-            for p in m.points { points.push("[${(p.x - r.x) * scale},${(p.y - r.y) * scale}]") }
-            "\"points\":[${std.text.join(points, ",")}]"
-        }
+        "pen" => "",
         "emoji" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 14, 36 * scale.to_u64())}",
         "text" | "callout" => {
             let tip = if m.kind == "callout" { ",\"tip\":{\"x\":$x2,\"y\":$y2}" } else { "" }
@@ -912,19 +998,32 @@ priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str
             "\"x\":${std.num.min(x,x2)},\"y\":${std.num.min(y,y2)},\"w\":${span(x,x2)},\"h\":${span(y,y2)}$extra"
         }
     }
-    let mark = std.json.decode<Map<str, std.json.Value>>("{\"kind\":${quote(kind)},$fields}") ?? Map.new<str, std.json.Value>()
+    let mark = if kind == "pen" {
+        let line = Map.new<str, std.json.Value>()
+        let points = std.buf.new<std.json.Value>()
+        for p in m.points {
+            let pair = std.buf.new<std.json.Value>()
+            pair.push(std.json.Value.from_i64(frame.x(p.x)))
+            pair.push(std.json.Value.from_i64(frame.y(p.y)))
+            points.push(.List { items: move pair })
+        }
+        line.insert("kind", .Str { value: "pen" })
+        line.insert("points", .List { items: move points })
+        line
+    } else { std.json.decode<Map<str, std.json.Value>>("{\"kind\":${quote(kind)},$fields}") ?? Map.new<str, std.json.Value>() }
     new_mark_defaults(mut mark, kind, short, unit)
     mark_defaults(mut mark, kind, unit, m.n)
+    draw_style(m, mut mark)
     std.json.encode(mark)
 }
 
-pub fn Selection.marks(s: Selection, r: PickBox, scale: i64) -> str {
+pub fn Selection.marks(s: Selection, frame: PickFrame) -> str {
     let marks: Vec<str> = []
     for area in s.areas {
-        for m in area.strokes { marks.push(stroke_json(m, r, area.rect, scale)) }
+        for m in area.strokes { marks.push(stroke_json(m, frame, area.rect)) }
     }
-    for m in s.strokes { marks.push(stroke_json(m, r, s.rect, scale)) }
-    if s.draft.visible() { marks.push(stroke_json(s.draft, r, s.rect, scale)) }
+    for m in s.strokes { marks.push(stroke_json(m, frame, s.rect)) }
+    if s.draft.visible() { marks.push(stroke_json(s.draft, frame, s.rect)) }
     "[${std.text.join(marks, ",")}]"
 }
 

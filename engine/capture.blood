@@ -164,7 +164,9 @@ priv fn raw_picture(request: str, path: str) -> str needs { World } {
     if from.is_empty() { return shatter.native.call("screen.capture", shatter.put_text(input, "out", path)) }
     let issue = check_file_area(input, from)
     if !issue.is_empty() { return issue }
-    if shatter.field(input, "areas").is_array() { return shatter.native.call("image.selection", shatter.put_text(input, "out", path)) }
+    if shatter.field(input, "areas").is_array() || shatter.field(input, "file_canvas").is_object() {
+        return shatter.native.call("image.selection", shatter.put_text(input, "out", path))
+    }
     let rect = std.json.encode(shatter.field(request, "rect"))
     let crop = if shatter.field(request, "file_pixels").is_object() { shatter.field(request, "file_pixels").encode() } else { rect.clone() }
     let result = shatter.native.call("render", "{\"path\":${shatter.quote(from)},\"out\":${shatter.quote(path)},\"edit\":{\"crop\":$crop}}")

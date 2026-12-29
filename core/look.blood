@@ -221,7 +221,7 @@ pub fn repeat_target(input: str, frame: str) -> str {
     if kind == "window" {
         for key in ["window", "pid", "shadow"] { target = put(target, key, field(frame, key).encode()) }
     } else if kind == "region" {
-        target = copy_fields(target, input, ["rect", "file_pixels", "file_scale", "file_canvas", "areas"])
+        target = copy_fields(target, input, ["rect", "file_pixels", "file_scale", "file_canvas", "file_size", "areas"])
         if !text(input, "from").is_empty() { target = put(target, "file", "true") }
     } else if flag(input, "all") || text(input, "display") == "all" {
         target = put(target, "all", "true")

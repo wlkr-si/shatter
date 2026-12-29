@@ -1,0 +1,279 @@
+namespace shatter
+
+@derive(std.Json, Eq)
+pub struct PickPose {
+    pub x: i64, pub y: i64, pub x2: i64, pub y2: i64
+    @std.Json(omit_empty: true) pub ink: str = ""
+    @std.Json(omit_empty: true) pub weight: str = ""
+}
+
+@derive(std.Json)
+pub struct PickChange {
+    pub index: u64
+    pub area: u64 = 0
+    @std.Json(omit_empty: true) pub restore: Option<PickStroke> = .None
+    @std.Json(omit_empty: true) pub pose: Option<PickPose> = .None
+}
+
+pub fn PickStroke.pose(m: PickStroke) -> PickPose {
+    PickPose { x: m.x, y: m.y, x2: m.x2, y2: m.y2, ink: m.ink.clone(), weight: m.weight.clone() }
+}
+
+priv fn PickStroke.restore_pose(mut m: PickStroke, prior: PickPose) {
+    let dx = prior.x - m.x
+    let dy = prior.y - m.y
+    if dx != 0 || dy != 0 {
+        for p in mut m.points { p.x += dx; p.y += dy }
+    }
+    m.x = prior.x
+    m.y = prior.y
+    m.x2 = prior.x2
+    m.y2 = prior.y2
+    m.ink = prior.ink.clone()
+    m.weight = prior.weight.clone()
+}
+
+priv fn Selection.remember(mut s: Selection, change: PickChange) {
+    s.undone.clear()
+    if s.history.len() >= 128 { let _ = s.history.remove(0) ?? PickChange { index: 0 } }
+    s.history.push(change.clone())
+}
+
+pub fn Selection.revised(mut s: Selection, index: u64, prior: PickPose) {
+    if s.strokes[index].pose() != prior { s.remember(PickChange { index, pose: .Some(prior.clone()) }) }
+}
+
+pub fn Selection.append_stroke(mut s: Selection, stroke: PickStroke) {
+    s.selected = 0
+    s.remember(PickChange { index: s.strokes.len() })
+    s.strokes.push(stroke.clone())
+}
+
+priv fn reverse_pick(mut strokes: Vec<PickStroke>, change: PickChange) -> Option<PickChange> {
+    let index = change.index
+    let inverse = PickChange { index, area: change.area }
+    if change.restore is .Some(mark) {
+        strokes.insert(index, mark.clone()) catch { NotFound {} => return .None }
+    } else if change.pose is .Some(pose) {
+        if index >= strokes.len() { return .None }
+        inverse.pose = .Some(strokes[index].pose())
+        strokes[index].restore_pose(pose)
+    } else {
+        let .Ok(mark) = try strokes.remove(index) else { return .None }
+        inverse.restore = .Some(mark)
+    }
+    .Some(inverse)
+}
+
+pub fn Selection.rewind(mut s: Selection, redo: bool) -> str {
+    if !redo && !s.draft.kind.is_empty() {
+        if s.draft.visible() { s.undone.push(PickChange { index: s.strokes.len(), restore: .Some(s.draft.clone()) }) }
+        s.draft = PickStroke {}
+        return ""
+    }
+    if redo && (s.undone.is_empty() || s.draft.visible()) { return "There are no marks to redo." }
+    let change = if redo {
+        s.undone.pop() ?? { return "There are no marks to redo." }
+    } else if !s.history.is_empty() {
+        s.history.pop() ?? { return "There are no marks to undo." }
+    } else if !s.strokes.is_empty() { PickChange { index: s.strokes.len()-1 } }
+    else { return "There are no marks to undo." }
+    let inverse: Option<PickChange> = if change.area == 0 { reverse_pick(mut s.strokes, change) }
+        else if change.area <= s.areas.len() { reverse_pick(mut s.areas[change.area-1].strokes, change) }
+        else { .None }
+    let .Some(next) = inverse else { return "That mark has changed." }
+    if redo { s.history.push(next) } else { s.undone.push(next) }
+    s.draft = PickStroke {}
+    s.selected = if change.area == 0 && change.pose.is_some() { change.index + 1 } else { 0 }
+    if s.selected > 0 { s.tool = "select" }
+    ""
+}
+
+pub fn Selection.forget_strokes(mut s: Selection) {
+    s.selected = 0
+    s.history = s.history.filter { change => change.area != 0 }
+    s.undone = s.undone.filter { change => change.area != 0 }
+}
+
+pub fn Selection.reassign_strokes(mut s: Selection, from: u64, to: u64) {
+    s.selected = 0
+    for change in mut s.history { if change.area == from { change.area = to } }
+    for change in mut s.undone { if change.area == from { change.area = to } }
+}
+
+priv fn mark_at(strokes: Vec<PickStroke>, x: i64, y: i64) -> u64 {
+    let i = strokes.len()
+    while i > 0 {
+        if strokes[i-1].hit(x,y) { return i }
+        i -= 1
+    }
+    0
+}
+
+pub fn Selection.erase_stroke(mut s: Selection, number: u64, area: u64 = 0) -> bool {
+    if number == 0 { return false }
+    let index = number - 1
+    let change = PickChange { index, area }
+    let inverse = if area == 0 { reverse_pick(mut s.strokes, change) }
+        else { reverse_pick(mut s.areas[area-1].strokes, change) }
+    let .Some(next) = inverse else { return false }
+    s.selected = 0
+    s.remember(next)
+    true
+}
+
+priv fn PickStroke.anchor_only(m: PickStroke) -> bool {
+    m.kind == "step" || m.kind == "cursor" || m.kind == "text" || m.kind == "emoji"
+}
+
+priv fn PickStroke.limits(m: PickStroke) -> PickBox {
+    if m.anchor_only() { return PickBox { x: m.x, y: m.y } }
+    let x = std.num.min(m.x, m.x2)
+    let y = std.num.min(m.y, m.y2)
+    let right = std.num.max(m.x, m.x2)
+    let bottom = std.num.max(m.y, m.y2)
+    for p in m.points {
+        x = std.num.min(x,p.x)
+        y = std.num.min(y,p.y)
+        right = std.num.max(right,p.x)
+        bottom = std.num.max(bottom,p.y)
+    }
+    PickBox { x, y, w: right-x, h: bottom-y }
+}
+
+priv fn PickStroke.translate(mut m: PickStroke, dx: i64, dy: i64, r: PickBox) {
+    let b = m.limits()
+    let inset = if m.anchor_only() { 1 } else { 0 }
+    let mx = std.num.clamp(dx, std.num.min(0, r.x-b.x), std.num.max(0, r.x+r.w-b.x-b.w-inset))
+    let my = std.num.clamp(dy, std.num.min(0, r.y-b.y), std.num.max(0, r.y+r.h-b.y-b.h-inset))
+    m.x += mx
+    m.y += my
+    m.x2 += mx
+    m.y2 += my
+    for p in mut m.points { p.x += mx; p.y += my }
+}
+
+priv fn PickStroke.handles(m: PickStroke) -> Vec<PickPoint> {
+    if m.kind == "arrow" || m.kind == "line" || m.kind == "callout" || m.kind == "magnify" || m.kind == "clone" {
+        return [PickPoint { x: m.x, y: m.y }, PickPoint { x: m.x2, y: m.y2 }]
+    }
+    if m.anchor_only() || m.kind == "pen" { return [] }
+    [PickPoint { x: m.x, y: m.y }, PickPoint { x: m.x2, y: m.y2 },
+        PickPoint { x: m.x, y: m.y2 }, PickPoint { x: m.x2, y: m.y }]
+}
+
+pub fn Selection.guides(s: Selection) -> str {
+    if s.selected == 0 || s.selected > s.strokes.len() { return "{}" }
+    let m = s.strokes[s.selected-1]
+    let handles = m.handles()
+    if !handles.is_empty() { return "{\"points\":${std.json.encode(handles)}}" }
+    let box = m.limits()
+    let margin = if m.kind == "step" { 21 } else { 4 }
+    if m.kind == "step" { box.w = 0; box.h = 0 }
+    if m.label() {
+        box.w = std.num.max<i64>(24, std.text.char_count(m.text).to_i64()*11)
+        box.h = 27
+    }
+    if m.kind == "cursor" { box.w = 18; box.h = 23 }
+    box.x -= margin
+    box.y -= margin
+    box.w += margin * 2
+    box.h += margin * 2
+    "{\"box\":${std.json.encode(box)}}"
+}
+
+priv fn grip_at(m: PickStroke, x: i64, y: i64) -> str {
+    let handles = m.handles()
+    let index = handles.len()
+    let best: i64 = 65
+    for i in 0..handles.len() {
+        let dx = x - handles[i].x
+        let dy = y - handles[i].y
+        let d = dx*dx + dy*dy
+        if d < best { best = d; index = i }
+    }
+    if index == handles.len() { return "" }
+    match index { 0 => "from", 1 => "to", 2 => "across", _ => "opposite" }
+}
+
+priv fn PickStroke.pull(mut m: PickStroke, grip: str, x: i64, y: i64, r: PickBox, shift: bool) {
+    let from_x = grip == "from" || grip == "across"
+    let from_y = grip == "from" || grip == "opposite"
+    let adjusted = PickStroke {
+        kind: m.kind.clone(), x: if from_x { m.x2 } else { m.x }, y: if from_y { m.y2 } else { m.y },
+        x2: std.num.clamp(x,r.x,r.x+r.w), y2: std.num.clamp(y,r.y,r.y+r.h)
+    }
+    if shift { adjusted.constrain(r) }
+    if !adjusted.visible() && m.kind != "callout" { return }
+    if from_x { m.x = adjusted.x2 } else { m.x2 = adjusted.x2 }
+    if from_y { m.y = adjusted.y2 } else { m.y2 = adjusted.y2 }
+}
+
+pub fn Selection.select_stroke(mut s: Selection, n: u64) -> str {
+    if s.dragging || !s.fixed || s.mode != "capture" { return "Finish selecting the area first." }
+    let problem = s.choose("select")
+    if !problem.is_empty() { return problem }
+    if n > s.strokes.len() { return "Choose a mark in the current area." }
+    s.selected = n
+    ""
+}
+
+pub fn Selection.cancel_adjust(mut s: Selection) {
+    if s.grab is .Some(previous) {
+        s.strokes[s.selected-1].restore_pose(previous)
+        s.grab = .None
+        s.grip = ""
+        s.dragging = false
+    } else { s.selected = 0 }
+}
+
+pub fn Selection.adjust_mark(mut s: Selection, action: str, inside: bool, mods: PickModifiers) -> bool {
+    if s.grab is .Some(original) {
+        let i = s.selected-1
+        if s.grip.is_empty() {
+            let dx = s.x - s.anchor_x
+            let dy = s.y - s.anchor_y
+            if mods.shift {
+                if dx*dx >= dy*dy { dy = 0 } else { dx = 0 }
+            }
+            dx += original.x - s.strokes[i].x
+            dy += original.y - s.strokes[i].y
+            s.strokes[i].translate(dx,dy,s.rect)
+        } else if s.x != s.anchor_x || s.y != s.anchor_y {
+            s.strokes[i].pull(s.grip, s.x, s.y, s.rect, mods.shift)
+        } else { s.strokes[i].restore_pose(original) }
+        if action == "up" {
+            let pose = original.clone()
+            s.grab = .None
+            s.grip = ""
+            s.dragging = false
+            s.revised(i, pose)
+        }
+        return true
+    }
+    if action != "down" || s.dragging { return false }
+    let picked = s.selected
+    s.selected = 0
+    if !s.fixed || s.space || mods.command || s.tool != "select" && !mods.option { return false }
+    let n: u64 = 0
+    if picked > 0 && picked <= s.strokes.len() && !grip_at(s.strokes[picked-1],s.x,s.y).is_empty() { n = picked }
+    if n == 0 && inside { n = mark_at(s.strokes,s.x,s.y) }
+    if n == 0 { return false }
+    let _ = s.select_stroke(n)
+    let m = s.strokes[n-1]
+    let grip = if n == picked || m.kind == "arrow" || m.kind == "line" { grip_at(m,s.x,s.y) } else { "" }
+    let prior = m.pose()
+    s.grip = grip
+    s.grab = .Some(prior)
+    s.dragging = true
+    s.anchor_x = s.x
+    s.anchor_y = s.y
+    true
+}
+
+pub fn Selection.nudge_mark(mut s: Selection, dx: i64, dy: i64) {
+    let index = s.selected - 1
+    let before = s.strokes[index].pose()
+    s.strokes[index].translate(dx,dy,s.rect)
+    s.revised(index, before)
+}

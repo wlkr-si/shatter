@@ -41,10 +41,10 @@ priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { Wor
             request = shatter.put_text(request, "out", absolute(value))
             request = shatter.put(request, "steps", std.json.encode(steps))
         }
-        "press" | "type" | "key" | "scroll" | "wait" | "click" | "double-click" | "drag" | "drop" if !words.is_empty() => {
+        "press" | "type" | "key" | "scroll" | "wait" | "wait-key" | "click" | "double-click" | "drag" | "trace" | "drop" if !words.is_empty() => {
             request = shatter.put_text(request, "value", value)
         }
-        _ => return usage("Use window show, shared, permission, status, tree, press, type, key, scroll, click, double-click, drag, wait, shot or hide."),
+        _ => return usage("Use window show, shared, permission, status, tree, press, type, key, scroll, click, double-click, drag, trace, wait, wait-key, shot or hide."),
     }
     if verb == "shot" && !value.is_empty() { return ask(request) }
     shatter.mark_outside(name, shatter.engine.window_request(request))

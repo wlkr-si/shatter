@@ -36,6 +36,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 flags.push(",\"pasteboard\":${shatter.quote(board)}")
             }
             "--shift" => flags.push(",\"shift\":true"),
+            "--brief" if action == "move" => flags.push(",\"brief\":true"),
             "--control" => flags.push(",\"control\":true"),
             "--option" => flags.push(",\"option\":true"),
             "--button" if action == "move" || action == "down" || action == "up" || action == "drag" || action == "click" => {
@@ -118,7 +119,19 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "sliders" | "toolbar" | "ruler" | "size" | "shape" | "area" | "combine" | "mode" | "format" | "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"$action\":${shatter.quote(values[0])},$flags}"),
         "type" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"type\",\"text\":${shatter.quote(values[0])},$flags}"),
-        "undo" if values.is_empty() => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":\"undo\",$flags}"),
+        "select" if values.len() == 1 => {
+            let n = std.num.parse_u64(values[0]) ?? { return usage("Give a mark number or zero to deselect.") }
+            ask("{\"ask\":\"overlay.act\",\"action\":\"select\",\"mark\":$n,$flags}")
+        }
+        "style" if values.len() == 1 || values.len() == 2 => {
+            let first = values[0]
+            let size = first == "thin" || first == "regular" || first == "bold"
+            if size && values.len() != 1 { return usage("Give the color before the weight.") }
+            let color = if size { "" } else { first.clone() }
+            let weight = if size { first.clone() } else { values.get(1) ?? "" }
+            ask("{\"ask\":\"overlay.act\",\"action\":\"style\",\"color\":${shatter.quote(color)},\"weight\":${shatter.quote(weight)},$flags}")
+        }
+        "undo" | "redo" if values.is_empty() => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":\"$action\",$flags}"),
         "trace" if values.len() == 1 => {
             let points = std.json.decode<Vec<Vec<i64>>>(values[0]) ?? { return usage("Give a path of [x,y] pairs in whole points.") }
             ask("{\"ask\":\"overlay.act\",\"action\":\"trace\",\"points\":${std.json.encode(points)},$flags}")

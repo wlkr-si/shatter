@@ -780,12 +780,12 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32, height: f32) -> E
         .child(k.label("–", k.soft, 12., 400.))
         .child(clock(v, k, Time::End, v.to))
         .child(
-            button(k, "movie-all", "All", false, |s, _| {
-                if let Some(v) = &mut s.movie {
+            button(k, "movie-all", "All", false, |s, tx| {
+                tx.instant();
+                s.change_range(false, |v| {
                     v.from = 0.;
                     v.to = v.length;
-                    v.export = None;
-                }
+                })
             })
             .px(8.),
         );

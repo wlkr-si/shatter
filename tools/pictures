@@ -56,6 +56,26 @@ class Demo:
                           "press Fit", *steps)
 
     def follow_capture(self, host):
+        self.ask("overlay", "open", "examples/dashboard.png", "--after-select", "capture")
+        self.ask("overlay", "press", "tools")
+        self.ask("overlay", "move", 365, 655)
+        self.ask("overlay", "shot", self.png("markup"))
+        self.ask("overlay", "tool", "arrow")
+        self.ask("overlay", "style", "blue", "bold")
+        self.ask("overlay", "trace", "[[27,102],[1173,770]]")
+        self.ask("overlay", "trace", "[[718,148],[565,302]]")
+        self.ask("overlay", "tool", "highlight")
+        self.ask("overlay", "trace", "[[65,283],[236,332]]")
+        self.ask("overlay", "tool", "callout")
+        self.ask("overlay", "style", "#135A70", "regular")
+        self.ask("overlay", "trace", "[[693,415],[912,504]]")
+        self.ask("overlay", "type", "Busiest day")
+        self.ask("overlay", "key", "return")
+        self.ask("overlay", "select", 1)
+        self.ask("overlay", "press", "style")
+        self.ask("overlay", "move", 1180, 91)
+        self.ask("overlay", "shot", self.png("move-arrow"))
+        self.ask("overlay", "close")
         self.ask("overlay", "open", "examples/dashboard.png", "--after-select", "adjust")
         self.ask("overlay", "key", "f")
         self.ask("overlay", "trace", "[[846,537],[851,511],[898,486],[927,486],[978,534],[978,718],[954,730],[855,730],[844,709],[846,537]]")
@@ -105,6 +125,8 @@ class Demo:
         pick = (f"press select-{left}", f"press select-{right}", "press compare")
         self.shoot("compare", "library", *pick)
         self.shoot("changes", "library", *pick, "press compare-changes", "wait Export…")
+        self.shoot("loop", "library", *pick[:2], "press join", "press join-gif", "press join-delay-1200",
+                   "wait-key join-size", "press join-frame-next", "wait Frame 2 of 2")
         reply = self.ask(
             "compare", before, after, "--check", "--skip", 1050, 18, 150, 45,
             "--area", "heading", 40, 125, 400, 75, "--area", "chart", 0, 480, 1200, 320,
@@ -138,6 +160,9 @@ class Demo:
         if status["state"] != "done" or status["frame_states"] != ["joined"] * len(frames):
             raise RuntimeError(f"Unexpected scroll result: {status}")
         self.ask("scroll", "shot", self.png("scroll"))
+        parts = [self.import_picture(frame, f"Page {i + 1}.png") for i, frame in enumerate(frames)]
+        self.shoot("stitch", "library", *(f"press select-{part}" for part in parts),
+                   "press join", "press join-stitch", "wait-key join-size")
 
     def video(self):
         self.ask("record", "setup", "--sample", "--labels", "--no-timer")
@@ -161,6 +186,9 @@ class Demo:
                    "wait Close Words", "press words-line-1", "press dismiss")
         self.ask("settings", "set", "library_click", "open")
         dashboard = self.import_picture("examples/dashboard.png", "Fieldnote.png")
+        outline = "[[758,585],[764,577],[792,576],[799,564],[805,556],[825,553],[835,550],[841,513],[845,505],[861,502],[893,495],[916,490],[928,492],[939,513],[944,523],[962,525],[975,532],[984,565],[989,550],[1022,576],[1056,579],[1066,552],[1071,545],[1139,530],[1152,534],[1159,548],[1163,680],[1159,713],[1144,725],[1087,732],[1083,760],[1079,766],[800,771],[794,767],[792,735],[757,731],[758,720],[758,698],[758,628],[758,585]]"
+        self.open_editor("crop", dashboard, "press tool-crop", "press crop-freehand", f"trace image {outline}", "press tool-crop")
+        self.ask("edit", dashboard, "crop", "clear")
         self.ask("effects", "add", dashboard, "--effects", '[{"kind":"border","size":12,"color":"#15483d"}]')
         self.open_editor("finishes", dashboard, "press Effects")
         self.shoot("tools", "tools", "press tool-patterns", "wait Color bars")
@@ -171,8 +199,9 @@ class Demo:
     def guide_pictures(self):
         guide = self.output / "guide"
         guide.mkdir()
-        self.ask("metadata", "strip", self.png("freehand"), "--out", guide / "freehand.png")
-        for name in ("changes", "redaction", "player", "workflow", "editor", "words", "settings", "library-list", "library-search"):
+        for name in ("freehand", "overlay", "markup", "move-arrow"):
+            self.ask("metadata", "strip", self.png(name), "--out", guide / f"{name}.png")
+        for name in ("changes", "redaction", "player", "workflow", "editor", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "shapes", "finishes"):
             small = self.output / f"{name}-small.png"
             self.ask("image", "thumb", self.png(name), "--max", 1120, "--out", small)
             self.ask("image", "convert", small, "--quality", 91, "--out", guide / f"{name}.webp")

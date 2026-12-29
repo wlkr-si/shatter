@@ -1001,6 +1001,7 @@ static NSData *AnimationData(NSDictionary *input, NSString *format, NSDictionary
                              NSInteger loops, ShatterAnimationFrame frameAt, NSTimeInterval until, ShatterError error) {
   NSUInteger count = stamps.count - 1;
   BOOL webp = [format isEqual:@"webp"];
+  BOOL gif = [format isEqual:@"gif"];
   WebPAnimEncoder *encoder = NULL;
   WebPConfig config;
   CGImageDestinationRef dest = NULL;
@@ -1017,10 +1018,12 @@ static NSData *AnimationData(NSDictionary *input, NSString *format, NSDictionary
     }
   } else {
     data = [NSMutableData data];
-    dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypePNG.identifier, count, NULL);
+    NSString *type = gif ? UTTypeGIF.identifier : UTTypePNG.identifier;
+    dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)type, count, NULL);
     if (dest) {
-      NSDictionary *properties = @{(__bridge NSString *)kCGImagePropertyPNGDictionary:
-                                      @{(__bridge NSString *)kCGImagePropertyAPNGLoopCount: @(loops)}};
+      NSDictionary *properties = gif
+        ? @{(__bridge NSString *)kCGImagePropertyGIFDictionary: @{(__bridge NSString *)kCGImagePropertyGIFLoopCount: @(loops)}}
+        : @{(__bridge NSString *)kCGImagePropertyPNGDictionary: @{(__bridge NSString *)kCGImagePropertyAPNGLoopCount: @(loops)}};
       CGImageDestinationSetProperties(dest, (__bridge CFDictionaryRef)properties);
     }
   }
@@ -1052,9 +1055,14 @@ static NSData *AnimationData(NSDictionary *input, NSString *format, NSDictionary
         }
       } else {
         double duration = (stamps[i + 1].intValue - stamps[i].intValue) / 1000.0;
-        NSDictionary *png = @{(__bridge NSString *)kCGImagePropertyAPNGUnclampedDelayTime: @(duration),
-                              (__bridge NSString *)kCGImagePropertyAPNGDelayTime: @(duration)};
-        CGImageDestinationAddImage(dest, pixels, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImagePropertyPNGDictionary: png});
+        NSDictionary *timing = gif
+          ? @{(__bridge NSString *)kCGImagePropertyGIFDictionary: @{
+              (__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime: @(duration),
+              (__bridge NSString *)kCGImagePropertyGIFDelayTime: @(duration)}}
+          : @{(__bridge NSString *)kCGImagePropertyPNGDictionary: @{
+              (__bridge NSString *)kCGImagePropertyAPNGUnclampedDelayTime: @(duration),
+              (__bridge NSString *)kCGImagePropertyAPNGDelayTime: @(duration)}};
+        CGImageDestinationAddImage(dest, pixels, (__bridge CFDictionaryRef)timing);
       }
       CGImageRelease(pixels);
     }
@@ -1086,9 +1094,12 @@ static NSArray<NSNumber *> *ResampleTimes(NSArray<NSNumber *> *times, NSUInteger
 NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, size_t w, size_t h,
                                    NSArray<NSNumber *> *times, NSInteger loops, ShatterAnimationFrame frameAt, ShatterError error) {
   NSString *format = options[@"format"];
-  if (![format isEqual:@"webp"] && ![format isEqual:@"apng"])
-    return ShatterFail(error, @"usage", @"Choose WebP or animated PNG.");
-  if (!w || !h || w > 8192 || h > 8192 || w * h > 12000000 || times.count < 3 || times.count > 1801)
+  if (![format isEqual:@"webp"] && ![format isEqual:@"apng"] && ![format isEqual:@"gif"])
+    return ShatterFail(error, @"usage", @"Choose GIF, WebP or animated PNG.");
+  BOOL gif = [format isEqual:@"gif"];
+  size_t edgeLimit = gif ? 16384 : 8192;
+  size_t pixelLimit = gif ? 16777216 : 12000000;
+  if (!w || !h || w > edgeLimit || h > edgeLimit || w * h > pixelLimit || times.count < 3 || times.count > 1801)
     return ShatterFail(error, @"refused", @"Use a shorter clip or smaller frames.");
   NSUInteger budget = [options[@"max_bytes"] unsignedIntegerValue];
   if (times.firstObject.doubleValue != 0 || times.lastObject.doubleValue > 3600000)
@@ -1127,7 +1138,7 @@ NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, 
           if (!complete || !ShatterWriteImageForRequest(data, out, mode, input, error)) return nil;
           NSMutableDictionary *result = [@{@"changed": @YES, @"path": out, @"out": out, @"format": format,
                                             @"w": @(w), @"h": @(h), @"bytes": @(data.length), @"frames": @(frames),
-                                            @"duration": @(times.lastObject.doubleValue / 1000.0), @"lossless": !lossyWebP ? @YES : @NO} mutableCopy];
+                                            @"duration": @(times.lastObject.doubleValue / 1000.0), @"lossless": lossyWebP || gif ? @NO : @YES} mutableCopy];
           if (lossyWebP) result[@"quality"] = @(trialQuality * 100);
           if (budget) result[@"max_bytes"] = @(budget);
           return result;
@@ -1155,10 +1166,12 @@ static NSString *AnimationDictionary(NSString *type) {
 }
 
 static NSDictionary *WriteAnimation(CGImageSourceRef source, NSDictionary *input, NSDictionary *options,
-                                    NSUInteger count, NSString *key, ShatterError error) {
+                                    NSUInteger count, NSString *key, CGImageRef first, ShatterFrameEdit edit, ShatterError error) {
   NSDictionary *info = PictureInfo(source, error);
   if (!info) return nil;
-  size_t w = [info[@"w"] unsignedIntegerValue], h = [info[@"h"] unsignedIntegerValue];
+  size_t sourceW = [info[@"w"] unsignedIntegerValue], sourceH = [info[@"h"] unsignedIntegerValue];
+  size_t w = first ? CGImageGetWidth(first) : sourceW;
+  size_t h = first ? CGImageGetHeight(first) : sourceH;
   NSInteger limit = [options[@"max"] integerValue];
   if (limit && MAX(w, h) > limit) {
     double scale = limit / (double)MAX(w, h);
@@ -1178,20 +1191,53 @@ static NSDictionary *WriteAnimation(CGImageSourceRef source, NSDictionary *input
         return ShatterFail(error, @"refused", @"Choose animation frames up to 128 megapixels.");
       NSDictionary *timing = key ? props[key] : nil;
       double seconds = [timing[@"UnclampedDelayTime"] ?: timing[@"DelayTime"] ?: @0.1 doubleValue];
-      end += (isfinite(seconds) && seconds > 0) ? (int)lround(MIN(60, MAX(0.001, seconds)) * 1000) : 100;
+      end += (isfinite(seconds) && seconds > 0) ? (int)lround(MIN(3600, MAX(0.001, seconds)) * 1000) : 100;
       [times addObject:@(end)];
     }
   }
   return ShatterWriteAnimation(input, options, w, h, times, MAX(0, loops),
       ^CGImageRef(NSUInteger i, NSUInteger samples, size_t width, size_t height, ShatterError failure) {
+        if (edit && !i) return CGImageRetain(first);
         if (count == 1) return Decode(source, (NSInteger)MAX(width, height), failure);
         NSDictionary *thumb = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
                                 (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
-                                (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(MAX(width, height))};
-        CGImageRef frame = CGImageSourceCreateThumbnailAtIndex(source, i * count / samples, (__bridge CFDictionaryRef)thumb);
-        if (!frame) ShatterFail(failure, @"failed", @"ImageIO could not read an animation frame.");
-        return frame;
+                                (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(edit ? MAX(sourceW, sourceH) : MAX(width, height))};
+        NSUInteger index = i * count / samples;
+        CGImageRef frame = edit && [info[@"orientation"] integerValue] == 1 ?
+            CGImageSourceCreateImageAtIndex(source, index, NULL) :
+            CGImageSourceCreateThumbnailAtIndex(source, index, (__bridge CFDictionaryRef)thumb);
+        if (!frame) {
+          ShatterFail(failure, @"failed", @"ImageIO could not read an animation frame.");
+          return NULL;
+        }
+        if (!edit) return frame;
+        if (CGImageGetWidth(frame) != sourceW || CGImageGetHeight(frame) != sourceH) {
+          CGImageRelease(frame);
+          ShatterFail(failure, @"refused", @"The animation frames have different sizes.");
+          return NULL;
+        }
+        CGImageRef result = edit(frame, failure);
+        CGImageRelease(frame);
+        if (result && (CGImageGetWidth(result) != CGImageGetWidth(first) || CGImageGetHeight(result) != CGImageGetHeight(first))) {
+          CGImageRelease(result);
+          ShatterFail(failure, @"refused", @"This edit gives the frames different sizes.");
+          return NULL;
+        }
+        return result;
       }, error);
+}
+
+NSDictionary *ShatterWriteEditedAnimation(CGImageRef first, NSDictionary *input, ShatterFrameEdit edit, ShatterError error) {
+  NSDictionary *options = ShatterPictureOptions(input, NO, error);
+  if (!options) return nil;
+  CGImageSourceRef source = ShatterOpenPicture(InputPath(input), NULL, error);
+  if (!source) return nil;
+  NSUInteger count = CGImageSourceGetCount(source);
+  NSString *key = AnimationDictionary((__bridge NSString *)CGImageSourceGetType(source));
+  NSDictionary *result = key && count > 1 ? WriteAnimation(source, input, options, count, key, first, edit, error)
+                                           : ShatterWritePicture(first, input, error);
+  CFRelease(source);
+  return result;
 }
 
 static NSNumber *ClipboardDPI(double scale, CGImageSourceRef source) {
@@ -1232,8 +1278,8 @@ static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, 
   NSString *format = options[@"format"];
   NSString *key = AnimationDictionary((__bridge NSString *)CGImageSourceGetType(source));
   NSUInteger count = CGImageSourceGetCount(source);
-  if (!thumb && count && ([format isEqual:@"apng"] || ([format isEqual:@"webp"] && key && count > 1))) {
-    return WriteAnimation(source, input, options, key ? count : 1, key, error);
+  if (!thumb && count && ([format isEqual:@"apng"] || (([format isEqual:@"webp"] || [format isEqual:@"gif"]) && key && count > 1))) {
+    return WriteAnimation(source, input, options, key ? count : 1, key, NULL, nil, error);
   }
   if ([input[@"dry"] boolValue])
     return @{@"dry": @YES, @"changed": @NO, @"format": format, @"path": options[@"path"]};
@@ -1304,7 +1350,17 @@ static NSDictionary *ClipboardPicture(NSDictionary *input, ShatterError error) {
   NSData *original = nil;
   CGImageSourceRef source = ShatterOpenPicture(InputPath(input), &original, error);
   if (!source) return nil;
-  BOOL animated = CGImageSourceGetCount(source) > 1 && [(__bridge NSString *)CGImageSourceGetType(source) isEqual:UTTypeGIF.identifier];
+  NSString *kind = (__bridge NSString *)CGImageSourceGetType(source);
+  BOOL animated = CGImageSourceGetCount(source) > 1 && AnimationDictionary(kind) != nil;
+  if (animated && ![kind isEqual:UTTypeGIF.identifier]) {
+    NSMutableDictionary *copy = input.mutableCopy;
+    copy[@"out"] = [input[@"out"] stringByAppendingPathExtension:@"png"];
+    copy[@"format"] = @"apng";
+    copy[@"exclusive"] = @YES;
+    NSDictionary *result = WritePicture(source, copy, NO, error);
+    CFRelease(source);
+    return result;
+  }
   NSData *data = nil;
   if (animated) {
     data = ClipboardGIF(original);
@@ -1333,11 +1389,14 @@ static NSDictionary *ClipboardPicture(NSDictionary *input, ShatterError error) {
 static NSDictionary *ReadClipboard(NSDictionary *input, ShatterError error) {
   NSPasteboard *board = ShatterBoard(input);
   NSInteger change = board.changeCount;
-  if (ShatterPrivateBoard(board, board.pasteboardItems)) return ShatterFail(error, @"refused", @"This clipboard is private.");
+  NSArray<NSPasteboardItem *> *items = board.pasteboardItems;
+  if (ShatterPrivateBoard(board, items)) return ShatterFail(error, @"refused", @"This clipboard is private.");
   if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read it again.");
-  NSString *type = [board availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF, UTTypeJPEG.identifier, UTTypeHEIC.identifier, UTTypeGIF.identifier, UTTypeWebP.identifier]];
-  if (type && ![input[@"kind"] isEqual:@"text"]) {
-    NSData *bytes = [board dataForType:type];
+  NSArray *types = @[UTTypeGIF.identifier, UTTypeWebP.identifier, NSPasteboardTypePNG, NSPasteboardTypeTIFF, UTTypeJPEG.identifier, UTTypeHEIC.identifier];
+  if (![input[@"kind"] isEqual:@"text"]) for (NSPasteboardItem *item in items) {
+    NSString *type = [item availableTypeFromArray:types];
+    if (!type) continue;
+    NSData *bytes = [item dataForType:type];
     if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read it again.");
     if (!bytes) return ShatterFail(error, @"failed", @"The picture on the clipboard could not be read.");
     return @{@"bytes":[bytes copy]};

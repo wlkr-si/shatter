@@ -63,8 +63,12 @@ priv fn clipboard_source(source: str, revision: SourceRevision, folder: str, nam
         if scale == 1.0 && shatter.text(meta, "source") == "import" { scale = 0.0 }
         let out = "$folder/Screenshot $name"
         if !id.is_empty() && has_edit(dir) {
-            let target = shatter.quote("$out.png")
-            return edit_result("{\"ask\":\"clipboard.render\",\"id\":${shatter.quote(id)},\"out\":$target,\"scale\":$scale}", client)
+            let motion = option_count(meta, "frames", 0) > 1
+            let format = if motion && file.ends_with(".gif") { "gif" }
+                else if motion && (file.ends_with(".png") || file.ends_with(".webp")) { "apng" }
+                else { "png" }
+            let target = shatter.quote(if format == "gif" { "$out.gif" } else { "$out.png" })
+            return edit_result("{\"ask\":\"clipboard.render\",\"id\":${shatter.quote(id)},\"out\":$target,\"format\":\"$format\",\"scale\":$scale}", client)
         }
         if fresh_capture_matches(revision, fresh) {
             let plan = shatter.put_text(shatter.put_text("{\"scale\":$scale}", "path", revision.original), "out", "$out.png")

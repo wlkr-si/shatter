@@ -30,12 +30,14 @@ priv fn check_review(places: Vec<ReviewPlace>) fails { EditError } {
 
 priv fn cover_in_crop(mark: Map<str, std.json.Value>, doc: EditDocument) -> bool {
     let .Some(crop) = doc.crop else { return true }
-    if crop.contains("points") { return perspective_contains(perspective_corners(doc), mark_box(mark), true) }
-    intersects(mark_box(crop), mark_box(mark))
+    if perspective_crop(crop) { return perspective_contains(perspective_corners(doc), mark_box(mark), true) }
+    let frame = mark_box(crop)
+    let area = mark_box(mark)
+    intersects(frame, area) && crop_intersects(crop_outlines(doc), clipped(frame, area))
 }
 
 pub fn review_frame(doc: EditDocument, w: u64, h: u64) -> PickBox {
-    if doc.crop is .Some(crop) && !crop.contains("points") {
+    if doc.crop is .Some(crop) && !perspective_crop(crop) {
         let box = mark_box(crop)
         let x = box.left.ceil().to_i64()
         let y = box.top.ceil().to_i64()
@@ -128,6 +130,7 @@ pub fn remaining_review(doc: EditDocument, w: u64, h: u64) -> EditPlacement {
     if doc.review.is_empty() { return report }
     let frame = review_frame(doc, w, h)
     let covers = review_covers(doc)
+    let outlines = crop_outlines(doc)
     for place in doc.review {
         if place.reason == "Incomplete reading" {
             report.incomplete = true
@@ -135,6 +138,7 @@ pub fn remaining_review(doc: EditDocument, w: u64, h: u64) -> EditPlacement {
             continue
         }
         let .Some(area) = overlap_area(place.box, frame) else { continue }
+        if !crop_intersects(outlines, placement_word(area)) { continue }
         if !covers.any({ cover => contains(placement_word(cover), placement_word(area)) }) {
             report.review.push(review_box(area, place.reason))
         }

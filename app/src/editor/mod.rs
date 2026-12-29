@@ -3,6 +3,7 @@ pub(super) use canvas::coast;
 mod finish;
 mod geometry;
 mod inspector;
+mod text;
 mod tools;
 use super::*;
 use geometry::*;
@@ -11,7 +12,7 @@ use line::{ask, field, rows};
 use rune::Pixels;
 use std::collections::VecDeque;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tools::{Palette, Panel};
 use ui::{control, glyph};
 
@@ -51,6 +52,7 @@ struct Field {
     draft: Option<Value>,
     revision: Option<u64>,
     directory: Option<u64>,
+    preview: text::Preview,
 }
 
 pub(super) fn caption(mut raw: &str) -> String {
@@ -72,7 +74,14 @@ struct PendingEdit {
     target: String,
     mark: Value,
     preview: bool,
-    saved: Arc<OnceLock<(u64, u64)>>,
+    writing: bool,
+    saved: Arc<OnceLock<SavedEdit>>,
+}
+
+struct SavedEdit {
+    revision: u64,
+    directory: u64,
+    image_version: String,
 }
 
 struct Word {
@@ -86,7 +95,7 @@ struct ReviewPosition {
     id: String,
     review: inspector::Review,
     color: String,
-    zoom: f32,
+    zoom: Option<f32>,
     turns: u8,
     viewport: Point,
     backing_scale: f32,
@@ -101,6 +110,8 @@ pub struct Editor {
     label_sizes: Value,
     revision: Option<u64>,
     directory: Option<u64>,
+    image_version: String,
+    copied_until: Option<Instant>,
     image: Option<Picture>,
     poster: Option<rune::Image>,
     poster_size: Point,
@@ -112,14 +123,16 @@ pub struct Editor {
     turns: u8,
     font: Option<TextEdit>,
     number: Option<(&'static str, TextEdit)>,
+    crop_shape: &'static str,
     cut_columns: bool,
     cut_edge: &'static str,
     color: String,
     width: f32,
-    zoom: f32,
+    zoom: Option<f32>,
     pan: Point,
     coast: Option<canvas::Coast>,
     viewport: Point,
+    canvas_origin: Point,
     backing_scale: f32,
     pointer: Option<(Point, Point)>,
     pending_mark: Option<Value>,
@@ -142,17 +155,18 @@ pub struct Editor {
     weak_filters: Vec<String>,
     review: inspector::Review,
     resume_review: Option<ReviewPosition>,
-    short_side: f32,
+    source_size: Point,
 }
 impl Editor {
     pub fn new() -> Self {
         Self {
             poster_size: [1., 1.],
             tool: "select",
+            crop_shape: "rectangle",
             cut_edge: "straight",
             color: "#FF3B30".into(),
             width: 4.,
-            zoom: 1.,
+            backing_scale: 1.,
             finish: finish::Finish::new(),
             ..Self::default()
         }
@@ -182,10 +196,13 @@ impl Editor {
         self.before_effects.is_some() && (self.editing || self.current().is_some() || !matches!(self.tool, "select" | "hand" | "words"))
     }
     fn displayed(&self) -> Option<&Picture> {
-        if self.editing_marks() { self.before_effects.as_ref() } else { self.image.as_ref() }
+        self.text_picture().or_else(|| if self.editing_marks() { self.before_effects.as_ref() } else { self.image.as_ref() })
     }
     fn size(&self) -> Point {
         self.displayed().map_or(self.poster_size, |picture| picture.size)
+    }
+    fn short_side(&self) -> f32 {
+        self.source_size[0].min(self.source_size[1])
     }
     pub fn cancel_drag(&mut self) {
         self.coast = None;
@@ -199,6 +216,28 @@ impl Editor {
     }
     fn current(&self) -> Option<&Value> {
         self.marks().iter().find(|v| field(v, "id") == self.selected)
+    }
+    fn repeating(&self) -> bool {
+        matches!(self.tool, "arrow" | "step")
+    }
+    fn can_copy(&self) -> bool {
+        self.image.is_some()
+            && self.drag.is_none()
+            && self.input.as_ref().is_none_or(|f| f.key == "out" || f.key == "text" && !f.edit.text.trim().is_empty())
+            && (self.tool != "words" || !self.picked.is_empty())
+    }
+    fn copy_title(&self) -> &'static str {
+        if self.tool == "words" { "Copy words" } else { "Copy picture" }
+    }
+    fn poll_copy(&mut self, tx: &mut Tx) -> bool {
+        let Some(until) = self.copied_until else { return false };
+        if let Some(delay) = until.checked_duration_since(Instant::now()) {
+            tx.wake_after(delay);
+            return false;
+        }
+        self.copied_until = None;
+        tx.instant();
+        true
     }
     fn update_history(&mut self) {
         let [mut undo, mut redo] = self.history;
@@ -223,6 +262,7 @@ impl Editor {
     }
     fn select(&mut self, id: &str) {
         self.cancel_drag();
+        self.copied_until = None;
         self.tool = "select";
         self.number = None;
         self.font = None;
@@ -236,19 +276,43 @@ impl Editor {
         self.font = None;
         self.palette.hidden = false;
         tx.scroll_to_instant("inspector", 0., 0.);
-        self.input = Some(Field { key, draft, edit: TextEdit::new(text.to_owned()), revision: self.revision, directory: self.directory });
+        self.input = Some(Field {
+            key,
+            draft,
+            edit: TextEdit::new(text.to_owned()),
+            revision: self.revision,
+            directory: self.directory,
+            preview: text::Preview::default(),
+        });
         tx.focus_when_shown(format!("edit-{key}"), true)
     }
-    fn max_zoom(&self) -> f32 {
-        let [w, h] = if self.viewport == [0.; 2] { [720., 500.] } else { self.viewport };
-        (self.zoom / Frame::new(self, w, h).scale).max(8.)
+    fn fit_zoom(&self, [w, h]: Point) -> f32 {
+        let [iw, ih] = self.oriented();
+        ((w - 32.) / iw).min((h - 32.) / ih).max(0.00001) * self.backing_scale
+    }
+    fn view_zoom(&self) -> f32 {
+        self.zoom.unwrap_or_else(|| self.fit_zoom(self.viewport))
+    }
+    fn zoom_range(&self) -> [f32; 2] {
+        let fit = self.fit_zoom(self.viewport);
+        [(fit / 10.).min(0.1), (fit * 8.).max(8.)]
+    }
+    fn set_zoom(&mut self, zoom: Option<f32>) {
+        self.coast = None;
+        if let Some(next) = zoom {
+            let [min, max] = self.zoom_range();
+            let next = next.clamp(min, max);
+            let factor = next / self.view_zoom();
+            self.zoom = Some(next);
+            let [w, h] = self.viewport;
+            self.pan = Frame::new(self, w, h).clamp_pan(self.pan.map(|p| p * factor));
+        } else {
+            self.zoom = None;
+            self.pan = [0., 0.];
+        }
     }
     fn zoom(&mut self, factor: f32) {
-        self.coast = None;
-        self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.1, self.max_zoom()) };
-        if self.zoom <= 1. {
-            self.pan = [0., 0.]
-        }
+        self.set_zoom((factor > 0.).then(|| self.view_zoom() * factor));
     }
     fn zoom_at_pointer(&mut self, factor: f32, tx: &mut Tx) {
         if let Some((size, at)) = self.pointer {
@@ -330,7 +394,7 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     let finished = read_picture(reply)?;
     let doc = &reply["edit"];
     let cuts = line::items(doc, "marks").iter().any(|m| kind(m) == "cut" && m["hidden"] != true);
-    let perspective = doc["crop"]["points"].is_array();
+    let perspective = doc["crop"]["points"].is_array() && doc["crop"]["shape"].is_null();
     let smart_pad = doc["backdrop"]["kind"] == "smart";
     if !cuts
         && !perspective
@@ -360,7 +424,13 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     {
         return Ok((finished, None));
     }
-    let mut doc = doc.clone();
+    let doc = annotation_view(doc.clone());
+    let plain = preview_picture(field(reply, "id"), reply["revision"].as_u64(), doc)?;
+    Ok((finished, Some(plain)))
+}
+fn annotation_view(mut doc: Value) -> Value {
+    let perspective = doc["crop"]["points"].is_array() && doc["crop"]["shape"].is_null();
+    let smart_pad = doc["backdrop"]["kind"] == "smart";
     if let Some(marks) = doc["marks"].as_array_mut() {
         marks.retain(|m| kind(m) != "cut");
     }
@@ -373,11 +443,13 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
         }
     }
     doc["effects"] = json!([]);
+    doc
+}
+fn preview_picture(id: &str, revision: Option<u64>, doc: Value) -> Reply<Picture> {
     let path = line::temporary("png");
-    let rendered = ask(json!({"ask":"render","id":reply["id"],"if_revision":reply["revision"],"edit":doc,"original":true,"out":path}))
-        .and_then(|v| read_picture(&v));
+    let rendered = ask(json!({"ask":"render","id":id,"if_revision":revision,"edit":doc,"original":true,"out":path})).and_then(|v| read_picture(&v));
     let _ = std::fs::remove_file(path);
-    Ok((finished, Some(rendered?)))
+    rendered
 }
 fn updated_tile(reply: &Value) -> Option<Value> {
     if reply["edited"] != true && reply["changed"] != true {
@@ -502,7 +574,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                             {
                                 s.library.refresh_render(cache, meta);
                             }
-                            if editor.selected.is_empty() || editor.current().is_some() {
+                            if editor.selected.is_empty() || editor.current().is_some() || input.as_ref().is_some_and(|f| f.key == "text") {
                                 editor.input = input;
                             } else {
                                 editor.selected.clear();
@@ -550,6 +622,8 @@ impl Editor {
         self.label_sizes = reply["label_sizes"].clone();
         self.revision = reply["revision"].as_u64();
         self.directory = directory;
+        self.image_version = field(reply, "image_version").into();
+        self.copied_until = None;
         self.before_effects = plain;
         self.image = Some(picture);
         self.poster = None;
@@ -647,15 +721,21 @@ impl Window {
                 s.editor.finish.catalog = rows(&catalog, "items");
                 s.editor.finish.presets = rows(&presets, "items");
                 s.editor.name = caption(library::name(&meta));
-                s.editor.short_side = n(&meta, "w").min(n(&meta, "h"));
-                s.editor.width = (s.editor.short_side / 200.).round().max(2.);
+                s.editor.source_size = [n(&meta, "w"), n(&meta, "h")];
+                s.editor.width = (s.editor.short_side() / 200.).round().max(2.);
                 s.library.selected = Some(meta);
                 s.edit(json!({"ask":"edit.show"}))
             },
         );
     }
 
-    fn edit(&mut self, mut action: Value) {
+    fn edit(&mut self, action: Value) {
+        if self.finish_text() {
+            self.save_edit(action, None);
+        }
+    }
+
+    fn save_edit(&mut self, mut action: Value, text: Option<text::Submission>) {
         if self.editor.id.is_empty() || (self.editor.revision.is_none() && action["ask"] != "edit.show") {
             return;
         }
@@ -672,9 +752,11 @@ impl Window {
             self.editor.editing = false
         }
         let command = field(&action, "ask");
+        let writing = text.is_some();
         let target = field(&action, "mark_id");
         let add = matches!(command, "edit.add" | "edit.duplicate");
-        let drawing = command == "edit.add" && matches!(kind(&action["mark"]), "pen" | "marker");
+        let series = (command == "edit.add" && self.editor.repeating() && kind(&action["mark"]) == self.editor.tool).then_some(self.editor.tool);
+        let drawing = series.is_some() || command == "edit.add" && matches!(kind(&action["mark"]), "pen" | "marker");
         let redacting = command == "edit.add" && kind(&action["mark"]) == "redact";
         let history = matches!(command, "edit.undo" | "edit.redo");
         let preview = !drawing && matches!(command, "edit.add" | "edit.set" | "edit.move");
@@ -687,7 +769,7 @@ impl Window {
         let submitted = ordered.then(|| {
             let saved = Arc::new(OnceLock::new());
             let mark = if drawing { action["mark"].clone() } else { Value::Null };
-            self.editor.edits.push_back(PendingEdit { command: command.into(), target: target.into(), mark, preview, saved: saved.clone() });
+            self.editor.edits.push_back(PendingEdit { command: command.into(), target: target.into(), mark, preview, writing, saved: saved.clone() });
             self.editor.update_history();
             saved
         });
@@ -707,9 +789,9 @@ impl Window {
                         return Ok(None);
                     }
                     if let Some(previous) = previous {
-                        let &(revision, inode) = previous.get().ok_or("The previous edit could not be saved. Check the picture.")?;
-                        directory = Some(inode);
-                        action["if_revision"] = json!(revision);
+                        let saved = previous.get().ok_or("The previous edit could not be saved. Check the picture.")?;
+                        directory = Some(saved.directory);
+                        action["if_revision"] = json!(saved.revision);
                     }
                     if !opening && directory.is_some() && capture_directory(&id) != directory {
                         return Err("This capture changed. Open it again before editing.".into());
@@ -747,8 +829,11 @@ impl Window {
                         }
                     } else {
                         reply["earlier_copy"] = current["earlier_copy"].clone();
+                        if !field(&current, "image_version").is_empty() {
+                            reply["image_version"] = current["image_version"].clone();
+                        }
                         if let (Some(saved), Some(revision), Some(inode)) = (completed, reply["revision"].as_u64(), observed) {
-                            let _ = saved.set((revision, inode));
+                            let _ = saved.set(SavedEdit { revision, directory: inode, image_version: field(&reply, "image_version").into() });
                         }
                     }
                     let tile = updated_tile(&reply);
@@ -762,7 +847,7 @@ impl Window {
                 if let Some(ticket) = submitted {
                     let queue = &mut s.editor.edits;
                     let Some(at) = queue.iter().position(|item| Arc::ptr_eq(&item.saved, &ticket)) else { return };
-                    if at + 1 < queue.len() && ticket.get().is_some_and(|(_, inode)| capture_directory(&id) != Some(*inode)) {
+                    if at + 1 < queue.len() && ticket.get().is_some_and(|saved| capture_directory(&id) != Some(saved.directory)) {
                         return;
                     }
                     queue.drain(..=at);
@@ -775,6 +860,9 @@ impl Window {
                     Ok(Some(data)) => data,
                     Err(reason) => {
                         if !s.check_open_capture(None) {
+                            if let Some(text) = text {
+                                text.restore(&mut s.editor);
+                            }
                             s.fail(reason);
                         }
                         return;
@@ -784,12 +872,23 @@ impl Window {
                 if s.check_open_capture(None) {
                     return;
                 }
-                if capture_directory(&id) != observed {
+                if capture_directory(&id) != observed || writing && !same {
+                    if let Some(text) = text {
+                        text.restore(&mut s.editor);
+                    }
                     s.fail("This capture changed. Open it again.".into());
                     return;
                 }
                 let e = &mut s.editor;
+                let input = if drawing || writing || e.writing() { e.input.take() } else { None };
                 e.load(&reply, picture, tile.as_ref(), observed);
+                if let Some(mut input) = input {
+                    if same {
+                        input.revision = e.revision;
+                        input.directory = e.directory;
+                    }
+                    e.input = Some(input);
+                }
                 e.removed = removed;
                 if let (Some(cache), Some(meta)) = (&s.cache, tile) {
                     s.library.refresh_render(cache, meta);
@@ -810,8 +909,20 @@ impl Window {
                     s.notice = "Redacted. Check the whole picture before sharing.".into();
                 } else if (redacting || history || opening) && !line::items(&reply, "review").is_empty() {
                     e.start_review(&reply, None);
-                } else if drawing || !e.edits.is_empty() || e.drag.is_some() || (history && matches!(e.tool, "pen" | "marker")) {
-                    if e.current().is_none() {
+                } else if writing {
+                    if add && e.input.is_none() && e.drag.is_none() && e.edits.is_empty() && e.tool == "select" && e.selected.is_empty() {
+                        e.selected = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
+                    }
+                } else if drawing
+                    || !e.edits.is_empty()
+                    || e.drag.is_some()
+                    || e.writing()
+                    || (history && (e.repeating() || matches!(e.tool, "pen" | "marker")))
+                {
+                    if same && (series == Some(e.tool) || history && e.repeating()) && e.drag.is_none() && e.edits.is_empty() {
+                        let last = e.marks().iter().rev().find(|m| kind(m) == e.tool && m["hidden"] != true);
+                        e.selected = last.map(|m| field(m, "id").to_owned()).unwrap_or_default();
+                    } else if e.current().is_none() {
                         e.selected.clear();
                     }
                 } else if add {
@@ -846,6 +957,15 @@ impl Window {
     pub(crate) fn flush_editor(&mut self, then: impl FnOnce(&mut Window) + Send + 'static) -> bool {
         if self.page != "Editor" || self.editor.revision.is_none() {
             return false;
+        }
+        if !self.finish_text() {
+            return true;
+        }
+        if let Some(save) = self.editor.text_save() {
+            self.after_text(save, move |s| {
+                s.flush_editor(then);
+            });
+            return true;
         }
         let id = self.editor.id.clone();
         let generation = self.editor_generation();
@@ -883,7 +1003,11 @@ impl Window {
 
     fn patch_mark(&mut self, changes: Value) {
         let e = &mut self.editor;
-        if (changes["color"].is_string() || changes["width"].is_number() || changes["size"].is_number() || changes["zoom"].is_number())
+        if (e.repeating()
+            || changes["color"].is_string()
+            || changes["width"].is_number()
+            || changes["size"].is_number()
+            || changes["zoom"].is_number())
             && let Some(m) = e.style()
         {
             e.pending_mark = Some(preview(m, changes.clone()));
@@ -891,6 +1015,9 @@ impl Window {
         self.edit(json!({"ask":"edit.set","mark_id":self.editor.selected,"mark":changes}))
     }
     fn choose(&mut self, tool: &'static str, tx: &mut Tx) {
+        if !self.finish_text() {
+            return;
+        }
         tx.blur();
         tx.instant();
         let e = &mut self.editor;
@@ -909,7 +1036,7 @@ impl Window {
             _ => "#FF3B30",
         }
         .into();
-        e.width = (e.short_side / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
+        e.width = (e.short_side() / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
         if matches!(tool, "pen" | "marker")
             && let Some(mark) = e.edits.iter().rev().map(|s| &s.mark).chain(e.marks().iter().rev()).find(|m| kind(m) == tool)
         {
@@ -946,14 +1073,47 @@ impl Window {
             )
         }
     }
-    fn copy_words(&mut self) {
-        let words: Vec<_> = self.editor.picked.iter().map(|i| i + 1).collect();
-        if words.is_empty() {
+    fn copy_editor(&mut self) {
+        if !self.finish_text() {
             return;
         }
-        let mut copy = json!({"ask":"text.copy","id":self.editor.id,"reading":self.editor.reading,"words":words});
-        words::private_board(&mut copy);
-        self.run(move || ask(copy), |s, _| s.notice = "Copied".into())
+        self.editor.copied_until = None;
+        let e = &self.editor;
+        if !e.can_copy() {
+            return;
+        }
+        let generation = self.editor_generation();
+        let text = e.tool == "words";
+        let copied = move |s: &mut Window, _: Value| {
+            if s.editor_generation() == generation && (s.editor.tool == "words") == text {
+                s.editor.copied_until = Some(Instant::now() + Duration::from_millis(1400));
+            }
+        };
+        if text {
+            let words: Vec<_> = e.picked.iter().map(|i| i + 1).collect();
+            let mut copy = json!({"ask":"text.copy","id":e.id,"reading":e.reading,"words":words});
+            words::private_board(&mut copy);
+            return self.run(move || ask(copy), copied);
+        }
+        let id = e.id.clone();
+        let latest = e.edits.back().map(|edit| edit.saved.clone());
+        let directory = e.directory;
+        let version = e.image_version.clone();
+        self.run(
+            move || {
+                let (directory, version) = if let Some(ticket) = &latest {
+                    let saved = ticket.get().ok_or("The previous edit could not be saved. Check the picture.")?;
+                    (Some(saved.directory), &saved.image_version)
+                } else {
+                    (directory, &version)
+                };
+                if directory.is_none() || capture_directory(&id) != directory || version.is_empty() {
+                    return Err("This capture changed. Open it again before copying.".into());
+                }
+                ask(json!({"ask":"clipboard.write","paths":[id],"if_unchanged":[version]}))
+            },
+            copied,
+        )
     }
     fn reload_stickers(&mut self) {
         let generation = self.editor_generation();
@@ -995,7 +1155,9 @@ impl Window {
             return;
         }
         tx.blur();
-        if input.key == "out" {
+        if input.key == "text" {
+            self.finish_text();
+        } else if input.key == "out" {
             let (Some(revision), Some(directory)) = (input.revision, input.directory) else {
                 self.fail("Wait for the picture to load, then open Export again.".into());
                 return;
@@ -1003,8 +1165,15 @@ impl Window {
             let id = self.editor.id.clone();
             let format = self.editor.export_format.clone();
             let generation = self.editor_generation();
+            let pending = self.editor.text_save();
             self.run(
                 move || {
+                    let (revision, directory) = if let Some(ticket) = pending {
+                        let saved = ticket.get().ok_or("The text could not be saved. Check the picture.")?;
+                        (saved.revision, saved.directory)
+                    } else {
+                        (revision, directory)
+                    };
                     if capture_directory(&id) != Some(directory) {
                         return Err("This capture changed. Check it and open Export again.".into());
                     }
@@ -1034,6 +1203,9 @@ impl Window {
     }
 
     fn export_field(&mut self, tx: &mut Tx) {
+        if !self.finish_text() {
+            return;
+        }
         self.editor.export_format.clear();
         self.editor.edit_field("out", None, "", tx);
         self.run(
@@ -1135,6 +1307,32 @@ pub fn cancel_number(s: &mut Window, tx: &mut Tx) -> bool {
     true
 }
 
+fn copy_button(e: &Editor, k: Look, width: f32) -> El {
+    let copied = e.copied_until.is_some();
+    let words = e.tool == "words";
+    let label = match (copied, words) {
+        (true, true) => "Copied words",
+        (true, false) => "Copied picture",
+        _ => e.copy_title(),
+    };
+    let mut copy = control(k, "copy", label, |s, _| s.copy_editor())
+        .help(e.palette.help("copy", e.copy_title()))
+        .live_region(rune::LiveRegion::Polite)
+        .disabled(!e.can_copy())
+        .opacity(if e.can_copy() { 1. } else { 0.32 });
+    if !words && width < 760. && (e.before_effects.is_some() || k.scale > 1.1) {
+        let (icon, color) = if copied { (&CHECK, k.focus) } else { (&COPY, k.ink) };
+        copy = copy.size(30., 30.).child(rune::icon(icon, 16.).color(color).a11y_hidden());
+    } else {
+        let text = k.label(if words { "Copy words" } else { "Copy" }, k.ink, 13., 500.).opacity(if copied { 0. } else { 1. }).a11y_hidden();
+        copy = copy.px(12.).fill(k.ink.alpha(0.055)).child(text);
+        if copied {
+            copy = copy.child(row().absolute(0., 0.).w_full().h_full().center().inert().a11y_hidden().child(rune::icon(&CHECK, 16.).color(k.focus)));
+        }
+    }
+    copy
+}
+
 pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let e = &s.editor;
     if e.image.is_none() && (e.poster.is_none() || s.error) {
@@ -1168,7 +1366,12 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         46.
     };
     let h = (height - 52. - toolbar_height - 16. - warning_height).max(100.);
-    let max_zoom = e.max_zoom();
+    let [min_zoom, max_zoom] = e.zoom_range();
+    let zoom = e.view_zoom();
+    let percent = zoom * 100.;
+    let display = if percent < 10. { (percent * 100.).round() / 100. }
+        else if percent < 100.5 { (percent * 10.).round() / 10. }
+        else { percent.round() };
     let mut actions = row()
         .center_y()
         .gap(4.)
@@ -1187,16 +1390,16 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         .child(
             glyph(k, "zoom-out", "Zoom out", &MINUS, |s, _| s.editor.zoom(0.8))
                 .help(e.palette.help("zoom-out", "Zoom out"))
-                .disabled(e.zoom <= 0.1)
-                .opacity(if e.zoom <= 0.1 { 0.32 } else { 1. })
+                .disabled(zoom <= min_zoom)
+                .opacity(if zoom <= min_zoom { 0.32 } else { 1. })
                 .ml(12.),
         )
-        .child(inspector::number(e, k, "view", "Zoom", (e.zoom * 100.).round(), 10., 100. * max_zoom))
+        .child(inspector::number(e, k, "view", "Zoom", display, 100. * min_zoom, 100. * max_zoom))
         .child(
             glyph(k, "zoom-in", "Zoom in", &PLUS, |s, _| s.editor.zoom(1.25))
                 .help(e.palette.help("zoom-in", "Zoom in"))
-                .disabled(e.zoom >= max_zoom)
-                .opacity(if e.zoom >= max_zoom { 0.32 } else { 1. }),
+                .disabled(zoom >= max_zoom)
+                .opacity(if zoom >= max_zoom { 0.32 } else { 1. }),
         )
         .child(
             control(k, "fit", "Fit", |s, _| s.editor.zoom(0.))
@@ -1204,16 +1407,21 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .help(e.palette.help("fit", "Fit picture"))
                 .child(k.label("Fit", k.ink, 13., 500.)),
         )
-        .child(glyph(k, "editor-menu", "Editor menu", &MORE, |s, tx| s.show_menu(Panel::Actions, tx)))
-        .child(button(k, "export", "Export", true, |s, tx| s.export_field(tx)).ml(12.));
+        .child(glyph(k, "editor-menu", "Editor menu", &MORE, |s, tx| s.show_menu(Panel::Actions, tx)));
     if e.before_effects.is_some() {
         actions = actions.child(button(k, "toggle-result", if e.editing_marks() { "Show result" } else { "Edit marks" }, false, |s, tx| {
+            if !s.finish_text() {
+                return;
+            }
             tx.blur();
             let e = &mut s.editor;
             e.editing = !e.editing_marks();
             e.select("");
         }));
     }
+    let actions = actions
+        .child(copy_button(e, k, width).ml(12.))
+        .child(button(k, "export", "Export", true, |s, tx| s.export_field(tx)).help(e.palette.help("export", "Export")));
     let title = row()
         .center_y()
         .gap(10.)

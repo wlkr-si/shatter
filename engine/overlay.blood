@@ -12,8 +12,10 @@ priv struct PickState {
     selection: shatter.Selection
     session: str
     revision: u64
+    draft_only: bool = false
     selection_scale: i64 = 1
     file_scale: i64 = 0
+    file_size: shatter.PickBox = shatter.PickBox {}
     displays: Vec<PickDisplay> = []
     purpose: str = ""
     after_select: str = ""
@@ -30,7 +32,7 @@ priv fn repeat_pick(request: str, state: str) -> bool needs { World } {
     if !visible && !measured { return false }
     let pick = std.json.decode<PickState>(state) ?? return false
     if pick.selection.dragging || pick.selection.mode != "capture" { return false }
-    pick.selection.areas.is_empty() && pick.selection.strokes.is_empty() && pick.selection.draft.kind.is_empty() && pick.selection.tool == "select"
+    pick.selection.areas.is_empty() && pick.selection.strokes.is_empty() && pick.selection.draft.kind.is_empty() && pick.selection.tool == "select" && pick.selection.next_tool.is_empty()
 }
 
 priv fn pick_options() -> str needs { World } {
@@ -159,7 +161,7 @@ priv fn pick_stamp(mut state: PickState, current: str, request: str, token: str)
     let saved = try { write_picture("image.convert", plan, [source_revision(source)])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
     if !shatter.text(saved, "error").is_empty() { return saved }
     state.selection.commit_stroke()
-    state.selection.strokes.push(shatter.PickStroke { kind: "image", x, y, x2: x+w, y2: y+h, path: stamp.clone() })
+    state.selection.append_stroke(shatter.PickStroke { kind: "image", x, y, x2: x+w, y2: y+h, path: stamp.clone() })
     let result = pick_update(mut state, current, request, token, false, false)
     if !shatter.text(result, "error").is_empty() { std.sys.Fs.remove(stamp) ?? () }
     result
@@ -184,7 +186,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
         groups.push(PickGroup { rect: bounds, areas: areas.clone(), out: "$root.png" })
     }
     defer { clear_pick_files(groups) }
-    let plain = areas.len() == 1 && areas[0].shape == "rectangle" && s.marks(bounds, 1) == "[]"
+    let plain = areas.len() == 1 && areas[0].shape == "rectangle" && areas[0].strokes.is_empty()
     let lift = state.front && ((state.options.get("overlay_animation") ?? .Null).as_bool() ?? true) && exit == "return" && plain && (setting_value("toast").as_bool() ?? true) && (setting_value("default_workflow").as_str() ?? "").is_empty() && !ask_capture_goal("{}")
     defer {
         if lift { let _ = shatter.native.call("toast.cancel", shatter.put_text("{}", "lift", state.session)) }
@@ -207,8 +209,9 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
         let group = groups[i]
         let part = parts.at(i) ?? std.json.Value.Null
         let scale = (part.get("scale") ?? .Null).as_i64() ?? 1
-        let marks = if groups.len() == 1 { s.marks(bounds, scale) } else { shatter.area_marks(areas, i, scale) }
-        let target = pick_target(group, last)
+        let frame = group.rect.project(scale, last.canvas, last.file_size)
+        let marks = if groups.len() == 1 { s.marks(frame) } else { shatter.area_marks(areas, i, frame) }
+        let target = pick_target(group, last, frame)
         let kept = keep_pick(group, scale, marks, target, state.front, exit, request, shatter.text(result, "lift"), human)
         if !shatter.text(kept, "error").is_empty() { problem = kept.clone() }
         else { last.sources.push(captured_area(shatter.text(kept, "id"))) }
@@ -327,12 +330,25 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
         if extent.valid() && extent.x < r.x + r.w && r.x < extent.x + extent.w &&
             extent.y < r.y + r.h && r.y < extent.y + extent.h { scale = std.num.max(scale, display.scale) }
     }
-    let marks = state.selection.marks(extent, scale)
+    let marks = state.selection.marks(extent.project(scale, state.selection.bounds, state.file_size))
     let input_event = shatter.text(request, "event") == "overlay.input"
     let native_text = input_event && shatter.text(request, "action") == "type"
+    let track_draft = state.selection.fixed && state.selection.mode == "capture" && state.selection.selected == 0 &&
+        state.selection.areas.is_empty() && (!state.selection.dragging || state.selection.tool != "select") &&
+        state.selection.bar_down.is_none() && shatter.pick_button("left", state.options.get("overlay_buttons") ?? .Null) == "primary"
+    let brief = shatter.text(request,"action") == "move" && shatter.flag(request,"brief")
     let update = "{\"session\":${shatter.quote(state.session)},\"revision\":${state.revision},\"input_event\":$input_event,\"native_text\":$native_text"
+    update.push(",\"draft_only\":${state.draft_only},\"track_draft\":$track_draft,\"brief\":$brief")
     update.push(",\"marks\":$marks,\"pending\":${state.selection.draft.visible()},\"extent\":${std.json.encode(extent)}")
     let value = ""
+    if state.selection.selected > 0 {
+        let guides = state.selection.guides()
+        update.push(",\"guides\":$guides")
+    }
+    if !state.selection.dragging && state.selection.mode == "capture" {
+        let style = state.selection.style()
+        if style != "{}" { update.push(",\"style\":$style") }
+    }
     if copy && state.selection.mode == "capture" {
         if !extent.valid() { return shatter.refuse("not-found", "Select an area first.") }
         value = "${extent.x} ${extent.y} ${extent.w} ${extent.h}"
@@ -359,7 +375,7 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     }
     update.push(",\"selection\":${std.json.encode(state.selection)}}")
     let reply = shatter.native.call("overlay.act", update)
-    if !shatter.text(reply, "error").is_empty() || value.is_empty() { return reply }
+    if value.is_empty() || !shatter.text(reply, "error").is_empty() { return reply }
     let board = std.json.encode(shatter.field(request, "pasteboard"))
     let result = picture("{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(value)},\"pasteboard\":$board}")
     if !shatter.text(result, "error").is_empty() { return result }
@@ -564,7 +580,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             pointing = action == "remove-line"
         }
     }
-    let shape = action == "key" && (!state.selection.fixed || state.selection.more)
+    let shape = action == "key" && (!state.selection.fixed && !state.selection.dragging || state.selection.more)
     let key = shatter.pick_key(std.text.ascii_lower_str(raw), if action == "key" { mods } else { shatter.PickModifiers {} }, shape)
     if marking && action == "key" && state.selection.mode == "capture" && !state.selection.draft.label() {
         let alternate = shatter.pick_alternate(state.options,std.text.ascii_lower_str(raw),mods.shift)
@@ -596,7 +612,32 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
     let copy = false
     let close = false
     let saved = false
-    if action == "key" && (key == "escape" || key == "esc") { return close_pick(token) }
+    if action == "key" && (key == "escape" || key == "esc") {
+        if !state.selection.panel.is_empty() { state.selection.panel = "" }
+        else if state.selection.selected > 0 { state.selection.cancel_adjust() }
+        else { return close_pick(token) }
+        return pick_update(mut state, current, request, token, false, false)
+    }
+    if marking && action == "select" {
+        let n = shatter.field(request, "mark").as_u64() ?? { return shatter.refuse("usage","Give a mark number or zero to deselect.") }
+        let error = state.selection.select_stroke(n)
+        if !error.is_empty() { return shatter.refuse("usage",error) }
+        return pick_update(mut state, current, request, token, false, false)
+    }
+    if action == "key" && (key == "tools" || key == "style" && (raw != "," || !state.selection.draft.label())) && marking && state.selection.mode == "capture" {
+        if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
+        if key == "style" && state.selection.style() == "{}" { return shatter.refuse("usage", "Choose a drawing tool first.") }
+        state.selection.panel = if state.selection.panel == key { "" } else { key.clone() }
+        state.selection.more = false
+        return pick_update(mut state, current, request, token, false, false)
+    }
+    if marking && (action == "style" || action == "key" && (key.starts_with("color-") || key.starts_with("weight-"))) {
+        let color = if action == "style" { shatter.text(request, "color") } else if key.starts_with("color-") { key[6..].clone() } else { "" }
+        let weight = if action == "style" { shatter.text(request, "weight") } else if key.starts_with("weight-") { key[7..].clone() } else { "" }
+        let error = state.selection.set_style(color, weight)
+        if !error.is_empty() { return shatter.refuse("usage",error) }
+        return pick_update(mut state, current, request, token, false, false)
+    }
     if action == "key" && state.selection.draft.label() && !state.selection.dragging {
         if key == "return" || key == "enter" {
             if mods.shift { let _ = state.selection.type_text("\n", .Append) }
@@ -683,16 +724,17 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             state.selection.chosen = ""
             state.selection.levels.clear()
         }
+        let file = state.file_scale > 0
         if human && action == "move" && state.selection.dragging {
             let samples = shatter.field(request, "samples")
             if !samples.is_null() {
                 let path = std.json.decode<Vec<Vec<i64>>>(samples.encode()) ?? []
                 for p in path {
-                    if p.len() == 2 { let _ = state.selection.pointer("move", p[0], p[1], state.snap, mods, state.after_select) }
+                    if p.len() == 2 { let _ = state.selection.pointer("move", p[0], p[1], state.snap, mods, state.after_select, file) }
                 }
             }
         }
-        if state.selection.pointer(action, x, y, state.snap, mods, state.after_select) {
+        if state.selection.pointer(action, x, y, state.snap, mods, state.after_select, file) {
             let reply = finish_pick(state, token, "return", request, human)
             if !shatter.text(reply, "error").is_empty() {
                 let _ = close_pick(token)
@@ -702,6 +744,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         if state.selection.mode == "ruler" && action == "up" { state.selection.set_run(shatter.field(current, "run")) }
         copy = state.selection.mode == "picker" && (action == "pick" || action == "up" && state.front)
     } else if action == "key" && key == "tab" && state.selection.release_gesture(state.after_select) {
+        state.selection.next_tool = ""
         state.selection.release_tab = !state.selection.release_tab
     } else if marking && action == "key" && (key == "tab" || key == "toggle") && state.selection.mode == "capture" {
         let tool = if state.selection.tool == "select" { state.selection.last_tool.clone() } else { "select" }
@@ -723,8 +766,8 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         }
     } else if state.selection.mode != "capture" {
         return shatter.refuse("usage", "Switch back to capture mode to edit the area.")
-    } else if action == "key" && !state.selection.dragging && (key == "delete" || key == "backspace") {
-        return shatter.refuse("usage", "There is no drag to cancel.")
+    } else if action == "key" && !state.selection.dragging && state.selection.selected == 0 && (key == "delete" || key == "backspace") {
+        return shatter.refuse("usage", "Select a mark to remove it or start a drag to cancel it.")
     } else if action == "key" && (key == "geometry" || raw == "cmd+c" && (!state.selection.fixed || state.selection.dragging || mods.shift || !marking)) {
         copy = true
     } else if marking && fit {
@@ -772,7 +815,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         if action == "tool" || !state.selection.press(key, mods) {
             if !marking { return shatter.refuse("usage", "Choose a selection key for this action.") }
             let problem = state.selection.choose(key)
-            if !problem.is_empty() { return shatter.refuse(if key == "undo" { "conflict" } else { "usage" }, problem) }
+            if !problem.is_empty() { return shatter.refuse(if key == "undo" || key == "redo" { "conflict" } else { "usage" }, problem) }
         }
     } else { return shatter.refuse("usage", "Choose an action from shatter describe overlay.") }
     if !state.selection.dragging && state.selection.trimmed.valid() && (state.selection.rect != state.selection.trimmed || !state.selection.fixed) {

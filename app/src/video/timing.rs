@@ -57,7 +57,7 @@ fn submit(s: &mut Window, tx: &mut Tx) {
     if key == Time::Edit {
         let id = format!("m{}", raw.trim_start_matches('m'));
         if !v.marks().iter().any(|m| m["id"] == id) {
-            return v.warn("Enter an edit number from the list.".into());
+            return s.movie_warning("Enter an edit number from the list.".into());
         }
         v.input = None;
         v.selected.clear();
@@ -65,19 +65,19 @@ fn submit(s: &mut Window, tx: &mut Tx) {
         v.message = None;
         return timeline::select(s, &id, tx);
     }
-    let Some(t) = seconds(raw) else { return v.warn("Enter seconds or hours:minutes:seconds.".into()) };
+    let Some(t) = seconds(raw) else { return s.movie_warning("Enter seconds or hours:minutes:seconds.".into()) };
     let original = matches!(key, Time::OriginalStart | Time::OriginalEnd);
     let limit = if original { v.state["duration"].as_f64().unwrap_or_default() } else { v.length };
     let t = if t > 0. && t == (limit * 100.).round() / 100. { limit } else { t };
     if t > limit || (key == Time::Start && t > v.to - v.step + 1e-8) || (key == Time::End && t < v.from + v.step - 1e-8) {
-        return v.warn(format!("Choose a time within {limit:.2} s and keep at least one frame."));
+        return s.movie_warning(format!("Choose a time within {limit:.2} s and keep at least one frame."));
     }
     v.input = None;
     v.message = None;
     tx.focus_when_shown(key.key(), true);
     match key {
         Time::Head => v.seek(t),
-        Time::Start | Time::End => v.set_end(key == Time::Start, t),
+        Time::Start | Time::End => s.change_range(false, |v| v.set_end(key == Time::Start, t)),
         Time::OriginalStart | Time::OriginalEnd => {
             let name = if key == Time::OriginalStart { "from" } else { "to" };
             let id = v.selected.clone();
@@ -175,7 +175,8 @@ impl Movie {
     }
 }
 
-pub(super) fn key(v: &mut Movie, e: &KeyEvent, tx: &mut Tx) -> bool {
+pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(v) = &mut s.movie else { return false };
     match &e.key {
         Key::Escape if v.input.is_some() => {
             if let Some((key, _)) = v.input.take() {
@@ -196,8 +197,8 @@ pub(super) fn key(v: &mut Movie, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Left | Key::Right => {
             let delta = if e.key == Key::Left { -1. } else { 1. };
             match tx.focused() {
-                Some("trim-start") => v.set_end(true, v.from + v.step * delta),
-                Some("trim-end") => v.set_end(false, v.to + v.step * delta),
+                Some("trim-start") => s.change_range(false, |v| v.set_end(true, v.from + v.step * delta)),
+                Some("trim-end") => s.change_range(false, |v| v.set_end(false, v.to + v.step * delta)),
                 Some("player-volume") => v.set_volume(v.volume + delta as f32 * 0.05),
                 _ => return false,
             }
@@ -250,7 +251,7 @@ pub(super) fn track(v: &Movie, k: Look, width: f32) -> El {
     let w = (width - 2. * GRIP).max(1.);
     let left = v.left;
     let span = v.span;
-    let time = move |x: f32| left + span * (x / w).clamp(0., 1.) as f64;
+    let time = move |x: f32| left + span * (x as f64 / w as f64).clamp(0., 1.);
     let x = |t: f64| v.position(t, w).clamp(0., w);
     let a = x(v.from);
     let b = x(v.to);
@@ -293,9 +294,12 @@ pub(super) fn track(v: &Movie, k: Look, width: f32) -> El {
                     tx.instant();
                     if let Some(v) = &mut s.movie {
                         if d.phase == Phase::Down {
-                            d.data = v.at as f32
+                            v.drag_origin = Some(v.at)
                         }
-                        v.seek(if d.cancelled() { d.data as f64 } else { time(d.x) })
+                        v.seek(if d.cancelled() { v.drag_origin.unwrap_or(v.at) } else { time(d.x) });
+                        if d.phase == Phase::Up {
+                            v.drag_origin = None;
+                        }
                     }
                 }),
         );
@@ -305,26 +309,25 @@ pub(super) fn track(v: &Movie, k: Look, width: f32) -> El {
         let max = if start { (v.to - v.step).max(0.) } else { v.length };
         let handle = slider(key, name, value, min, max)
             .help(if start { "Selection start · [" } else { "Selection end · ]" })
-            .on_step(move |s: &mut Window, n, _| {
-                if let Some(v) = &mut s.movie {
-                    v.set_end(start, value + v.step * n as f64)
-                }
-            })
+            .on_step(move |s: &mut Window, n, _| s.change_range(false, |v| v.set_end(start, value + v.step * n as f64)))
             .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
                 tx.instant();
-                if let Some(v) = &mut s.movie {
-                    if !visible {
+                s.change_range(d.phase != Phase::Up, |v| {
+                    if d.phase == Phase::Down {
+                        v.drag_origin = visible.then_some(value)
+                    }
+                    let Some(origin) = v.drag_origin else {
                         if d.phase == Phase::Up && !d.cancelled() {
                             v.seek(if start { v.from } else { v.to - v.step })
                         }
                         return;
+                    };
+                    if d.phase == Phase::Up {
+                        v.drag_origin = None;
                     }
-                    if d.phase == Phase::Down {
-                        d.data = value as f32
-                    }
-                    let t = if d.cancelled() { d.data as f64 } else { (d.data as f64 + span * (d.dx / w) as f64).clamp(left, left + span) };
-                    v.set_end(start, t)
-                }
+                    let t = if d.cancelled() { origin } else { (origin + span * (d.dx as f64 / w as f64)).clamp(left, left + span) };
+                    v.set_end(start, t);
+                })
             })
             .size(GRIP, 56.)
             .absolute(if start { pos } else { pos + GRIP }, 0.)

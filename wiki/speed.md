@@ -519,3 +519,20 @@ Each cell is in milliseconds. The first three time columns show medians. These a
 Use signed release builds in separate development homes. Open the example dashboard with Adjust, drag from (40, 10) to (1160, 735) and choose Pen. Trace zero, one or three 512-point ellipses centered on (600, 353) with radii 402 and 254. Start a stroke at (990, 352). Time each of 120 moves around the ellipse, opening a new local connection for each request. For the last two columns send `brief:true` on `overlay.act` moves. Release and read `overlay.state`.
 
 A separate pass traced a 440-point freehand region, added three long strokes, sent 232 moves in the next stroke and tried Undo and Redo. Both replies led to identical full states at three points during the stroke and at the end. The 1002 × 624 exported PNG also matched byte for byte.
+
+## From preview to a finished 4K picture, 2026-12-29
+
+Signed 0.0.8 and 0.0.9 release bundles on the same M1 Max, offscreen with separate Libraries and a private pasteboard. Times are medians in milliseconds.
+
+| Action | 0.0.8 | 0.0.9 |
+| --- | ---: | ---: |
+| Edit an older capture from its corner preview, 5,000 captures | 552.50 | 149.81 |
+| Open a different ID from a second preview with the editor open | 386.34 | 134.68 |
+| Add five arrows, move one end, undo the move and copy, automatic Save and Copy on | 1880.08 | 1009.92 |
+| Same sequence with both automatic actions off | 1319.89 | 968.15 |
+| Final Copy in the automatic sequence | 198.63 | 7.96 |
+| Separate process reading PNG, TIFF and the file URL after Copy | 160.97 | 167.91 |
+
+For opening, seed 5,000 records with the example dashboard as the latest and copies of the receipt behind it. Time the preview's Edit command through the editor returning the requested ID. Check the ID after each swap. There were three runs on the old build and five on the new one. The direct command `window show editor --id ID` took 117.83 ms on the new build. It avoids building and searching the Library grid.
+
+For editing, use a 3840 × 2160 dashboard with a file-backed region capture. Time each edit and the final copy through the resident socket. Add those times within a run. Drop the first run of each set, leaving three runs in 0.0.8 and four in 0.0.9. A separate process reads all three representations after the reply. This last row includes reader startup and encoding, and is outside the edit total. The PNG, TIFF and saved file matched the export pixel for pixel. Neither trial times live screen acquisition or the next display refresh.

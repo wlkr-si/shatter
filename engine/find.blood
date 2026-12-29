@@ -27,6 +27,8 @@ pub struct Changes {
 
 pub shareable service Search {
     fn update(change: |mut Catalog| -> str) -> str
+    fn remember_render(key: str, receipt: str)
+    fn rendered(key: str) -> str
     fn changed(id: str)
     fn take() -> Changes
     fn generation() -> u64
@@ -42,6 +44,7 @@ priv fn drain_search(move q: std.sync.Channel<str>) { std.sync.Channel.release(m
 
 pub layer ResidentSearch(): Search {
     let files: std.sync.Shared<std.sync.Mutex<Catalog>> = std.sync.Shared.new_mutex<Catalog>(Catalog {})
+    let renders: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex<Map<str, str>>(Map.new())
     let changes: std.sync.Shared<std.sync.Mutex<Changes>> = std.sync.Shared.new_mutex<Changes>(Changes {})
     let progress: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("starting")
     let retries: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -55,6 +58,15 @@ pub layer ResidentSearch(): Search {
     }
     fn update(change: |mut Catalog| -> str) -> str {
         std.sync.Shared.with_mutex<Catalog, str>(files, change)
+    }
+    fn remember_render(key: str, receipt: str) {
+        std.sync.Shared.with_mutex<Map<str, str>, ()>(renders, |mut recent: Map<str, str>| {
+            if recent.len() >= 16 { recent.clear() }
+            recent.insert(key.clone(), receipt.clone())
+        })
+    }
+    fn rendered(key: str) -> str {
+        std.sync.Shared.with_mutex<Map<str, str>, str>(renders, |mut recent: Map<str, str>| { recent.get(key) ?? "" })
     }
     fn changed(id: str) {
         std.sync.Shared.with_mutex<Changes, ()>(changes, |mut c: Changes| {

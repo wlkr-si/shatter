@@ -11,7 +11,7 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let i: u64 = 3
     while i < args.len() {
         let option = args[i]
-        if option == "--lossless" || option == "--two-pass" || option == "--keep-separate" || option == "--random" || option == "--header" || option == "--shadow" || option == "--no-times" {
+        if option == "--lossless" || option == "--two-pass" || option == "--keep-separate" || (args[1] == "frame" && option == "--keep") || option == "--random" || option == "--header" || option == "--shadow" || option == "--no-times" {
             request = shatter.put(request, option_key(option), "true")
             i += 1
             continue
@@ -20,6 +20,11 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let value = args[i + 1]
         match option {
             "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
+            "--if-revision" if args[1] == "frame" => {
+                if !shatter.field(request, "if_revision").is_null() { return usage("Give --if-revision once.") }
+                let revision = std.num.parse_u64(value) ?? { return usage("Give a whole edit revision.") }
+                request = shatter.put(request, "if_revision", "$revision")
+            }
             "--suffix" | "--for" | "--preset" | "--codec" | "--audio" | "--hardware" | "--tone-map" | "--job" => {
                 request = shatter.put_text(request, option_key(option), value)
             }

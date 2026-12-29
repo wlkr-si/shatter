@@ -19,6 +19,11 @@ priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { Wor
         match a {
             "--tree" if !live => { request = shatter.put(request, "tree", "true") }
             "--front" if name == "window.show" || name == "window.permission" => { request = shatter.put(request, "front", "true") }
+            "--id" if name == "window.show" => {
+                i += 1
+                if i == args.len() || !shatter.field(request, "id").is_null() { return usage("Give one capture ID or latest.") }
+                request = shatter.put_text(request, "id", args[i])
+            }
             "--replace" if verb == "shot" => { request = shatter.put(request, "replace", "true") }
             "--do" | "--page" | "--theme" | "--size" | "--scale" | "--pasteboard" | "--out" if !live || (verb == "shot" && a == "--out") => {
                 i += 1

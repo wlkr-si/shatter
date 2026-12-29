@@ -169,6 +169,21 @@ pub fn movie_plan(request: str, ext: str, demuxer: str) -> str {
 }
 
 pub fn frame_request(request: str) -> str {
+    let keep = field(request, "keep")
+    let frame = text(request, "ask") == "video.frame"
+    if !keep.is_null() && (!frame || !keep.is_bool()) { return refuse("usage", "Use --keep with a single video frame.") }
+    let expected = field(request, "if_revision")
+    if !expected.is_null() && (!frame || !capture_reference(text(request, "id")) || expected.as_u64().is_none()) {
+        return refuse("usage", "Give a video ID and a whole edit revision.")
+    }
+    if flag(request, "keep") {
+        if !field(request, "out").is_null() || !field(request, "suffix").is_null() {
+            return refuse("usage", "Choose --keep for the Library or --out for a file.")
+        }
+        if !field(request, "keep_separate").is_null() { return refuse("usage", "Use --keep-separate on a contact sheet.") }
+        if !field(request, "quality").is_null() { return refuse("usage", "Use --quality with a JPEG output file.") }
+        return request.clone()
+    }
     let obj = std.json.object()
     let out = text(request, "out")
     if parse_json(request) is .Object { keys, values } {
@@ -184,7 +199,7 @@ pub fn frame_request(request: str) -> str {
             } else if keys[i] == "keep_separate" {
                 if text(request, "ask") != "video.sheet" || !values[i].is_bool() { return refuse("usage", "Set keep_separate to true or false on a contact sheet.") }
                 if flag(request, "keep_separate") { obj.push("keep_separate", values[i]) }
-            } else if keys[i] != "out" { obj.push(keys[i], values[i]) }
+            } else if keys[i] != "out" && keys[i] != "keep" { obj.push(keys[i], values[i]) }
         }
     }
     if !out.starts_with("/") || out.contains("\0") { return refuse("usage", "Give a new output path.") }

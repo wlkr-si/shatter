@@ -18,6 +18,19 @@ static NSDictionary *Coordinates(NSRect r) {
   return @{@"x": @(r.origin.x), @"y": @(r.origin.y), @"w": @(r.size.width), @"h": @(r.size.height)};
 }
 
+static NSArray *SelectionTargets(NSArray *windows) {
+  if (![windows isKindOfClass:NSArray.class]) return @[];
+  NSMutableArray *targets = [NSMutableArray array];
+  for (NSDictionary *item in windows) {
+    if (![item isKindOfClass:NSDictionary.class]) continue;
+    if (item[@"onscreen"] && ![item[@"onscreen"] isEqual:@YES]) continue;
+    if (item[@"layer"] && (!Coordinate(item[@"layer"]) || !ShatterWindowLevel([item[@"layer"] integerValue]))) continue;
+    if (item[@"alpha"] && (!Coordinate(item[@"alpha"]) || [item[@"alpha"] doubleValue] <= 0)) continue;
+    [targets addObject:item];
+  }
+  return targets;
+}
+
 static NSRect ImagePixels(CGImageRef image) {
   return NSMakeRect(0,0,CGImageGetWidth(image),CGImageGetHeight(image));
 }
@@ -243,8 +256,7 @@ static NSUInteger displayGeneration;
 
 - (NSRect)targetAt:(NSPoint)p control:(BOOL)control {
   for (NSDictionary *item in _targets) {
-    if (![item isKindOfClass:NSDictionary.class] || [item[@"kind"] isEqual:@"control"] != control) continue;
-    if (item[@"onscreen"] && ![item[@"onscreen"] isEqual:@YES]) continue;
+    if ([item[@"kind"] isEqual:@"control"] != control) continue;
     NSRect r = NSIntersectionRect(_bounds, NSIntegralRect(Box(item[@"bounds"] ?: item)));
     if (NSPointInRect(p, r)) return r;
   }
@@ -1795,7 +1807,7 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
     }
     f.displays = displays;
   }
-  f.targets = [input[@"windows"] isKindOfClass:NSArray.class] ? input[@"windows"] : @[];
+  f.targets = SelectionTargets(input[@"windows"]);
   f.source = path;
   f.token = NSUUID.UUID.UUIDString;
   f.purpose = [input[@"purpose"] isKindOfClass:NSString.class] ? input[@"purpose"] : @"";

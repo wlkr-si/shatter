@@ -52,6 +52,7 @@ pub struct Movie {
     drag_origin: Option<f64>,
     selections: timeline::SelectionHistory,
     export: Option<export::Form>,
+    drafts: BTreeMap<&'static str, export::Draft>,
     gif: Gif,
 }
 impl Drop for Movie {
@@ -280,11 +281,13 @@ impl Window {
                     removed: operation == "remove",
                     updating: false,
                     export: None,
+                    drafts: BTreeMap::new(),
                     gif: prior.map_or_else(Gif::default, |v| v.gif),
                 };
                 if let Some(v) = previous.as_mut() {
                     movie.restore_timeline(v, &operation);
                     movie.export = v.export.take().filter(|f| f.saving.is_none());
+                    movie.drafts = std::mem::take(&mut v.drafts);
                 }
                 if rune::is_headless() {
                     let deadline = std::time::Instant::now() + Duration::from_millis(500);
@@ -314,11 +317,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == " " => v.toggle(),
         Key::Left => v.seek(v.at - v.step),
         Key::Right => v.seek(v.at + v.step),
-        Key::Escape if v.export.is_some() => {
-            if let Some(form) = v.export.take() {
-                tx.focus_when_shown(form.op, true);
-            }
-        }
+        Key::Escape if v.export.is_some() => v.close_export(Some(tx)),
         Key::Escape if v.full => {
             v.full = false;
             tx.focus_when_shown("movie-full-size", true);
@@ -339,7 +338,6 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             v.label = None;
             v.drawing = None;
             v.selected.clear();
-            v.export = None;
             tx.focus_when_shown(target, true)
         }
         _ => return false,

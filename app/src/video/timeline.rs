@@ -253,7 +253,7 @@ pub(super) fn select(s: &mut Window, id: &str, tx: &mut Tx) {
     }
     v.selected = id.to_owned();
     v.label = None;
-    v.export = None;
+    v.close_export(None);
     if let Some(m) = v.selected() {
         let time = v.playback(number(m, "from"));
         let end = v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration")));
@@ -279,7 +279,7 @@ fn tools(v: &Movie, k: Look, horizontal: bool) -> El {
                     v.player.pause();
                     v.selected.clear();
                     v.label = None;
-                    v.export = None;
+                    v.close_export(None);
                     v.message = None;
                     v.tool = if active { "" } else { kind };
                     if !active && tx.by_keys() {
@@ -539,9 +539,8 @@ fn title_bar(s: &Window, v: &Movie, k: Look, small: bool) -> El {
             .opacity(if enabled { 1. } else { 0.3 }),
         )
     }
-    for (key, label) in
-        [("frame", if small { "Frame" } else { "Export frame…" }), ("gif", if small { "GIF" } else { "Export GIF…" }), ("trim", "Export")]
-    {
+    bar = bar.child(button(k, "keep-frame", "Keep frame", false, Window::keep_frame));
+    for (key, label) in [("frame", "Export frame…"), ("gif", if small { "GIF…" } else { "Export GIF…" }), ("trim", "Export")] {
         bar = bar.child(button(k, key, label, key == "trim", move |s, tx| s.video_output(key, tx)))
     }
     bar

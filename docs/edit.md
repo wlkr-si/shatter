@@ -188,6 +188,8 @@ Shatter only updates a file whose identity, size, modification time and SHA-256 
 
 ## Videos
 
+`video frame ID --at SECONDS --keep` adds the edited frame as an independent picture and returns its ID and `frame_time`. Its name rounds the time to milliseconds. Add `--if-revision N` to require the same video edit. An output path saves a frame outside the Library. The window keeps the movie, GIF and still export choices separately while the recording stays open.
+
 A video uses the same version, marks, IDs, revision and undo history. Times are seconds in the original video. The start is inclusive and the end exclusive. Visual boundaries and edits to the timeline emit a new frame even when the source holds the same picture across the boundary. A visual mark without times lasts for the whole video. Coordinates refer to the upright original pixels before crop and zoom. A solid redact replaces those pixels before any resampling. Pixelation keeps coarse color information. Use redact for secrets.
 
 ```sh

@@ -162,7 +162,9 @@ impl Window {
                             }
                             tx.unclipped_flights();
                             if s.page == "Library" {
-                                if reveal && !s.library.awaiting_selection() {
+                                if version != s.library.version() && s.library.take_editor_scroll() {
+                                    s.library.restore_scroll(tx);
+                                } else if reveal && !s.library.awaiting_selection() {
                                     tx.scroll_to_instant("captures", 0., 0.);
                                     if let Some(item) = s.library.selected.as_ref() {
                                         tx.focus_when_shown(format!("capture-{}", line::field(item, "id")), false);
@@ -204,6 +206,9 @@ impl Window {
     }
 
     fn show_page(&mut self, page: &'static str) {
+        if self.page == "Editor" && page == "Library" {
+            self.library.return_from_editor();
+        }
         if let Some(watch) = &self.editor_watch {
             let _ = watch.send(None);
         }
@@ -222,7 +227,7 @@ impl Window {
         self.notice.clear();
         self.error = false;
         match page {
-            "Editor" => self.enter_editor(),
+            "Editor" => self.open_editor(),
             "Library" => self.library(),
             "Settings" => self.settings(),
             "Tools" => self.open_tools(),
@@ -270,6 +275,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Escape if tools::close_menu(s, tx) => {}
         Key::Escape if s.page == "Editor" && editor::cancel_number(s, tx) => {}
+        Key::Escape if s.page == "Library" && s.library.suggesting() => return library::key(s, e, tx),
         Key::Escape if !s.notice.is_empty() && !(s.page == "Editor" && s.editor.loading()) => {
             s.notice.clear();
             if s.page == "Library" && s.library.large && !s.error && s.words.is_none() {
@@ -418,6 +424,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         root = root.child(rune::el().key("window-offscreen").absolute(0., 0.).size(0., 0.).a11y_hidden());
     }
     if s.ready() {
+        if s.page == "Editor"
+            && s.movie.is_some()
+            && let Some(item) = &s.library.selected
+        {
+            root = root.child(rune::el().key(format!("editor-movie-{}", line::field(item, "id"))).absolute(0., 0.).size(0., 0.).a11y_hidden());
+        }
         root = root.child(rune::el().key("window-ready").absolute(0., 0.).size(0., 0.).a11y_hidden());
     } else if s.pending == 0 && rune::is_headless() {
         cx.wake_at_unix(cx.unix_ms() + 16);

@@ -187,13 +187,16 @@ priv fn finish_sheet(source: str, out: str, reply: str, client: i32) -> str need
 
 priv fn picture_files(request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let out = shatter.text(request, "out")
-    let dest = check_tool_path(out, false)?
-    if !dest.is_empty() { return dest }
+    let keep = shatter.flag(request, "keep")
     let separate = shatter.flag(request, "keep_separate")
-    if std.sys.Fs.exists(out)? || (separate && std.sys.Fs.exists(shatter.frame_folder(out))?) {
-        return shatter.refuse("conflict", "Choose a new destination.")
+    if !keep {
+        let dest = check_tool_path(out, false)?
+        if !dest.is_empty() { return dest }
+        if std.sys.Fs.exists(out)? || (separate && std.sys.Fs.exists(shatter.frame_folder(out))?) {
+            return shatter.refuse("conflict", "Choose a new destination.")
+        }
     }
-    let name = std.path.file_name(out) ?? ""
+    let name = if keep { "frame.png" } else { std.path.file_name(out) ?? "" }
     let ext = output_extension(name)
     let stem = std.path.with_extension(name, "") ?? ""
     let dry = shatter.flag(request, "dry")
@@ -201,6 +204,10 @@ priv fn picture_files(request: str, client: i32) -> str needs { World } fails { 
     let checked = check_tool_path(path, !dry)?
     if !checked.is_empty() { return checked }
     let item = movie_snapshot(path)?
+    let expected = shatter.field(request, "if_revision")
+    if !expected.is_null() && (item.id.is_empty() || expected.as_u64() != .Some(shatter.field(item.stack, "revision").as_u64() ?? 0)) {
+        return shatter.refuse("conflict", "The video edit changed. Read it again.")
+    }
     if !item.saved.is_empty() && item.path != "${item.dir}/render.mp4" {
         return shatter.refuse("conflict", "The video changed. Try the capture ID again.")
     }
@@ -209,10 +216,22 @@ priv fn picture_files(request: str, client: i32) -> str needs { World } fails { 
     let tiles = shatter.frame_folder(sheet)
     if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
     defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
-    let plan = shatter.object_except(request, { key => key == "keep_separate" || key == "out" })
+    let plan = shatter.object_except(request, { key => key == "keep_separate" || key == "keep" || key == "if_revision" || key == "out" })
     plan.push("out", .Str { value: sheet.clone() })
     let reply = video(plan.finish().encode(), client)
     if !shatter.text(reply, "code").is_empty() { return reply }
+    if keep {
+        if dry { return shatter.put(shatter.without_fields(reply, ["path"]), "keep", "true") }
+        let waiting = shatter.native.call("film.check-client", "{\"client\":$client}")
+        if !shatter.text(waiting, "code").is_empty() { return waiting }
+        if !film_current(item)? { return shatter.refuse("conflict", "The recording changed while keeping the frame. Try again.") }
+        let at = (shatter.field(reply, "times").at(0) ?? .Null).as_f64() ?? 0.0
+        let time = (at * 1000.0).round() / 1000.0
+        let title = "Frame at $time s.png"
+        let record = ingest(sheet, shatter.put_text(r#"{"source":"frame"}"#, "name", title), [item.revision.clone()])
+        if !shatter.text(record, "code").is_empty() { return record }
+        return shatter.put(shatter.put(record, "frame_time", "$at"), "keep", "true")
+    }
     if !separate {
         if !dry {
             let refused = film_publish(item, sheet, out, false, client)?
@@ -269,6 +288,7 @@ priv fn planned_movie(request: str, client: i32) -> Option<str> needs { World } 
     let out = shatter.text(request, "out")
     let reply = "{\"dry\":true,\"changed\":false,\"render_required\":true,\"duration\":$duration}"
     if !out.is_empty() { reply = shatter.put_text(reply, "path", out) }
+    if shatter.flag(request, "keep") { reply = shatter.put(reply, "keep", "true") }
     if shatter.flag(request, "keep_separate") { reply = shatter.put_text(reply, "folder", shatter.frame_folder(out)) }
     .Some(reply)
 }

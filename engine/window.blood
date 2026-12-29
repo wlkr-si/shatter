@@ -37,6 +37,7 @@ priv struct Window {
     app: str
     running: bool = false
     offscreen: bool = false
+    @std.Json(omit_empty: true) id: str = ""
     busy: bool = false
     @std.Json(omit_empty: true) alert: str = ""
     @std.Json(omit_empty: true) alert_id: str = ""
@@ -594,7 +595,13 @@ priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowErro
     let alert_id = if alert.is_empty() { "" } else { serial }
     let ready = s.parts.any({ p => p.key == "window-ready" })
     let offscreen = s.parts.any({ p => p.key == "window-offscreen" })
-    Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id, image: s.image }
+    let id = if s.image is .Some(image) { image.id.clone() } else { "" }
+    if id.is_empty() && s.page == "editor" {
+        for part in s.parts {
+            if part.key.starts_with("editor-movie-") { id = part.key[13..].clone(); break }
+        }
+    }
+    Window { open: true, id, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id, image: s.image }
 }
 
 priv fn page_named(page: str) -> str fails { WindowError } {
@@ -621,8 +628,11 @@ priv fn window_lock() -> std.os.Fd needs { World } fails { std.sys.IoError, Wind
             fail WindowError { code: "timeout", why: "Shatter is still opening or closing its window." }
         }
     }
+    std.sys.Fs.remove(window_target()) ?? ()
     lock
 }
+
+priv fn window_target() -> str needs { std.sys.Env } { "${home()}/run/window-editor" }
 
 priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World } fails { WindowError, std.sys.IoError } {
     let wanted = if page.is_empty() { "" } else { page_named(page)? }
@@ -669,30 +679,33 @@ priv fn show_workflow_prompt(ticket: str) needs { World } {
     }
 }
 
-pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
+priv fn open_capture_editor(id: str, front: bool, dry: bool = false) -> str needs { World } {
     let item = capture(id)
     if !shatter.text(item, "error").is_empty() { return item }
     let key = shatter.text(item, "id")
+    if dry { return "{\"id\":\"$key\",\"page\":\"editor\",\"dry\":true,\"changed\":false,\"offscreen\":${dev() && !front}}" }
     try {
         let lock = window_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
         let old = look_at_window()
-        let now = open_window("library", front, old)?
-        if old.open && old.page == "library" { act(now.door, .Show { page: "library" })? }
-        if (try screen(now.door)?.seek("close-preview")).is_ok() {
-            act(now.door, .Press { target: "close-preview" })?
+        if old.open && old.offscreen != (dev() && !front) {
+            return shatter.refuse("conflict", "Close the current Shatter window before switching between the desktop and offscreen.")
         }
-        let details = "details-$key"
-        if (try screen(now.door)?.seek(details)).is_err() {
-            act(now.door, .Press { target: "search" })?
-            act(now.door, .Key { chord: "cmd+a" })?
-            act(now.door, .Type { text: key.clone() })?
-            let _ = rune(now.door, "wait", shatter.put_text(r#"{"timeout":5}"#, "key", details)) ?? std.json.Value.Null
+        let target = window_target()
+        std.sys.Fs.write_atomic(target, key)?
+        defer { std.sys.Fs.remove(target) ?? () }
+        let now = open_window("editor", front, old)?
+        if old.open && old.page == "editor" && now.id != key {
+            act(now.door, .Show { page: "editor" })?
+            now = look_at_window()
         }
-        act(now.door, .Press { target: details })?
-        act(now.door, .Show { page: "editor" })?
+        if now.page != "editor" || now.id != key {
+            let reason = if now.alert.is_empty() { "The editor did not open this capture." } else { now.alert.clone() }
+            return shatter.refuse("failed", reason)
+        }
         if front { bring_forward(now.door)? }
-        "{\"id\":${shatter.quote(key)},\"page\":\"editor\",\"changed\":true}"
+        now.changed = old.page != now.page || old.id != key || front
+        std.json.encode(now)
     } catch {
         WindowError { why, code } => shatter.refuse(code, why),
         std.sys.IoError { kind, .. } => file_error(kind),
@@ -792,6 +805,13 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
         "window.status" => std.json.encode(look_at_window()),
         "window.show" => {
             if !page.is_empty() { let _ = page_named(page)? }
+            if !shatter.field(request, "id").is_null() {
+                let id = shatter.text(request, "id")
+                if std.text.lower(page) != "editor" || !shatter.capture_reference(id) {
+                    return shatter.refuse("usage", "Use window show editor --id ID or latest.")
+                }
+                return open_capture_editor(id, front, dry)
+            }
             if dry { return shatter.put(unchanged, "offscreen", "${dev() && !front}") }
             let lock = window_lock()?
             defer { std.sys.Fs.close(move lock) ?? () }

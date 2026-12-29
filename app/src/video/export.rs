@@ -3,8 +3,16 @@ use std::time::Instant;
 
 const PURPOSES: [(&str, &str); 4] = [("Default", ""), ("Sharing", "sharing"), ("Editing", "editing"), ("Archiving", "archiving")];
 
+#[derive(Default)]
+pub(super) struct Draft {
+    input: TextEdit,
+    purpose: usize,
+    lossless: bool,
+}
+
+#[derive(Default)]
 pub(super) struct Form {
-    pub(super) op: &'static str,
+    op: &'static str,
     input: TextEdit,
     purpose: usize,
     lossless: bool,
@@ -14,6 +22,16 @@ pub(super) struct Form {
     error: String,
     pub(super) saving: Option<Instant>,
     pub(super) elapsed: u64,
+}
+
+impl Movie {
+    pub(super) fn close_export(&mut self, focus: Option<&mut Tx>) {
+        let Some(Form { op, input, purpose, lossless, .. }) = self.export.take() else { return };
+        self.drafts.insert(op, Draft { input, purpose, lossless });
+        if let Some(tx) = focus {
+            tx.focus_when_shown(op, true);
+        }
+    }
 }
 
 impl Form {
@@ -100,6 +118,32 @@ impl Clip {
 }
 
 impl Window {
+    pub(super) fn keep_frame(&mut self, tx: &mut Tx) {
+        let generation = self.editor_generation();
+        let Some(v) = self.movie.as_mut() else { return };
+        if v.updating || v.export.as_ref().is_some_and(|f| f.saving.is_some()) {
+            return;
+        }
+        v.player.pause();
+        v.message = None;
+        v.updating = true;
+        tx.instant();
+        let request = json!({"ask":"video.frame","id":v.state["id"],"at":v.at,"if_revision":v.revision(),"keep":true});
+        self.request(request, move |s, result| {
+            if s.page != "Editor" || s.editor_generation() != generation {
+                return;
+            }
+            let Some(v) = s.movie.as_mut() else { return };
+            v.updating = false;
+            match result {
+                Ok(reply) => {
+                    s.library.select_import(reply);
+                    s.go("Editor");
+                }
+                Err(reason) => s.movie_warning(reason),
+            }
+        });
+    }
     pub(super) fn video_output(&mut self, op: &'static str, tx: &mut Tx) {
         let Some(v) = &mut self.movie else { return };
         v.player.pause();
@@ -111,18 +155,9 @@ impl Window {
         if v.export.as_ref().is_some_and(|form| form.op == op) {
             return;
         }
-        v.export = Some(Form {
-            op,
-            input: TextEdit::new(""),
-            purpose: 0,
-            lossless: false,
-            adjusting: false,
-            cut: None,
-            detail: None,
-            error: String::new(),
-            saving: None,
-            elapsed: 0,
-        });
+        v.close_export(None);
+        let Draft { input, purpose, lossless } = v.drafts.remove(op).unwrap_or_default();
+        v.export = Some(Form { op, input, purpose, lossless, ..Form::default() });
         tx.instant();
         self.prepare_export()
     }
@@ -406,9 +441,7 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
             .child(button(k, "video-save", "Export", true, Window::save_movie).disabled(!f.ready()).opacity(if f.ready() { 1. } else { 0.5 }))
             .child(button(k, "cancel-video", "Cancel", false, |s, tx| {
                 if let Some(v) = &mut s.movie {
-                    if let Some(form) = v.export.take() {
-                        tx.focus_when_shown(form.op, true);
-                    }
+                    v.close_export(Some(tx));
                     tx.instant()
                 }
             })),

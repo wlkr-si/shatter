@@ -16,9 +16,12 @@ priv fn edit_snapshot(path: str, stack: str, history: bool, original: str = "") 
     (saved, if history { optional_document(stack)? } else { "" }, version)
 }
 
-priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}", client: i32 = -1, strip_metadata: bool = false, motion: bool = false) -> str needs { World } {
+priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}", client: i32 = -1, strip_metadata: bool = false, motion: bool = false, thumbnail: str = "") -> str needs { World } {
     let fields = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"client\":$client,\"strip_metadata\":$strip_metadata"
     if motion { fields.push(",\"motion\":true") }
+    if !thumbnail.is_empty() {
+        fields.push(",\"thumbnail\":{\"out\":${shatter.quote(thumbnail)},\"format\":\"jpeg\",\"max\":400,\"exclusive\":true,\"client\":$client}")
+    }
     if shatter.text(options, "ask") == "history.playback" {
         let size = option_count(options, "max", 1280)
         fields.push(",\"max\":$size")
@@ -168,6 +171,52 @@ priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode, ac
     ""
 }
 
+priv fn render_key(dir: str, version: str) -> str needs { std.sys.Fs } {
+    if version.is_empty() { return "" }
+    let render = reading_identity("$dir/render.png")
+    let stack = reading_identity("$dir/edit-history.json")
+    if render.is_empty() || stack.is_empty() { return "" }
+    "$version:$render:$stack"
+}
+
+priv fn render_receipt(doc: shatter.EditDocument, painted: str) -> str {
+    if !doc.effects.is_empty() || (doc.marks.any { mark => shatter.mark_text(mark, "kind") == "image" }) { return "" }
+    shatter.copy_fields("{}", painted, ["format", "w", "h", "bytes", "lossless", "optimize_png"])
+}
+
+priv fn remember_picture(dir: str, version: str, receipt: str) needs { std.sys.Fs, Search } {
+    if receipt.is_empty() { return }
+    let key = render_key(dir, version)
+    if !key.is_empty() { Search.remember_render(key, receipt) }
+}
+
+priv fn copy_render(item: shatter.Capture, dir: str, request: str, stage: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    for field in ["edit", "append_effects", "max_bytes", "png_colors", "png_level", "png_filter", "jpeg_above_bytes"] {
+        if !shatter.field(request, field).is_null() { return "" }
+    }
+    let version = image_version(dir, item.original)
+    let key = render_key(dir, version)
+    if key.is_empty() { return "" }
+    let receipt = Search.rendered(key)
+    if receipt.is_empty() { return "" }
+    let result = if shatter.text(request, "ask") == "clipboard.render" {
+        let plan = shatter.put_text(shatter.put_text("{}", "path", "$dir/render.png"), "out", stage)
+        plan = shatter.put_text(shatter.copy_fields(plan, request, ["scale"]), "original", item.original)
+        let clean = shatter.native.call("image.fresh-png", shatter.put(plan, "client", "$client"))
+        if shatter.flag(clean, "render") { return "" }
+        clean
+    } else {
+        let optimize = shatter.field(request, "optimize_png").as_bool() ?? (setting_value("optimize_png").as_bool() ?? false)
+        if optimize != shatter.flag(receipt, "optimize_png") { return "" }
+        let _ = std.sys.Fs.copy_file_with("$dir/render.png", stage, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        receipt
+    }
+    if render_key(dir, image_version(dir, item.original)) != key {
+        return shatter.refuse("conflict", "This picture changed. Check it again before exporting.")
+    }
+    result
+}
+
 priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatter.Capture, document: str) -> str needs { World } {
     try {
         let doc = shatter.edit_decode(document)?
@@ -176,10 +225,8 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
         let issue = edit_assets(mut doc, stage, .Save)?
         if !issue.is_empty() { return issue }
         let render = "$stage/initial.png"
-        let painted = edit_render(original, doc, render, "png", 1.0, true)
+        let painted = edit_render(original, doc, render, "png", 1.0, true, "{}", -1, false, false, "$stage/thumb.jpg")
         if !shatter.text(painted, "code").is_empty() { return painted }
-        let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(render)},\"out\":${shatter.quote("$stage/thumb.jpg")},\"max\":400}")
-        if !shatter.text(thumb, "code").is_empty() { return thumb }
         asset_paths(mut doc.marks, stage, dir)
         asset_paths(mut doc.effects, stage, dir)
         shatter.edit_remember(mut history, "apply", std.json.encode(shatter.EditDocument { preserve_alpha: doc.preserve_alpha }))
@@ -188,6 +235,7 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
         std.sys.Fs.write_atomic("$stage/edit-history.json", std.json.encode(history))?
         std.sys.Fs.write_atomic("$stage/edit.json", saved)?
         std.sys.Fs.rename(render, "$stage/render.png")?
+        remember_picture(stage, image_version(stage, original), render_receipt(doc, painted))
         let reply = shatter.put(shatter.put_text("{}", "render", "$dir/render.png"), "edit", saved)
         shatter.filter_advice(shatter.put(reply, "revision", "${history.revision}"), doc, item.w, item.h, [])
     } catch {
@@ -233,7 +281,9 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
         (item.original.ends_with(".gif") || item.original.ends_with(".webp") || item.original.ends_with(".png"))
     let unedited = doc.marks.is_empty() && doc.effects.is_empty() && doc.crop.is_none() && doc.backdrop.is_none() &&
         doc.preserve_alpha.is_none() && doc.outset.is_none()
-    let result = if motion && unedited {
+    let copy = if external && format == "png" { copy_render(item, dir, request, stage, client)? } else { "" }
+    let result = if !copy.is_empty() { copy }
+    else if motion && unedited {
         let paths = "\"path\":${shatter.quote(item.original)},\"out\":${shatter.quote(stage)}"
         let plan = picture_encoding("{$paths,\"quality\":$quality,\"exclusive\":true,\"client\":$client}", request)
         if shatter.text(request, "ask") == "history.playback" { plan = shatter.copy_fields(plan, request, ["max"]) }
@@ -271,7 +321,7 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     shatter.put(shatter.put_text(result, "id", item.id), "changed", "$changed")
 }
 
-priv fn publish_edit(id: str, sources: Vec<SourceRevision>, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str, picture: Option<str> = .None, assets: str = "") -> (str, str) needs { World } fails { std.sys.IoError } {
+priv fn publish_edit(id: str, sources: Vec<SourceRevision>, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str, picture: Option<str> = .None, assets: str = "", receipt: str = "") -> (str, str) needs { World } fails { std.sys.IoError } {
     let dir = "${home()}/captures/$id"
     let records = std.json.encode(history)
     if after.len() > 3_900_000 || records.len() > 8_388_608 { return (shatter.refuse("refused", "Use a smaller edit document."), "") }
@@ -314,7 +364,9 @@ priv fn publish_edit(id: str, sources: Vec<SourceRevision>, saved: str, old_stac
     std.sys.Fs.remove_tree(stage) ?? ()
     Search.changed(id)
     Search.schedule(id)
-    ("", if picture is .Some(original) { image_version(dir, original) } else { "" })
+    let version = if picture is .Some(original) { image_version(dir, original) } else { "" }
+    remember_picture(dir, version, receipt)
+    ("", version)
 }
 
 priv fn filter_word_boxes(page: str, w: u64, h: u64) -> Option<Vec<shatter.PickBox>> {
@@ -484,11 +536,9 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         defer { std.sys.Fs.remove(stage) ?? () }
         let thumb = "$stage.jpg"
         defer { std.sys.Fs.remove(thumb) ?? () }
-        let result = edit_render(item.original, doc, stage, "png", 1.0, false, "{}")
+        let result = edit_render(item.original, doc, stage, "png", 1.0, false, "{}", client, false, false, thumb)
         if !shatter.text(result, "error").is_empty() { return result }
-        let preview = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(stage)},\"out\":${shatter.quote(thumb)},\"max\":400}")
-        if !shatter.text(preview, "error").is_empty() { return preview }
-        let (problem, published) = publish_edit(item.id, sources, saved, old_stack, history, after, stage, thumb, .Some(item.original), assets)?
+        let (problem, published) = publish_edit(item.id, sources, saved, old_stack, history, after, stage, thumb, .Some(item.original), assets, render_receipt(doc, result))?
         if !problem.is_empty() { return problem }
         version = published
         if (action == "undo" || action == "redo") && restores_covers(before, doc) {

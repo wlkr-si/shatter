@@ -6,6 +6,8 @@ Press **Command–Shift–2**, let go of the keys and drag around what you need.
 
 ![Capture preview with its four actions](pictures/toast.png)
 
+For a whole window, press **Command–Shift–2** and move over it. Click once when its outline lights up. This works for a floating app panel too. Move just outside the panel to choose the window behind it. Drag to draw your own area.
+
 Hold **Command** as you release to adjust the selection or mark it up. Press **Return** when it’s ready. To keep selections open by default, set **When I let go** to **Let me adjust it** in Settings.
 
 ### Point something out
@@ -39,6 +41,8 @@ For a long page, choose **Capture Scrolling Area**, select the area, scroll and 
 ## Find and read a capture
 
 Drag a picture or video onto the **Library** to import a copy. Drop a local folder to preview a picture and see how many are new. Use the arrows to browse, then choose **Import** or press **Escape** to cancel. Shatter skips unchanged files you already imported from that folder.
+
+While typing in Search, use **↓** and **↑** to highlight a suggestion, **Return** to apply it or **Escape** to dismiss the list. If an edit takes the selected capture out of your results, it stays in view under **Just edited** until you change your search or filters.
 
 Use the **Library** search to find names, apps, tags, words or codes. Try `tag:work yesterday` or `kind:video last week`. Press **Space** to preview a capture or **Return** to open it. Switch to **List** to choose and resize columns.
 
@@ -125,6 +129,8 @@ The setup, player and export below were checked on generated files and frames. L
 ![Recording setup bar with MP4 selected](pictures/record-setup.png)
 
 Open the recording to play it, trim either end, cut a section or add a zoom or cover over part of the timeline. **Demo** adds a backdrop and can zoom at recorded clicks. **Pull request** prepares a smaller, muted clip. Export an MP4, MOV or GIF.
+
+Pause on the part you want and choose **Keep frame**. Shatter opens the edited frame as a new picture so you can point to a detail or copy it. The recording stays in the Library. Use `shatter video frame latest --at 1.25 --keep` from a command. Use `--out still.png` in place of `--keep` to save a file.
 
 Choose **Sharing** for an H.264 MP4 that plays on most devices, **Editing** for a ProRes MOV, or **Archiving** for a high-quality HEVC MP4. Archiving is still lossy. Keep the original if you need an exact copy. Editing uses ProRes 422 for opaque video and ProRes 4444 for video with transparency.
 
@@ -229,6 +235,8 @@ tools/dev window shot result.png
 tools/dev window close
 tools/dev down
 ```
+
+Use `tools/dev window show editor --id ID --json` to open a particular capture directly. Replace `ID` with a Library ID or `latest`. The reply includes the ID that opened.
 
 Check for `"offscreen":true` in `window show` or `window status`. For a single picture, use `shot result.png --page library` with either build. The installed app's `window show` opens a desktop window. Use `--front` only when you want to bring it forward.
 

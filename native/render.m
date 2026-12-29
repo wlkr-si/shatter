@@ -1581,6 +1581,8 @@ static ShatterOp const Render = ^NSDictionary *(NSDictionary *input, ShatterErro
           if (!next) ShatterFail(failure, @"failed", @"Could not read the animation frame.");
           return next;
         }, error) : ShatterWritePicture(image, input, error);
+    NSDictionary *thumbnail = input[@"thumbnail"];
+    if (reply && thumbnail && !ShatterWritePicture(image, thumbnail, error)) reply = nil;
     if (image) CGImageRelease(image);
     return reply;
   }

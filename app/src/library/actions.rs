@@ -311,6 +311,33 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
     }
     bar
 }
+pub(super) fn complete(s: &mut Window, index: usize, tx: &mut Tx) {
+    let l = &mut s.library;
+    let Some(value) = l.suggestions.get(index) else { return };
+    l.query = TextEdit::new(value);
+    l.active_suggestion = None;
+    l.completing = false;
+    l.submit_query = None;
+    tx.scroll_to_instant("captures", 0., 0.);
+    tx.blur();
+    s.search();
+}
+
+pub(super) fn search_key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let l = &mut s.library;
+    let count = l.suggestions.len();
+    if !l.completing || count == 0 || e.mods.shift || e.mods.cmd || e.mods.alt || e.mods.ctrl {
+        return false;
+    }
+    l.active_suggestion = Some(match e.key {
+        Key::Down => l.active_suggestion.map_or(0, |i| (i + 1) % count),
+        Key::Up => l.active_suggestion.map_or(count - 1, |i| (i + count - 1) % count),
+        _ => return false,
+    });
+    tx.instant();
+    true
+}
+
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.library.join.is_some() {
         return join::key(s, e, tx);
@@ -340,6 +367,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     let l = &mut s.library;
     if e.key == Key::Escape {
         if l.completing {
+            l.active_suggestion = None;
             l.completing = false
         } else if l.choose_columns {
             l.choose_columns = false;
@@ -407,7 +435,11 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter => {
             let index = l.visible[pos.unwrap_or_default()];
             s.show_match(index);
-            tx.focus_when_shown(if s.page == "Editor" { "tab-editor" } else { "close-preview" }, true)
+            if s.page == "Editor" {
+                tx.focus_when_shown("tab-editor", true)
+            } else if s.library.large {
+                tx.focus_when_shown("large-preview", false)
+            }
         }
         Key::Text(t) if t == " " => s.toggle_preview(tx),
         Key::Command('a') => {

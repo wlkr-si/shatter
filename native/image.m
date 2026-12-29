@@ -903,7 +903,8 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   if (!w || !h || w > 131072 || h > 131072 || w * h > 134217728)
     return ShatterFail(error, @"refused", @"Choose an output up to 128 megapixels and 131072 pixels per side.");
-  size_t longest = MAX(w, h), side = longest;
+  size_t longest = MAX(w, h), limit = [options[@"max"] unsignedIntegerValue];
+  size_t side = limit ? MIN(longest, limit) : longest;
   NSString *format = options[@"format"];
   if (ShatterDisplayP3(CGImageGetColorSpace(image)) &&
       ([@[@"png", @"tiff", @"jpeg", @"heic", @"avif"] containsObject:format] || [options[@"lossless"] boolValue])) {
@@ -933,7 +934,7 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
     return WritePixels(image, input, fallback, error);
   }
   if (budget && bytes.length > budget) {
-    NSUInteger minimumSide = [@[@"heic", @"avif"] containsObject:format] ? MIN(longest, 16) : 1;
+    NSUInteger minimumSide = [@[@"heic", @"avif"] containsObject:format] ? MIN(side, 16) : 1;
     double lowest = qualityControl ? 0 : quality;
     bytes = qualityControl ? AtSize(image, side, options, lowest, error) : bytes;
     if (!bytes) return nil;
@@ -1436,7 +1437,9 @@ static NSData *OrientationTag(uint8_t orientation) {
 
 static void AppendChunk(NSMutableData *data, const char *type, NSData *payload) {
   uint32_t length = htonl((uint32_t)payload.length);
-  uint32_t check = htonl((uint32_t)crc32(crc32(0, (const Bytef *)type, 4), payload.bytes, (uInt)payload.length));
+  uLong crc = crc32(0, (const Bytef *)type, 4);
+  if (payload.length) crc = crc32(crc, payload.bytes, (uInt)payload.length);
+  uint32_t check = htonl((uint32_t)crc);
   [data appendBytes:&length length:4];
   [data appendBytes:type length:4];
   [data appendData:payload];
@@ -1510,7 +1513,11 @@ static NSData *StripPNG(NSData *source, NSUInteger orientation, double dpi, Shat
 static ShatterOp const FreshPNG = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSError *problem = nil;
   NSData *source = ShatterReadMedia(InputPath(input), 128, &problem);
-  double dpi = input[@"scale"] ? ClipboardDPI([input[@"scale"] doubleValue], NULL).doubleValue : 0;
+  double scale = [input[@"scale"] doubleValue];
+  CGImageSourceRef original = !scale && input[@"original"] ? ShatterOpenPicture(input[@"original"], NULL, &problem) : NULL;
+  if (!scale && input[@"original"] && !original) return @{@"render": @YES};
+  double dpi = input[@"scale"] ? ClipboardDPI(scale, original).doubleValue : 0;
+  if (original) CFRelease(original);
   NSData *bytes = source ? StripPNG(source, 1, dpi, &problem) : nil;
   if (!bytes) return @{@"render": @YES};
   NSString *out = input[@"out"];

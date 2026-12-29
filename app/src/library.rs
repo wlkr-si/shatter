@@ -43,6 +43,7 @@ struct Item {
     modified: Option<(u64, i64, i64)>,
     directory: Option<u64>,
     edited: bool,
+    from_editor: bool,
     animated: OnceCell<bool>,
     day: String,
     time: String,
@@ -114,7 +115,7 @@ impl Item {
         };
         let modified = preview_stamp(&path);
         let animated = OnceCell::new();
-        Some(Item { id, meta, edited, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
+        Some(Item { id, meta, edited, from_editor: false, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
     }
     fn animated(&self) -> bool {
         !self.edited && self.meta["kind"] != "video" && *self.animated.get_or_init(|| moving(Path::new(field(&self.meta, "original"))))
@@ -240,6 +241,7 @@ pub struct Library {
     choose_columns: bool,
     bar: [f32; 3],
     suggestions: Vec<String>,
+    active_suggestion: Option<usize>,
     completing: bool,
     paused: rune::AnimationControl,
     viewer: Option<viewer::Viewer>,
@@ -249,6 +251,8 @@ pub struct Library {
     shortcuts_active: bool,
     pub(super) query: TextEdit,
     displayed_query: String,
+    returning: String,
+    restore_editor: bool,
     submit_query: Option<String>,
     preview_size: [f32; 2],
     items: Vec<Item>,
@@ -362,7 +366,7 @@ impl Window {
             return;
         }
         self.begin_preview();
-        tx.focus_when_shown("close-preview", true);
+        tx.focus_when_shown("large-preview", false);
     }
     fn set_screen_access(&mut self, (denied, files_only): (bool, bool)) {
         self.library.denied = denied;
@@ -374,7 +378,36 @@ impl Window {
 }
 
 impl Library {
+    pub(super) fn suggesting(&self) -> bool {
+        self.completing && !self.suggestions.is_empty()
+    }
+
+    pub(super) fn select_import(&mut self, item: Value) {
+        self.anchor = field(&item, "id").to_owned();
+        self.select_in_order(vec![self.anchor.clone()]);
+        self.selected = Some(item);
+        self.details = false;
+        self.reveal_import();
+    }
+
+    pub(super) fn return_from_editor(&mut self) {
+        let Some(item) = &self.selected else { return };
+        let id = field(item, "id").to_owned();
+        if !self.picks.contains(&id) {
+            self.anchor = id.clone();
+            self.select_in_order(vec![id.clone()]);
+            self.details = false;
+        }
+        self.restore_editor = true;
+        self.returning = if self.query.text.is_empty() && self.filters.iter().all(String::is_empty) { String::new() } else { id };
+    }
+
+    pub(super) fn take_editor_scroll(&mut self) -> bool {
+        std::mem::take(&mut self.restore_editor)
+    }
+
     fn reveal_import(&mut self) {
+        self.returning.clear();
         self.query = TextEdit::new("");
         self.filters = Default::default();
         self.completing = false;
@@ -412,13 +445,16 @@ impl Library {
     fn filter(&mut self) {
         self.layout_version += 1;
         self.layout.take();
-        self.visible = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| self.filters.iter().enumerate().all(|(i, f)| f.is_empty() || item.values(i).contains(&f.as_str())))
-            .map(|(i, _)| i)
-            .collect();
+        self.visible.clear();
+        for (i, item) in self.items.iter_mut().enumerate() {
+            let matches = self.filters.iter().enumerate().all(|(i, f)| f.is_empty() || item.values(i).contains(&f.as_str()));
+            if item.from_editor || !matches && item.id() == self.returning {
+                item.day = if item.edited { "Just edited" } else { "From editor" }.into();
+                self.visible.insert(0, i);
+            } else if matches {
+                self.visible.push(i);
+            }
+        }
         self.positions.clear();
         self.positions.extend(self.visible.iter().enumerate().map(|(pos, &i)| (self.items[i].id.clone(), pos)));
         self.picks.retain(|id| self.positions.contains_key(id.as_str()));
@@ -546,6 +582,9 @@ impl Library {
         }
     }
     pub fn refresh_render(&mut self, cache: &ImageCache, meta: Value) {
+        if self.selected.as_ref().is_some_and(|v| v["id"] == meta["id"]) {
+            self.selected = Some(meta.clone());
+        }
         let Some(i) = self.items.iter().position(|it| it.meta["id"] == meta["id"]) else { return };
         let item = &self.items[i];
         let path = PathBuf::from(field(&meta, "thumb"));
@@ -560,10 +599,6 @@ impl Library {
         item.edited = true;
         item.modified = Some(modified);
         item.meta = meta;
-        if self.selected.as_ref().is_some_and(|v| v["id"] == item.meta["id"]) {
-            self.selected = Some(item.meta.clone())
-        }
-        self.thumbnail(cache, &self.items[i]).warm()
     }
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let frame = self.join.as_mut().is_some_and(|j| j.poll(tx));
@@ -884,22 +919,17 @@ impl Window {
             |s, result| s.library.shared = line::strings(&result, "ids").map(str::to_owned).collect(),
         )
     }
-    pub fn enter_editor(&mut self) {
-        if self.library.version() == 0 {
-            self.load_entries("Editor");
-        } else {
-            self.open_editor();
-        }
-    }
     pub fn search(&mut self) {
-        self.load_entries("Library");
-    }
-    fn load_entries(&mut self, page: &'static str) {
         let query = self.library.query.text.clone();
+        if query != self.library.displayed_query {
+            self.library.returning.clear();
+        }
+        let returning = self.library.returning.clone();
         let current = self.library.generation.clone();
         let generation = current.fetch_add(1, Ordering::Relaxed) + 1;
         let listing = query.trim().is_empty();
         self.library.suggestions.clear();
+        self.library.active_suggestion = None;
         if !listing && self.library.completing {
             let input = query.clone();
             let token = current.clone();
@@ -950,12 +980,23 @@ impl Window {
                     };
                     drop(answer);
                     entries.extend(batch.into_iter().take_while(|_| generation == current.load(Ordering::Relaxed)).filter_map(|meta| Item::load(&root, meta)));
-                    let Some(next) = next else { return Ok(entries) };
+                    let Some(next) = next else {
+                        if !listing
+                            && !returning.is_empty()
+                            && !entries.iter().any(|item| item.id() == returning)
+                            && let Ok(meta) = ask(json!({"ask":"history.show","id":returning}))
+                            && let Some(mut item) = Item::load(&root, meta)
+                        {
+                            item.from_editor = true;
+                            entries.push(item);
+                        }
+                        return Ok(entries);
+                    };
                     answer = next.join().map_err(|_| "Cannot continue the capture list.")??;
                 })
             },
             move |s, result| {
-                if generation == s.library.generation.load(Ordering::Relaxed) && s.page == page {
+                if generation == s.library.generation.load(Ordering::Relaxed) && s.page == "Library" {
                     let items = match result {
                         Ok(items) => items,
                         Err(why) => return s.fail(why),
@@ -965,9 +1006,6 @@ impl Window {
                         s.load_playback();
                     }
                     s.library.displayed_query = query;
-                    if page == "Editor" {
-                        return s.open_editor();
-                    }
                     if listing && s.library.items.is_empty() {
                         s.dispatch(
                             || ask(json!({"ask":"keys.list"})).is_ok_and(|reply| reply["registered"].as_u64().unwrap_or(0) > 0),
@@ -1985,9 +2023,12 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
                 words::open(s, tx, name.clone(), words::Source::Capture(id.clone()));
             }));
         }
+        let close = glyph(k, "close-preview", "Close preview", &icons::X, |s, tx| s.library.close_preview(tx)).tab_always(true).help_keys(["Esc"]);
         let picture = preview(s, k, it).w_full().min_h(0.).grow(1.);
         let mut page = col()
             .key("large-preview")
+            .focusable(true)
+            .tab_index(-1)
             .min_h(0.)
             .w_full()
             .grow(1.)
@@ -2002,7 +2043,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
                     .center_y()
                     .child(navigation)
                     .child(heading)
-                    .child(actions.child(glyph(k, "close-preview", "Close preview", &icons::X, |s, tx| s.library.close_preview(tx)).help_keys(["Esc"]))),
+                    .child(actions.child(close)),
             )
             .child(picture);
         if current && l.motion.as_ref().is_some_and(|m| m.pending.is_some()) {
@@ -2041,22 +2082,28 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
         }
         return page.child(light::page(k)).child(body.child(actions.child(viewer::button_open(k, false))));
     }
-    let input = k
+    let suggesting = l.suggesting();
+    let mut input = k
         .input(&l.query, 13.)
         .key("search")
         .label("Search captures")
+        .expanded(suggesting)
         .min_w(0.)
         .grow(1.)
         .spellcheck(false)
         .placeholder("Search", k.soft)
         .on_edit(|s: &mut Window| &mut s.library.query)
+        .on_key_preview(actions::search_key)
         .on_input_change(|s: &mut Window, tx| {
             tx.scroll_to_instant("captures", 0., 0.);
-            s.library.completing = true;
+            s.library.completing = !s.library.query.text.trim().is_empty();
             s.library.submit_query = None;
             s.search()
         })
         .on_submit(|s: &mut Window, tx| {
+            if s.library.completing && let Some(i) = s.library.active_suggestion {
+                return actions::complete(s, i, tx);
+            }
             tx.blur();
             s.library.completing = false;
             if s.library.displayed_query != s.library.query.text {
@@ -2065,6 +2112,9 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
                 s.show_match(i)
             }
         });
+    if suggesting && let Some(i) = l.active_suggestion {
+        input = input.active_descendant(format!("complete-{i}"));
+    }
     let search_width = if width < 870. { 158. } else { 224. };
     let mut search = row()
         .key("search-field")
@@ -2187,14 +2237,16 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     if l.list() && l.choose_columns && !l.visible.is_empty() {
         page = page.child(list::menu(l, k));
     }
-    if l.completing && !l.suggestions.is_empty() {
+    if suggesting {
         let mut popup = ui::popup(k, col(), 1., |s, _| s.library.completing = false)
             .key("completions")
+            .role("listbox")
+            .label("Search suggestions")
             .raise()
             .anchored("search-field", rune::Side::Bottom, rune::Align::End, 6.)
             .w(search_width.max(248.));
         for (i, entry) in l.suggestions.iter().enumerate() {
-            let value = entry.clone();
+            let active = l.active_suggestion == Some(i);
             let (kind, text) = entry.split_once(':').unwrap_or(("", entry));
             let category = match kind {
                 "tag" => "Tag",
@@ -2203,21 +2255,18 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
             };
             let text = library_text(text.trim_matches('"'));
             popup = popup.child(
-                ui::control(k, &format!("complete-{i}"), &format!("{text}, {category}"), move |s, tx| {
-                    tx.scroll_to_instant("captures", 0., 0.);
-                    s.library.query = TextEdit::new(&value);
-                    s.library.completing = false;
-                    s.library.submit_query = None;
-                    tx.blur();
-                    s.search()
-                })
-                .w_full()
-                .px(8.)
-                .justify_start()
-                .gap(6.)
-                .help(text.clone())
-                .child(k.label(&text, k.ink, 13., 500.).truncate().min_w(0.).grow(1.))
-                .child(k.label(category, k.soft, 12., 400.)),
+                ui::control(k, &format!("complete-{i}"), &format!("{text}, {category}"), move |s, tx| actions::complete(s, i, tx))
+                    .role("option")
+                    .a11y_selected(active)
+                    .press_on_return()
+                    .fill(k.focus.alpha(if active { 0.13 } else { 0. }))
+                    .w_full()
+                    .px(8.)
+                    .justify_start()
+                    .gap(6.)
+                    .help(text.clone())
+                    .child(k.label(&text, if active { k.focus } else { k.ink }, 13., 500.).truncate().min_w(0.).grow(1.))
+                    .child(k.label(category, k.soft, 12., 400.)),
             );
         }
         page = page.child(popup);
@@ -2249,7 +2298,12 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
                 ui::control(k, &format!("choice-{j}"), &text, move |s, tx| {
                     s.library.filters[i] = option.clone();
                     s.library.menu = None;
-                    s.library.filter();
+                    if s.library.returning.is_empty() {
+                        s.library.filter();
+                    } else {
+                        s.library.returning.clear();
+                        s.search();
+                    }
                     tx.scroll_to_instant("captures", 0., 0.);
                 })
                 .w_full()

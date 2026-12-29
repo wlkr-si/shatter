@@ -233,31 +233,45 @@ void ShatterFinishClipboard(void) {
 
 @interface SHTiffProvider : NSObject <NSPasteboardItemDataProvider>
 - (instancetype)initWithPNG:(NSData *)png limit:(NSUInteger)limit;
+- (void)prepare;
 @end
 
 @implementation SHTiffProvider {
   dispatch_group_t _ready;
+  NSData *_png;
+  NSUInteger _limit;
   NSData *_bytes;
 }
 
 - (instancetype)initWithPNG:(NSData *)png limit:(NSUInteger)limit {
   if (!(self = [super init])) return nil;
-  _ready = dispatch_group_create();
-  atomic_fetch_add(&pendingTiffCount, 1);
-  dispatch_group_async(_ready, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    @autoreleasepool {
-      CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)png, NULL);
-      if (source) {
-        self->_bytes = ClipboardTIFF(source, limit);
-        CFRelease(source);
-      }
-    }
-    atomic_fetch_sub(&pendingTiffCount, 1);
-  });
+  _png = png;
+  _limit = limit;
   return self;
 }
 
+- (void)prepare {
+  @synchronized (self) {
+    if (_ready) return;
+    _ready = dispatch_group_create();
+    NSData *png = _png;
+    _png = nil;
+    atomic_fetch_add(&pendingTiffCount, 1);
+    dispatch_group_async(_ready, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      @autoreleasepool {
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)png, NULL);
+        if (source) {
+          self->_bytes = ClipboardTIFF(source, self->_limit);
+          CFRelease(source);
+        }
+      }
+      atomic_fetch_sub(&pendingTiffCount, 1);
+    });
+  }
+}
+
 - (void)pasteboard:(NSPasteboard *)board item:(NSPasteboardItem *)item provideDataForType:(NSPasteboardType)type {
+  [self prepare];
   if (!dispatch_group_wait(_ready, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) && _bytes)
     [item setData:_bytes forType:type];
 }
@@ -310,7 +324,7 @@ static NSDictionary *PublishClipboard(NSDictionary *plan, NSNumber *initial, Sha
     }
     if (file[@"tiffLimit"]) {
       provider = [[SHTiffProvider alloc] initWithPNG:file[NSPasteboardTypePNG] limit:[file[@"tiffLimit"] unsignedIntegerValue]];
-      if (initial || atomic_load(&pendingTiffCount) > 2 || ![item setDataProvider:provider forTypes:@[NSPasteboardTypeTIFF]]) {
+      if (initial || atomic_load(&pendingTiffCount) >= 2 || ![item setDataProvider:provider forTypes:@[NSPasteboardTypeTIFF]]) {
         [provider pasteboard:board item:item provideDataForType:NSPasteboardTypeTIFF];
         provider = nil;
       }
@@ -338,6 +352,12 @@ static NSDictionary *PublishClipboard(NSDictionary *plan, NSNumber *initial, Sha
     return ShatterFail(error, @"failed", @"Could not mark the predicted link.");
   if (![board writeObjects:items]) return ShatterFail(error, @"busy", @"The clipboard changed. Try copying again.");
   if (provider) {
+    if (plan[@"if_change"]) {
+      __weak SHTiffProvider *current = provider;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        [current prepare];
+      });
+    } else [provider prepare];
     @synchronized (BoardGate()) {
       if (!promisedTiffs) promisedTiffs = [NSHashTable weakObjectsHashTable];
       [promisedTiffs addObject:items.firstObject];

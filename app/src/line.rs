@@ -82,6 +82,21 @@ pub fn development() -> bool {
     !installed || std::env::var_os("SHATTER_DEV").is_some_and(|flag| flag == "1")
 }
 
+pub fn editor_target() -> Option<String> {
+    let path = home().join("run/window-editor");
+    let info = path.symlink_metadata().ok()?;
+    if !info.is_file() || !(20..=32).contains(&info.len()) || std::env::args_os().any(|arg| arg == "--shatter-snapshot") {
+        return None;
+    }
+    let lock = std::fs::File::open(home().join("run/window.lock")).ok()?;
+    if !matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+        return None;
+    }
+    let mut id = String::new();
+    std::fs::File::open(path).ok()?.take(32).read_to_string(&mut id).ok()?;
+    Some(id)
+}
+
 pub fn connect(name: &str) -> std::io::Result<UnixStream> {
     let (home, installed) = HOME.get().expect("Shatter home is set");
     let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
@@ -111,7 +126,7 @@ pub fn ask(mut request: Value) -> Reply<Value> {
         }
     }
     let timeout = Duration::from_secs(match field(&request, "ask") {
-        "render" | "video.edit" | "clipboard.write" | "clipboard.drag" => 150,
+        "render" | "video.edit" | "video.frame" | "clipboard.write" | "clipboard.drag" => 150,
         "text.view" | "text.read" => 60,
         _ => 12,
     });

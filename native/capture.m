@@ -156,11 +156,15 @@ static BOOL RequestsShatter(NSDictionary *input) {
   return [name isEqual:@"shatter"] || [name isEqual:@"si.wlkr.shatter"] || [name isEqual:@"si.wlkr.shatter.window"];
 }
 
+BOOL ShatterWindowLevel(NSInteger level) {
+  return (level >= NSNormalWindowLevel && level < CGWindowLevelForKey(kCGDockWindowLevelKey)) || level == NSStatusWindowLevel;
+}
+
 static BOOL Selectable(SCWindow *window, BOOL shatter) {
   SCRunningApplication *app = window.owningApplication;
-  if (!app || window.windowLayer != 0 || CGRectIsEmpty(window.frame)) return NO;
+  if (!app || !ShatterWindowLevel(window.windowLayer) || CGRectIsEmpty(window.frame)) return NO;
   if (!shatter) return !Ours(app);
-  if (![app.bundleIdentifier isEqual:@"si.wlkr.shatter.window"]) return NO;
+  if (window.windowLayer != NSNormalWindowLevel || ![app.bundleIdentifier isEqual:@"si.wlkr.shatter.window"]) return NO;
   NSURL *helper = [[NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers"] URLByAppendingPathComponent:@"Shatter Window.app"];
   NSRunningApplication *owner = [NSRunningApplication runningApplicationWithProcessIdentifier:app.processID];
   return [owner.bundleURL.URLByResolvingSymlinksInPath.path isEqual:helper.URLByResolvingSymlinksInPath.path];
@@ -168,6 +172,29 @@ static BOOL Selectable(SCWindow *window, BOOL shatter) {
 
 static NSArray *WindowOrder(void) {
   return CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+}
+
+static BOOL VisibleWindow(NSDictionary *entry) {
+  return ShatterWindowLevel([entry[(id)kCGWindowLayer] integerValue]) && [entry[(id)kCGWindowAlpha] doubleValue] > 0;
+}
+
+static NSArray *WindowTargets(void) {
+  NSMutableArray *targets = [NSMutableArray array];
+  NSMutableDictionary *owners = [NSMutableDictionary dictionary];
+  for (NSDictionary *entry in WindowOrder()) {
+    if (!VisibleWindow(entry)) continue;
+    NSNumber *pid = entry[(id)kCGWindowOwnerPID];
+    if (!pid || pid.intValue == getpid()) continue;
+    if (!owners[pid]) {
+      NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
+      owners[pid] = @(app && !ShatterBundle(app.bundleIdentifier));
+    }
+    if (![owners[pid] boolValue]) continue;
+    CGRect r;
+    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)entry[(id)kCGWindowBounds], &r) || CGRectIsEmpty(r)) continue;
+    [targets addObject:@{@"x":@(r.origin.x), @"y":@(r.origin.y), @"w":@(r.size.width), @"h":@(r.size.height)}];
+  }
+  return targets;
 }
 
 static NSDictionary *Windows(BOOL shatter, ShatterError error) {
@@ -182,12 +209,12 @@ static NSDictionary *Windows(BOOL shatter, ShatterError error) {
     NSNumber *number = entry[(__bridge NSString *)kCGWindowNumber];
     SCWindow *window = remaining[number];
     if (window) {
-      [windows addObject:WindowInfo(window)];
+      if (VisibleWindow(entry)) [windows addObject:WindowInfo(window)];
       [remaining removeObjectForKey:number];
     }
   }
   for (SCWindow *window in content.windows) {
-    if (remaining[@(window.windowID)]) [windows addObject:WindowInfo(window)];
+    if (window.windowLayer == NSNormalWindowLevel && remaining[@(window.windowID)]) [windows addObject:WindowInfo(window)];
   }
   return @{@"windows": windows};
 }
@@ -475,7 +502,7 @@ static NSDictionary *Sample(CGImageRef pixels, CGPoint point, CGRect bounds, CGF
 
 static NSDictionary *FrontWindow(CGRect bounds) {
   for (NSDictionary *entry in WindowOrder()) {
-    if ([entry[(__bridge NSString *)kCGWindowLayer] integerValue] != 0) continue;
+    if (!VisibleWindow(entry)) continue;
     CGRect frame;
     if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)entry[(__bridge NSString *)kCGWindowBounds], &frame) ||
         !CGRectIntersectsRect(bounds, frame)) continue;
@@ -587,7 +614,7 @@ static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL s
   return visible;
 }
 
-static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, NSMutableDictionary *meta,
+static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, BOOL freeze, NSMutableDictionary *meta,
                       CGRect bounds, NSTimeInterval deadline, NSUInteger generation, ShatterError error) {
   static NSUInteger preferred;
   static NSTimeInterval expires;
@@ -617,7 +644,8 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
       if (!ShatterCallback(^{ Take(tile, way, cursor, shadow, frame); }))
         [frame end:NULL error:ShatterRefusal(@"failed", @"Could not take the picture.")];
     }
-    if (!tried && meta) [meta addEntriesFromDictionary:FrontWindow(bounds)];
+    if (freeze) meta[@"windows"] = WindowTargets();
+    else if (!tried && meta) [meta addEntriesFromDictionary:FrontWindow(bounds)];
     if (dispatch_group_wait(group, limit)) {
       NSError *timeout = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
       for (ShatterFrame *frame in frames) [frame end:NULL error:timeout];
@@ -767,7 +795,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   }
   BOOL cursor = !color && [(input[@"pointer"] ?: input[@"cursor"]) boolValue];
   BOOL shadow = window && [input[@"shadow"] boolValue];
-  BOOL taken = TakeTiles(tiles, cursor, shadow, color || window || freeze ? nil : meta, bounds, deadline, generation, error);
+  BOOL taken = TakeTiles(tiles, cursor, shadow, freeze, color || window ? nil : meta, bounds, deadline, generation, error);
   if (window) {
     if (!taken && ([(*error).domain isEqual:@"permission"] || [(*error).domain isEqual:@"refused"] || [(*error).domain isEqual:@"conflict"])) return nil;
     if (!WindowExists([meta[@"window"] unsignedIntValue], [meta[@"pid"] intValue])) {
@@ -797,7 +825,8 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   }
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   if (freeze) {
-    return @{@"image":CFBridgingRelease(image), @"scale":@(scale), @"origin_x":@(bounds.origin.x), @"origin_y":@(bounds.origin.y)};
+    return @{@"image":CFBridgingRelease(image), @"scale":@(scale), @"origin_x":@(bounds.origin.x), @"origin_y":@(bounds.origin.y),
+             @"windows":meta[@"windows"] ?: @[]};
   }
   if (input[@"areas"]) {
     NSRect requested = ShatterRect(input[@"rect"]);
@@ -820,18 +849,8 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
 
 NSDictionary *ShatterFreeze(ShatterError error) {
   if ((*error = ShatterLiveRestriction())) return nil;
-  dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC);
-  dispatch_group_t inventory = dispatch_group_create();
-  __block NSArray *targets;
-  dispatch_group_async(inventory, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    NSError *failure = nil;
-    targets = Windows(NO, &failure)[@"windows"];
-  });
   NSMutableDictionary *frame = [Capture(@{@"kind":@"all"}, NO, YES, error) mutableCopy];
   if (!frame) return nil;
-  if (!dispatch_group_wait(inventory, limit)) {
-    frame[@"windows"] = targets ?: @[];
-  }
   CGPoint point = Pointer();
   frame[@"x"] = @(point.x);
   frame[@"y"] = @(point.y);

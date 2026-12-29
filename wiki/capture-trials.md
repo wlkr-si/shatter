@@ -2,6 +2,18 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.9
+
+The selector used to discard every Mac window above the normal window level. To try the fix, put two panels over the dashboard, front to back. Move to a panel, check the outline and click.
+
+```sh
+tools/dev overlay open examples/dashboard.png --windows '[{"x":760,"y":140,"w":440,"h":650,"layer":25},{"x":120,"y":120,"w":640,"h":420,"layer":3},{"x":0,"y":0,"w":1200,"h":800}]' --after-select capture
+tools/dev overlay move 910 320
+tools/dev overlay trace '[[910,320],[911,321],[910,320]]'
+```
+
+The first-use run used a 2000 × 1251 example canvas. The initial highlight picked the frontmost panel over the center. Three AppKit clicks produced 555 × 820, 750 × 460 and 222 × 36 pictures. A click in the gap chose the full background. Dragging across the panel edge produced the requested 360 × 181 area. All five exports matched independent crops pixel for pixel. The native filter received synthetic Mac window records including transparent, desktop, menu bar and overlay surfaces. The app stayed offscreen throughout.
+
 ## What ran in 0.0.8
 
 - Press **A** during a selection drag and release. Draw an arrow, move its end, nudge it and change its weight. Try Undo and Redo. Use the Mark up menu to add different tools on the same selection. Confirm, open the picture and inspect the saved layers. See [pen timing](speed.md#drawing-over-a-selection-2026-12-29).

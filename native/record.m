@@ -1021,7 +1021,7 @@ static ShatterRecording *current;
       NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
       _front = 0;
       for (NSDictionary *item in windows) {
-        if ([item[(id)kCGWindowLayer] intValue] || [item[(id)kCGWindowOwnerPID] intValue] == getpid()) continue;
+        if (!ShatterWindowLevel([item[(id)kCGWindowLayer] integerValue]) || [item[(id)kCGWindowOwnerPID] intValue] == getpid()) continue;
         CGWindowID wid = [item[(id)kCGWindowNumber] unsignedIntValue];
         NSString *owner = item[(id)kCGWindowOwnerName];
         if (!_front && owner.length) {

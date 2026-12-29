@@ -595,10 +595,8 @@ impl Editor {
     }
 
     fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>), tile: Option<&Value>, directory: Option<u64>) {
-        if let Some(meta) = tile {
-            self.name = caption(library::name(meta));
-        } else if reply["edited"] == true {
-            self.name = "Picture".into();
+        if self.name.is_empty() {
+            self.name = tile.map_or_else(|| "Picture".into(), |meta| caption(library::name(meta)));
         }
         self.number = None;
         self.font = None;
@@ -671,8 +669,8 @@ impl Window {
     pub fn open_editor(&mut self) {
         let generation = self.editor_generation();
         let active = self.editor_generation.clone();
-        let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
-        if let Some(meta) = self.library.picture() {
+        let id = line::editor_target().unwrap_or_else(|| self.library.picture().map_or("latest", |v| field(v, "id")).to_owned());
+        if let Some(meta) = self.library.picture().filter(|v| field(v, "id") == id) {
             self.editor.name = caption(library::name(meta));
             self.editor.poster_size = [n(meta, "w").max(1.), n(meta, "h").max(1.)];
             self.editor.poster = self.cache.as_ref().and_then(|cache| self.library.poster(cache));

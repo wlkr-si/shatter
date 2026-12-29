@@ -11,15 +11,20 @@ opt.dev := -O0
 opt.probe := -O1
 opt.asan := -O1 -fsanitize=address -fno-omit-frame-pointer -g
 flags += $(opt.$(mode))
-link := -lz $(addprefix -framework ,$(frameworks))
+icons := build/native/icons
+link := -lz -Wl,-sectcreate,__TEXT,__icons,$(icons) $(addprefix -framework ,$(frameworks))
 
 .PHONY: $(dir)/ShatterNative.dylib
-$(dir)/ShatterNative.dylib: $(objects) build/Shatter
+$(dir)/ShatterNative.dylib: $(objects) build/Shatter $(icons)
 	uuid=$$(xcrun dwarfdump --uuid build/Shatter | awk 'NR == 1 {print $$2}'); test -n "$$uuid" && \
 	clang $(flags) -dynamiclib $(strip.$(mode)) -Wl,-install_name,@executable_path/../Frameworks/ShatterNative.dylib,-dead_strip \
 	  -Wl,-alias,_ShatterNative_v1,_ShatterNative_v1_$$uuid,-exported_symbol,_ShatterNative_v1_$$uuid -o $@ $(objects) $(link)
 
-$(dir)/probe: $(dir)/native/probe.c.o $(objects)
+$(icons): $(wildcard app/icons/color/*.svg app/icons/solid/*.svg)
+	@mkdir -p $(@D)
+	awk 'FNR == 1 {printf "\f%s\n", FILENAME} 1' $^ > $@
+
+$(dir)/probe: $(dir)/native/probe.c.o $(objects) | $(icons)
 	clang $(flags) -o $@ $^ $(link)
 
 $(dir)/%.o: % native/Makefile

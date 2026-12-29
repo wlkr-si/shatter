@@ -13,7 +13,7 @@ hotkeys, menu bar, overlay, pins ────────┘                    
 | `native/` | `shatter.native` | `bridge.blood` and one Objective-C file for each Apple area |
 | `engine/` | `shatter.engine` | Files, history, state and answers to requests |
 | `cli/` | `shatter.cli` | `cli/main.blood` is the one executable: command, resident, MCP server, login setup |
-| `app/` | Rust, Rune | The window: library, editor, settings, workflows, uploaders and tools. Its own process, built as `Contents/Helpers/Shatter Window.app`. `app/icons` holds an SVG for each icon in full `color`, `solid` for active tools and `line` for small commands. `app/src/icons.rs` embeds the ones the window uses |
+| `app/` | Rust, Rune | The window: library, editor, settings, workflows, uploaders and tools. Its own process, built as `Contents/Helpers/Shatter Window.app`. `app/icons` holds an SVG for each icon in full `color`, `solid` for active tools and `line` for small commands. `app/src/icons.rs` embeds the ones the window uses. `native/Makefile` puts the `color` and `solid` ones in the native library, where `SHIcon` draws them for the Mac panels |
 
 ## One executable, two ways to run
 

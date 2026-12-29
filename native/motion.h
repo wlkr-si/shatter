@@ -12,6 +12,8 @@ typedef NS_ENUM(NSInteger, SHPose) {
 BOOL SHReduceMotion(void);
 BOOL SHSolid(void);
 BOOL SHContrast(void);
+NSImage *SHIcon(NSString *name, CGFloat size, BOOL solid);
+NSImage *SHSymbol(NSString *name, CGFloat points, NSColor *color);
 void SHAnimate(NSView *view, SHPose from, SHPose to);
 void SHFade(NSView *view, CGFloat from, CGFloat to);
 void SHDismiss(NSPanel *panel);

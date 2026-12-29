@@ -122,7 +122,7 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
 
 @implementation ShatterRecordBar
 - (NSButton *)button:(NSString *)key label:(NSString *)label symbol:(NSString *)symbol x:(CGFloat)x {
-  NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
+  NSImage *image = SHIcon(symbol,18,NO) ?: [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
   NSButton *button = [[SHPlateButton alloc] initWithFrame:NSMakeRect(x,6,32,32)];
   button.image = image;
   button.imagePosition = NSImageOnly;
@@ -156,12 +156,12 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
   self.accessibilityRole = NSAccessibilityGroupRole;
   self.accessibilityLabel = @"Recording controls";
   [self addSubview:_time];
-  _pauseButton = [self button:@"record.pause" label:@"Pause" symbol:@"pause.fill" x:122];
+  _pauseButton = [self button:@"record.pause" label:@"Pause" symbol:@"pause" x:122];
   _pauseButton.enabled = NO;
-  _restartButton = [self button:@"record.restart" label:@"Restart Recording" symbol:@"arrow.counterclockwise" x:49];
+  _restartButton = [self button:@"record.restart" label:@"Restart Recording" symbol:@"restart" x:49];
   _discardButton = [self button:@"record.discard" label:@"Move to Trash" symbol:@"trash" x:84];
   _restartButton.hidden = _discardButton.hidden = YES;
-  _stopButton = [self button:@"record.stop" label:@"Stop" symbol:@"stop.fill" x:160];
+  _stopButton = [self button:@"record.stop" label:@"Stop" symbol:@"stop" x:160];
   return self;
 }
 
@@ -217,14 +217,14 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
   NSString *seconds = [NSString stringWithFormat:@"%@ s",options[@"countdown"]];
   NSString *fps = [NSString stringWithFormat:@"%@ fps",options[@"gif_fps"] ?: options[@"fps"]];
   NSArray *buttons = @[
-    @[@"area",@"Choose area",options[@"w"] ? @"crop" : @"display",area,@YES,@(!_audio)],
-    @[@"system_audio",@"System sound",sound ? @"speaker.wave.2.fill" : @"speaker.slash",_labels ? @"Sound" : @"",@(sound),@(!gif)],
-    @[@"microphone",@"Microphone",mic ? @"mic.fill" : @"mic.slash",_labels ? @"Mic" : @"",@(mic),@(!gif)],
+    @[@"area",@"Choose area",options[@"w"] ? @"area" : options[@"window"] ? @"window" : @"screen",area,@YES,@(!_audio)],
+    @[@"system_audio",@"System sound",sound ? @"sound" : @"sound-off",_labels ? @"Sound" : @"",@(sound),@(!gif)],
+    @[@"microphone",@"Microphone",mic ? @"mic" : @"mic-off",_labels ? @"Mic" : @"",@(mic),@(!gif)],
     @[@"countdown",@"Countdown",@"timer",seconds,@YES,@YES],
     @[@"fps",@"Frame rate",@"",fps,@YES,@(!_audio)],
     @[@"format",@"Format",@"",[options[@"format"] uppercaseString],@YES,@YES],
-    @[@"highlight",@"Highlight pointer",highlight ? @"cursorarrow.rays" : @"cursorarrow",_labels ? @"Highlight" : @"",@(highlight),@(!_audio)],
-    @[@"start",@"Record",@"record.circle.fill",@"Record",@YES,@YES],
+    @[@"highlight",@"Highlight pointer",highlight ? @"highlight" : @"cursor",_labels ? @"Highlight" : @"",@(highlight),@(!_audio)],
+    @[@"start",@"Record",@"record",@"Record",@YES,@YES],
     @[@"cancel",@"Cancel",@"xmark",@"",@NO,@YES]
   ];
   CGFloat x = 8;
@@ -316,7 +316,7 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
   if (_paused == paused) return;
   _paused = paused;
   NSString *label = paused ? @"Resume" : @"Pause";
-  _pauseButton.image = [NSImage imageWithSystemSymbolName:paused ? @"play.fill" : @"pause.fill" accessibilityDescription:label];
+  _pauseButton.image = SHIcon(paused ? @"play" : @"pause",18,NO);
   _pauseButton.identifier = paused ? @"record.resume" : @"record.pause";
   _pauseButton.accessibilityIdentifier = _pauseButton.identifier;
   _pauseButton.accessibilityLabel = label;

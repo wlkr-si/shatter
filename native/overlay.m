@@ -346,49 +346,49 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   if (dock || (follow && NSIsEmptyRect(r))) r = screen;
   if (NSIsEmptyRect(r)) return @[];
   NSArray *tools = @[
-    @[@"select",@"Select",@"cursorarrow",@"V"], @[@"arrow",@"Arrow",@"arrow.up.right",@"A"],
-    @[@"box",@"Rectangle",@"rectangle",@"R"], @[@"text",@"Text",@"textformat",@"T"],
-    @[@"highlight",@"Highlighter",@"highlighter",@"M"], @[@"pixelate",@"Pixelate",@"square.grid.3x3.fill",@"I"],
-    @[@"cover",@"Redact",@"rectangle.fill",@"X"], @[@"undo",@"Undo",@"arrow.uturn.backward",@"⌘Z"],
-    @[@"copy",@"Copy",@"document.on.document",@"⌘C"], @[@"save",@"Save",@"arrow.down.to.line",@"⌘S"],
-    @[@"pin",@"Pin",@"pin",@"N"], @[@"share",@"Share",@"square.and.arrow.up",@"U"],
-    @[@"edit",@"Edit",@"pencil",@"E"],
+    @[@"select",@"Select",@"select",@"V"], @[@"arrow",@"Arrow",@"arrow",@"A"],
+    @[@"box",@"Rectangle",@"rect",@"R"], @[@"text",@"Text",@"text",@"T"],
+    @[@"highlight",@"Highlighter",@"marker",@"M"], @[@"pixelate",@"Pixelate",@"pixelate",@"I"],
+    @[@"cover",@"Redact",@"redact",@"X"], @[@"undo",@"Undo",@"undo",@"⌘Z"],
+    @[@"copy",@"Copy",@"copy",@"⌘C"], @[@"save",@"Save",@"save",@"⌘S"],
+    @[@"pin",@"Pin",@"pin",@"N"], @[@"share",@"Share",@"share",@"U"],
+    @[@"edit",@"Edit",@"edit",@"E"],
     @[@"more",@"Selection options",@"ellipsis",@"."]
   ];
-  if (dock) tools = @[@[@"capture",@"Capture",@"viewfinder",@"V"],
-    @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"eyedropper",@"⇧I"]];
+  if (dock) tools = @[@[@"capture",@"Capture",@"capture",@"V"],
+    @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"picker",@"⇧I"]];
   BOOL more = [s[@"more"] boolValue] && !measuring && !picking;
   if (dock && !measuring && !picking) {
-    tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"R"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
-      @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
-      @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"eyedropper",@"⇧I"],
+    tools = @[@[@"rectangle",@"Rectangle",@"area",@"R"], @[@"ellipse",@"Ellipse",@"area-ellipse",@"O"],
+      @[@"freehand",@"Freehand",@"area-freehand",@"F"], @[@"saved",@"Use saved size",@"size-saved",@"Y"],
+      @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"picker",@"⇧I"],
       @[@"more",@"Selection options",@"ellipsis",@"."]];
   }
   if (more) {
-    tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"R"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
-      @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"add",@"Add area",@"plus.square",@"+"],
-      @[@"remove-area",@"Remove area",@"minus.square",@"-"], @[@"joined",@"Join areas",@"square.on.square",@"J"],
-      @[@"separate",@"Separate captures",@"rectangle.split.2x1",@"K"],
-      @[@"crosshair",@"Extend crosshair",@"scope",@"C"], @[@"loupe",@"Loupe",@"magnifyingglass",@"/"],
-      @[@"geometry",@"Copy coordinates",@"number",@"⇧⌘C"], @[@"fit-content",@"Fit to content",@"rectangle.inset.filled",@"Q"],
-      @[@"toolbar",@"Toolbar size",@"textformat.size",@"`"],
-      @[@"aspect",@"Lock aspect ratio",@"aspectratio",@"⇧A"], @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"lock.open",@"]"],
-      @[@"save-size",@"Save size",@"bookmark",@"G"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
-      @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"eyedropper",@"⇧I"]];
+    tools = @[@[@"rectangle",@"Rectangle",@"area",@"R"], @[@"ellipse",@"Ellipse",@"area-ellipse",@"O"],
+      @[@"freehand",@"Freehand",@"area-freehand",@"F"], @[@"add",@"Add area",@"area-add",@"+"],
+      @[@"remove-area",@"Remove area",@"area-remove",@"-"], @[@"joined",@"Join areas",@"area-join",@"J"],
+      @[@"separate",@"Separate captures",@"area-separate",@"K"],
+      @[@"crosshair",@"Extend crosshair",@"crosshair",@"C"], @[@"loupe",@"Loupe",@"magnify",@"/"],
+      @[@"geometry",@"Copy coordinates",@"coordinates",@"⇧⌘C"], @[@"fit-content",@"Fit to content",@"fit-content",@"Q"],
+      @[@"toolbar",@"Toolbar size",@"toolbar-size",@"`"],
+      @[@"aspect",@"Lock aspect ratio",@"aspect",@"⇧A"], @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"unlock",@"]"],
+      @[@"save-size",@"Save size",@"size-save",@"G"], @[@"saved",@"Use saved size",@"size-saved",@"Y"],
+      @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"picker",@"⇧I"]];
     tools = [tools arrayByAddingObject:@[@"more",@"Back",@"chevron.left",@"."]];
   }
   if (picking) tools = [tools arrayByAddingObjectsFromArray:@[
     @[@"hex",@"HEX",@"",@"1"], @[@"rgb",@"RGB",@"",@"2"],
     @[@"hsl",@"HSL",@"",@"3"], @[@"oklch",@"OKLCH",@"",@"4"],
     @[@"hsv",@"HSV",@"",@""], @[@"cmyk",@"CMYK",@"",@""],
-    @[@"decimal",@"Decimal",@"number",@""], @[@"alpha",@"Alpha",@"circle.lefthalf.filled",@""],
-    @[@"template",@"Custom format",@"curlybraces",@""], @[@"sliders",@"Color sliders",@"slider.horizontal.3",@""],
-    @[@"loupe",@"Loupe",@"magnifyingglass",@"/"],
-    @[@"palette",@"Standard colors",@"paintpalette",@"5"],
-    @[@"copy",@"Copy color",@"document.on.document",@"⌘C"]]];
+    @[@"decimal",@"Decimal",@"number",@""], @[@"alpha",@"Alpha",@"alpha",@""],
+    @[@"template",@"Custom format",@"template",@""], @[@"sliders",@"Color sliders",@"sliders",@""],
+    @[@"loupe",@"Loupe",@"magnify",@"/"],
+    @[@"palette",@"Standard colors",@"palette",@"5"],
+    @[@"copy",@"Copy color",@"copy",@"⌘C"]]];
   if (actionOnly) {
-    tools = [f.purpose isEqual:@"record"] ? @[@[@"return",@"Start recording",@"record.circle",@"↩"]] :
-      @[@[@"return",@"Copy text",@"document.on.document",@"↩"]];
+    tools = [f.purpose isEqual:@"record"] ? @[@[@"return",@"Start recording",@"record",@"↩"]] :
+      @[@[@"return",@"Copy text",@"copy",@"↩"]];
   }
   NSArray *order = f.options[@"overlay_order"];
   if (order.count) {
@@ -536,11 +536,10 @@ static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent, NSRect screen,
       [label drawAtPoint:NSMakePoint(round(NSMidX(r)-size.width/2),round(NSMidY(r)-size.height/2)) withAttributes:style];
       continue;
     }
-    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:round(NSHeight(r)*.48) weight:NSFontWeightMedium];
-    config = [config configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[color]]];
-    NSImage *icon = [[NSImage imageWithSystemSymbolName:b[@"symbol"] accessibilityDescription:b[@"label"]] imageWithSymbolConfiguration:config];
+    BOOL filled = enabled && (active || pressed);
+    NSImage *icon = SHIcon(b[@"symbol"],round(NSHeight(r)*.62),filled) ?: SHSymbol(b[@"symbol"],round(NSHeight(r)*.48),color);
     NSRect dest = NSMakeRect(round(NSMidX(r)-icon.size.width/2),round(NSMidY(r)-icon.size.height/2),icon.size.width,icon.size.height);
-    [icon drawInRect:dest fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    [icon drawInRect:dest fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:enabled ? 1 : .35 respectFlipped:YES hints:nil];
   }
   if (named) DrawName(named,bar,screen,avoid,below);
 }

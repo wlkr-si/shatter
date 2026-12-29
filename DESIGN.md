@@ -78,7 +78,7 @@ Translate wlkr/ui buttons, inputs, switches and segmented choices into Rune with
 
 ### Icons
 
-Give a full color icon to anything a person picks: a tool in the picture or video editor, a shape, a layer, a page in Tools, a choice in the Capture menu, or a folder or picture in remote storage. Color a warning too. Keep the tabs as words. Draw small commands such as undo, zoom, move, show and remove as one-color lines in the text color, so they stay quieter than the tools beside them.
+Give a full color icon to anything a person picks: a tool in the picture or video editor, a shape, a layer, a page in Tools, a choice in the Capture menu, a folder or picture in remote storage, or a button on the selection, preview, pins and recording control. Color a warning too. Keep the tabs as words. In the window, draw small commands such as undo, zoom, move, show and remove as one-color lines in the text color, so they stay quieter than the tools beside them. On the Mac panels, only Close, Back and the options button stay SF Symbols in one color.
 
 Choose the color by the job, so tools that do similar work look related.
 
@@ -95,8 +95,8 @@ Choose the color by the job, so tools that do similar work look related.
 - Use flat shapes with crisp corners on a 24-unit grid. Keep lines at least 2.4 units wide, or 1.7 inside a shape, so they hold at 16 points.
 - Keep pale and ink inside a colored shape so every outer edge reads on both themes. Only the Mac pointer is drawn in them alone.
 - Put the shard from the app icon where it marks what a capture keeps.
-- Show something switched off in slate with a red slash.
-- Switch an active tool to its solid form in the accent. Use the solid form on any accent fill, never the color one.
+- Show sound, a microphone or a layer that is switched off in slate with a red slash. The pointer loses its amber ring instead, because it still shows in the recording.
+- Switch an active tool to its solid form in the accent. Use the solid form on any accent fill, never the color one. Fade a disabled icon to about a third.
 - Show icons at 18 points in tool rails and lists of tools, and at 16 in menus, rows, layers and compact rails.
 - Draw each icon from a Lucide shape or from scratch. Never trace or adapt one from another app.
 
@@ -119,7 +119,7 @@ The selection, its buttons, the preview, pins and the recording control are draw
 | --- | --- |
 | Accent | `#33F282`, the dark theme's focus ring |
 | Plate | White 0.035 at 96%, 6 px corners, solid with Reduce Transparency or Increase Contrast |
-| Buttons on a plate | 29 by 29, symbols at 14 pt medium, 4 px corners when active |
+| Buttons on a plate | 29 by 29, icons at 18 pt, 4 px corners when active |
 | Preview | 8 px corners, a 4 px edge around the picture and four 32 by 28 buttons on hover |
 | Recording control | 200 by 44, 6 px corners, time at 14 pt medium |
 

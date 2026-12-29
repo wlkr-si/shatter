@@ -132,8 +132,8 @@ void SHDrawPin(NSImage *image, NSRect bounds) {
 
 static NSArray *PinActions(NSSize size, BOOL collapsed) {
   if (MIN(size.width,size.height) < 42 || MAX(size.width,size.height) < 72) return @[];
-  NSArray *actions = @[@[@"copy",@"Copy",@"doc.on.doc"],
-    collapsed ? @[@"expand",@"Expand",@"arrow.up.left.and.arrow.down.right"] : @[@"collapse",@"Collapse",@"arrow.down.right.and.arrow.up.left"],
+  NSArray *actions = @[@[@"copy",@"Copy",@"copy"],
+    collapsed ? @[@"expand",@"Expand",@"expand"] : @[@"collapse",@"Collapse",@"collapse"],
     @[@"close",@"Close",@"xmark"]];
   return (size.width < 72 ? size.height : size.width) < 100 ? @[actions[0],actions[2]] : actions;
 }
@@ -157,14 +157,9 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
   [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(plate,.5,.5) xRadius:6 yRadius:6] stroke];
   for (NSUInteger i=0; i<actions.count; i++) {
     NSArray *item = actions[i];
-    NSImage *symbol = [NSImage imageWithSystemSymbolName:item[2] accessibilityDescription:item[1]];
-    NSImage *icon = [symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
-    if (!icon || NSIsEmptyRect((NSRect){NSZeroPoint,icon.size})) continue;
-    CGFloat scale = 16 / MAX(icon.size.width,icon.size.height);
-    NSSize fit = NSMakeSize(icon.size.width*scale,icon.size.height*scale);
+    NSImage *icon = SHIcon(item[2],18,NO) ?: SHSymbol(item[2],14,NSColor.whiteColor);
     NSRect cell = PinControl(plate,i);
-    NSRect rect = NSMakeRect(round(NSMidX(cell)-fit.width/2),round(NSMidY(cell)-fit.height/2),fit.width,fit.height);
-    [icon drawInRect:rect];
+    [icon drawInRect:NSMakeRect(round(NSMidX(cell)-icon.size.width/2),round(NSMidY(cell)-icon.size.height/2),icon.size.width,icon.size.height)];
   }
 }
 

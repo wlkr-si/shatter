@@ -480,8 +480,8 @@ static ShatterOp const TrayShot = ^NSDictionary *(NSDictionary *input, ShatterEr
 };
 
 static NSArray<NSDictionary *> *ToastButtons(void) {
-  return @[@{@"key":@"edit",@"title":@"Edit",@"symbol":@"pencil"},
-           @{@"key":@"copy",@"title":@"Copy",@"symbol":@"document.on.document"},
+  return @[@{@"key":@"edit",@"title":@"Edit",@"symbol":@"edit"},
+           @{@"key":@"copy",@"title":@"Copy",@"symbol":@"copy"},
            @{@"key":@"pin",@"title":@"Pin",@"symbol":@"pin"},
            @{@"key":@"close",@"title":@"Close",@"symbol":@"xmark"}];
 }
@@ -624,8 +624,7 @@ static BOOL CloseToast(void) {
 }
 
 static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
-  NSImage *image = [NSImage imageWithSystemSymbolName:control[@"symbol"] accessibilityDescription:control[@"title"]];
-  return [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13*scale weight:NSFontWeightMedium]];
+  return SHIcon(control[@"symbol"],round(18*scale),NO) ?: SHSymbol(control[@"symbol"],13*scale,NSColor.whiteColor);
 }
 
 @implementation SHToastView
@@ -658,7 +657,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 - (NSArray<NSDictionary *> *)controls {
   if (_failedCopy) return @[@{@"key":@"copy",@"title":@"Copy"}];
   if (_failure) return @[@{@"key":@"open-capture",@"title":@"Open Capture"}];
-  if (_duration) return @[@{@"key":@"play",@"title":@"Play Video",@"symbol":@"play.fill"},
+  if (_duration) return @[@{@"key":@"play",@"title":@"Play Video",@"symbol":@"play"},
                           @{@"key":@"close",@"title":@"Close",@"symbol":@"xmark"}];
   NSArray *all = ToastButtons();
   NSArray *selected = _options[@"toast_buttons"];
@@ -816,7 +815,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
       NSRect button = [self boundsForControl:control[@"key"] index:0];
       [[NSColor colorWithWhite:.06 alpha:.96] setFill];
       [[NSBezierPath bezierPathWithOvalInRect:button] fill];
-      NSImage *icon = [ToastIcon(control,_controlScale) imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+      NSImage *icon = ToastIcon(control,_controlScale);
       [icon drawInRect:NSMakeRect(NSMidX(button)-icon.size.width/2,NSMidY(button)-icon.size.height/2,icon.size.width,icon.size.height)
         fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     }
@@ -827,7 +826,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   if (self.mirrorButtons) {
     NSUInteger i = 0;
     for (NSDictionary *control in [self controls]) {
-      NSImage *icon = [ToastIcon(control,_controlScale) imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+      NSImage *icon = ToastIcon(control,_controlScale);
       CGFloat x = NSMinX(strip)+(32*i+16)*_controlScale-icon.size.width/2;
       i++;
       [icon drawInRect:NSMakeRect(x,NSMidY(strip)-icon.size.height/2,icon.size.width,icon.size.height)

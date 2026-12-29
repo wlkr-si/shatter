@@ -220,6 +220,8 @@ pub fn schema() -> Vec<Setting> {
         setting("appearance", "string", .Str { value: "system" }, "Match the system, or choose light or dark"),
         setting("accent", "string", .Str { value: "" }, "Accent as #RRGGBB. Leave empty for green"),
         setting("ui_spacing", "string", .Str { value: "compact" }, "Compact or roomy spacing in the window and menu"),
+        setting("window_grain", "integer", std.json.Value.from_u64(35), "Strength of the grain behind the window from 0 to 100. Zero is plain"),
+        setting("window_highlight", "integer", std.json.Value.from_u64(75), "Strength of the light in the corner of empty pages, the details and the Capture menu from 0 to 100. Zero turns it off"),
         setting("sound", "boolean", .Bool { value: false }, "Play capture, copy, share and refusal sounds"),
         setting("sound_actions", "array", std.json.decode<std.json.Value>(r#"["capture","copy","share","error"]"#) ?? .Null, "Choose which actions play a sound"),
         setting("sound_capture", "string", .Str { value: "default" }, "Sound for capture"),
@@ -321,6 +323,7 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         }
     }
     if def.key == "sound_volume" && (value.as_u64() ?? 101) > 100 { return "Choose sound_volume from 0 to 100." }
+    if (def.key == "window_grain" || def.key == "window_highlight") && (value.as_u64() ?? 101) > 100 { return "Choose ${def.key} from 0 to 100." }
     if def.key == "keep_days" && (value.as_u64() ?? 36501) > 36500 { return "Choose keep_days from 0 to 36500." }
     if def.key == "keep_bytes" && value.as_u64().is_none() { return "Choose zero or a positive byte limit." }
     if def.key.starts_with("library_") {

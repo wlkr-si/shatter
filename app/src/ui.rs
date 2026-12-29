@@ -61,6 +61,8 @@ struct Appearance {
     dark: Option<bool>,
     accent: Option<Color>,
     roomy: bool,
+    grain: f32,
+    highlight: f32,
 }
 
 impl Appearance {
@@ -75,6 +77,8 @@ impl Appearance {
             }
             "accent" => self.accent = value.as_str().and_then(rune::hex),
             "ui_spacing" => self.roomy = value == "roomy",
+            "window_grain" => self.grain = value.as_f64().unwrap_or_default() as f32 / 100.,
+            "window_highlight" => self.highlight = value.as_f64().unwrap_or_default() as f32 / 100.,
             _ => {}
         }
     }
@@ -125,7 +129,8 @@ fn readable_accent(color: Color, dark: bool) -> Color {
 #[derive(Clone, Copy)]
 pub struct Look {
     pub dark: bool,
-    pub plain: bool,
+    pub grain: f32,
+    pub highlight: f32,
     pub page: Color,
     pub mat: Color,
     pub ink: Color,
@@ -145,7 +150,8 @@ impl Look {
         let shade = |day: &str, night: &str| rune::hex(if dark { night } else { day }).unwrap();
         Self {
             dark,
-            plain: false,
+            grain: appearance.grain,
+            highlight: appearance.highlight,
             scale: scale.max(1.),
             reduced,
             roomy: appearance.roomy,

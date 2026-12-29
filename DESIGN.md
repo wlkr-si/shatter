@@ -69,11 +69,11 @@ Default to the system appearance and offer explicit light and dark modes. A pict
 The window stands on [Astral](https://board.wlkr.si/guide.md), light drawn in grains. It is even across the whole window and barely there: black at a glance, with the smallest trace of grain up close. Shane found the first version, 0.0.3, far too strong in the open app on 29 December 2026.
 
 - Judge it in the open window or in a crop at one picture pixel to one screen pixel. A shrunken screenshot blends the grains and looks calmer than the app.
-- Keep nearly every pixel of the dark grain at 9 or less out of 255, and the average near 3.
+- Settings has a slider for the grain and one for the highlight, because screens differ. Each fades one picture from nothing at 0 to its strongest at 100. Choose the defaults in the open app.
 - Keep the grain still and even. Never give it a shape, a bright spot or movement.
 - Leave menus, fields, cards and the mat around a picture solid, so they sit on the grain.
-- Add the highlight only where there is room: an empty page, the capture details and the Capture menu. It is one soft crack of light in the lower right corner, a sheen and not specks, running from upper right to lower left like the shading in the icons. Leave it out of lists, small menus and Settings.
-- Keep text over either one at 4.5 to 1 or better.
+- Add the highlight only where there is room: an empty page, the capture details and the Capture menu. It is one soft crack of light in the lower right corner, a sheen and not specks, running from upper right to lower left like the shading in the icons. Leave it out of lists, small menus and Settings, except while its slider is being set.
+- Keep text over either one at 4.5 to 1 or better, even at 100.
 - With Increase Contrast, draw neither.
 
 The pictures are in `app/assets/astral`, drawn by `scripts/astral.mjs` in [Prism](https://github.com/wlkr-si/board). Change them there.

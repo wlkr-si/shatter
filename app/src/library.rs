@@ -608,6 +608,7 @@ pub fn watch(handle: AppHandle<Window>) {
 impl Window {
     fn apply_preferences(&mut self, reply: Value) {
         ui::appearance_settings(&reply);
+        settings::follow_values(self, &reply);
         let mut prefs = json!({});
         for item in line::items(&reply, "settings") {
             let key = field(item, "key");

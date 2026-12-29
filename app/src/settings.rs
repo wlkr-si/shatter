@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, items, rows};
-use rune::el;
+use rune::{Drag, Phase, el};
 use std::collections::BTreeSet;
 use ui::{control, field_box, glyph};
 
@@ -21,6 +21,7 @@ pub struct Settings {
     menu_items: Vec<Value>,
     pointer: Option<&'static str>,
     accent_open: bool,
+    lit: bool,
     sound_actions: Vec<Value>,
     selection_key: Option<(usize, &'static str)>,
     route: Option<String>,
@@ -126,6 +127,8 @@ const SETTINGS: &[(&str, &str, &str)] = &[
     ("appearance", "Theme", "Appearance"),
     ("accent", "Accent", "Appearance"),
     ("ui_spacing", "Spacing", "Appearance"),
+    ("window_grain", "Window grain", "Appearance"),
+    ("window_highlight", "Corner highlight", "Appearance"),
     ("ffmpeg_path", "FFmpeg program", "Advanced"),
     ("highlight_on_login", "Highlight pointer at login", "Advanced"),
     ("overlay_fps", "Selection redraw limit (fps)", "Advanced"),
@@ -512,6 +515,18 @@ fn numeric_value(key: &str, kind: &str, text: &str) -> Option<Value> {
 pub(super) fn refresh_values(s: &mut Window, reply: &Value) {
     for row in items(reply, "settings") {
         if let Some(item) = s.settings.fields.iter_mut().find(|item| item.key == field(row, "key")) {
+            item.value = row["value"].clone();
+            item.edit = TextEdit::new(setting_text(&item.key, &item.value));
+        }
+    }
+}
+
+pub(super) fn follow_values(s: &mut Window, reply: &Value) {
+    for row in items(reply, "settings") {
+        if let Some(item) = s.settings.fields.iter_mut().find(|item| item.key == field(row, "key"))
+            && item.value != row["value"]
+            && item.edit.text == setting_text(&item.key, &item.value)
+        {
             item.value = row["value"].clone();
             item.edit = TextEdit::new(setting_text(&item.key, &item.value));
         }
@@ -1169,6 +1184,59 @@ fn accent_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     list
 }
 
+impl Settings {
+    pub(super) fn lit(&self) -> bool {
+        self.lit
+    }
+
+    fn strength(&mut self, i: usize, value: f32) {
+        let Some(item) = self.fields.get_mut(i) else { return };
+        let value = json!(value.round().clamp(0., 100.) as i64);
+        ui::appearance_setting(&item.key, &value);
+        item.edit = TextEdit::new(value.to_string());
+        self.lit = item.key == "window_highlight";
+    }
+}
+
+fn strength(k: Look, i: usize, item: &Setting, w: f32) -> El {
+    let value = item.edit.text.parse::<f32>().unwrap_or_default().clamp(0., 100.);
+    let number = 44. * k.scale;
+    let span = w - number - 24.;
+    let at = value / 100. * span;
+    let slider = el()
+        .key(format!("setting-{}", item.key))
+        .label(format!("{} {value:.0}%", item.title))
+        .role("slider")
+        .focusable(true)
+        .range_value(value as f64, 0., 100.)
+        .range_step(1.)
+        .size(span + 12., 30.)
+        .radius(4.)
+        .focus_ring(2., 1., k.focus)
+        .child(el().absolute(6., 13.).size(span, 4.).radius(2.).fill(k.line))
+        .child(el().absolute(6., 13.).size(at, 4.).radius(2.).fill(k.ink))
+        .child(el().absolute(at - 1., 8.).size(14., 14.).radius(7.).fill(k.ink))
+        .on_step(move |s: &mut Window, n, tx| {
+            s.settings.strength(i, value + n as f32);
+            s.save_setting(i, tx)
+        })
+        .on_step_limit(move |s: &mut Window, end, tx| {
+            s.settings.strength(i, if end { 100. } else { 0. });
+            s.save_setting(i, tx)
+        })
+        .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
+            tx.instant();
+            if d.phase == Phase::Down {
+                d.data = value;
+            }
+            s.settings.strength(i, if d.cancelled() { d.data } else { (d.x - 6.) / span * 100. });
+            if d.phase == Phase::Up && !d.cancelled() {
+                s.save_setting(i, tx)
+            }
+        });
+    row().w(w).center_y().justify_between().child(slider).child(k.label(&format!("{value:.0}%"), k.ink, 13., 500.).a11y_hidden())
+}
+
 fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let key = format!("setting-{}", item.key);
     let mut tail = row().center_y().gap(6.);
@@ -1187,6 +1255,8 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         )
     } else if item.key == "accent" {
         tail = tail.child(accent_options(s, k, i, item, w))
+    } else if matches!(item.key.as_str(), "window_grain" | "window_highlight") {
+        tail = tail.child(strength(k, i, item, w))
     } else if item.key == "tray_hidden" || item.key == "toast_buttons" {
         tail = tail.child(select_many(s, k, i, item, w))
     } else if matches!(item.key.as_str(), "toast_clicks" | "overlay_buttons") {

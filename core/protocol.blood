@@ -1,6 +1,6 @@
 namespace shatter
 
-pub const VERSION: str = "0.0.4"
+pub const VERSION: str = "0.0.5"
 
 @derive(std.Json)
 pub struct Refusal { pub code: str, pub error: str }

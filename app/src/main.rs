@@ -259,7 +259,8 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let mut k = Look::new(cx.system_dark(), cx.system_text_scale(), cx.is_reduced_motion());
     if cx.system_increased_contrast() {
-        k.plain = true;
+        k.grain = 0.;
+        k.highlight = 0.;
         k.line = k.soft;
         k.soft = k.ink;
     }
@@ -337,6 +338,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         }
     };
     root = root.child(page.transition_motion(motion::EXIT, motion::EXIT));
+    if s.page == "Settings" && s.settings.lit() {
+        root = root.child(light::page(k));
+    }
     if !s.notice.is_empty() {
         let span = (width - 48.).min(480. * k.scale);
         let bottom = match s.page {

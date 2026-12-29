@@ -8,39 +8,39 @@ use super::*;
 use geometry::*;
 use icons::*;
 use line::{ask, field, rows};
-use rune::{Icon, Pixels};
+use rune::Pixels;
 use std::time::Duration;
 use tools::{Palette, Panel};
 use ui::{control, glyph};
 
-const TOOLS: [(&str, &str, &Icon); 27] = [
-    ("select", "Select", &MOUSEPOINTER2),
+const TOOLS: [(&str, &str, &Art); 27] = [
+    ("select", "Select", &SELECT),
     ("hand", "Pan", &HAND),
-    ("arrow", "Arrow", &ARROWUPRIGHT),
-    ("line", "Line", &MINUS),
-    ("rect", "Rectangle", &SQUARE),
-    ("ellipse", "Ellipse", &CIRCLE),
-    ("triangle", "Triangle", &tools::TRIANGLE),
-    ("polygon", "Polygon", &tools::POLYGON),
-    ("star", "Star", &tools::STAR),
-    ("freeform", "Freeform", &tools::FREEFORM),
-    ("pen", "Pen", &PENLINE),
-    ("marker", "Highlighter", &HIGHLIGHTER),
-    ("text", "Text", &TYPE),
-    ("callout", "Callout", &MESSAGESQUARE),
-    ("step", "Step", &LISTORDERED),
-    ("cursor", "Cursor", &MOUSEPOINTER),
-    ("redact", "Redact", &RECTANGLEHORIZONTAL),
-    ("pixelate", "Pixelate", &GRID2X2),
-    ("blur", "Blur", &DROPLET),
-    ("spotlight", "Spotlight", &FOCUS),
-    ("magnify", "Magnify", &ZOOMIN),
-    ("erase", "Erase", &ERASER),
+    ("arrow", "Arrow", &ARROW),
+    ("line", "Line", &LINE),
+    ("rect", "Rectangle", &RECT),
+    ("ellipse", "Ellipse", &ELLIPSE),
+    ("triangle", "Triangle", &TRIANGLE),
+    ("polygon", "Polygon", &POLYGON),
+    ("star", "Star", &STAR),
+    ("freeform", "Freeform", &FREEFORM),
+    ("pen", "Pen", &PEN),
+    ("marker", "Highlighter", &MARKER),
+    ("text", "Text", &TEXT),
+    ("callout", "Callout", &CALLOUT),
+    ("step", "Step", &STEP),
+    ("cursor", "Cursor", &CURSOR),
+    ("redact", "Redact", &REDACT),
+    ("pixelate", "Pixelate", &PIXELATE),
+    ("blur", "Blur", &BLUR),
+    ("spotlight", "Spotlight", &SPOTLIGHT),
+    ("magnify", "Magnify", &MAGNIFY),
+    ("erase", "Erase", &ERASE),
     ("image", "Picture", &IMAGE),
     ("crop", "Crop", &CROP),
-    ("emoji", "Emoji", &SMILE),
+    ("emoji", "Emoji", &EMOJI),
     ("cut", "Cut", &CUT),
-    ("words", "Select words", &SCANTEXT),
+    ("words", "Select words", &WORDS),
 ];
 
 struct Field {
@@ -1020,7 +1020,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .help(e.palette.help("fit", "Fit picture"))
                 .child(k.label("Fit", k.ink, 13., 500.)),
         )
-        .child(glyph(k, "editor-menu", "Editor menu", &tools::MORE, |s, tx| s.show_menu(Panel::Actions, tx)))
+        .child(glyph(k, "editor-menu", "Editor menu", &MORE, |s, tx| s.show_menu(Panel::Actions, tx)))
         .child(button(k, "export", "Export", true, |s, tx| s.export_field(tx)).ml(12.));
     if e.before_effects.is_some() {
         actions = actions.child(button(k, "toggle-result", if e.editing_marks() { "Show result" } else { "Edit marks" }, false, |s, tx| {

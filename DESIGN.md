@@ -11,6 +11,21 @@ colors:
   border-subtle: "#ebebeb"
   focus-ring: "#087d3d"
   danger: "#b42318"
+  icon-green: "#27c278"
+  icon-green-shade: "#0e9159"
+  icon-red: "#ff7065"
+  icon-red-shade: "#d2352c"
+  icon-amber: "#f7a928"
+  icon-amber-shade: "#cf7709"
+  icon-blue: "#3daaec"
+  icon-blue-shade: "#1772bd"
+  icon-violet: "#a987f3"
+  icon-violet-shade: "#7050cb"
+  icon-slate: "#8f9eab"
+  icon-slate-shade: "#617080"
+  icon-pale: "#f1f8f4"
+  icon-pale-shade: "#c3d3cc"
+  icon-ink: "#16201c"
 typography:
   sans:
     fontFamily: Geist
@@ -28,11 +43,11 @@ spacing:
 
 ## Overview
 
-Shatter keeps the captured picture at the center of a compact Mac workspace. Use the studio look. Let the picture supply the light and color.
+Shatter keeps the captured picture at the center of a compact Mac workspace. Use the studio look. Let the picture supply the light. Color belongs to the picture, the accent and the icons of things a person picks. Keep everything else neutral.
 
 ## Colors
 
-Use the accent for window control focus, selection and confirmation. Green is the default. For a custom accent, adjust its lightness against the light and dark themes so it meets WCAG AA for text on the control surfaces. Use the document colors for annotation swatches. Put errors in the danger color beside a way back.
+Use the accent for window control focus, selection and confirmation. Green is the default. For a custom accent, adjust its lightness against the light and dark themes so it meets WCAG AA for text on the control surfaces. Use the document colors for annotation swatches. Put errors in the danger color beside a way back. Use the icon colors only inside icons, with the same values in both themes.
 
 ## Themes
 
@@ -60,6 +75,30 @@ Keep navigation in the draggable title bar clear of the window controls. Give th
 ## Components
 
 Translate wlkr/ui buttons, inputs, switches and segmented choices into Rune with compact hit areas and visible keyboard focus. Give icon buttons accessible names, stable command keys and shortcuts. Use the rendered file on the canvas and paint the gesture and handles above it until release.
+
+### Icons
+
+Give a full color icon to anything a person picks: a tool in the picture or video editor, a shape, a layer, a page in Tools, a choice in the Capture menu, or a folder or picture in remote storage. Color a warning too. Keep the tabs as words. Draw small commands such as undo, zoom, move, show and remove as one-color lines in the text color, so they stay quieter than the tools beside them.
+
+Choose the color by the job, so tools that do similar work look related.
+
+| Color | Job |
+| --- | --- |
+| Green | Capturing, and changing the shape of a picture |
+| Red | Marks drawn on a picture, stopping and removing |
+| Amber | Light, emphasis, folders, warnings and going back |
+| Blue | Pictures, moving around them and playing them |
+| Violet | Words, numbers and links |
+| Slate | Hiding, hardware and the quieter half of an icon |
+
+- Shade the whole drawing with one straight crack from the upper right to the lower left, light above it and shade below, like a facet of the app icon. Never split an icon down the middle.
+- Use flat shapes with crisp corners on a 24-unit grid. Keep lines at least 2.4 units wide, or 1.7 inside a shape, so they hold at 16 points.
+- Keep pale and ink inside a colored shape so every outer edge reads on both themes. Only the Mac pointer is drawn in them alone.
+- Put the shard from the app icon where it marks what a capture keeps.
+- Show something switched off in slate with a red slash.
+- Switch an active tool to its solid form in the accent. Use the solid form on any accent fill, never the color one.
+- Show icons at 18 points in tool rails and lists of tools, and at 16 in menus, rows, layers and compact rails.
+- Draw each icon from a Lucide shape or from scratch. Never trace or adapt one from another app.
 
 ### Motion
 

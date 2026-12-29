@@ -193,17 +193,6 @@ fn form(k: Look, edit: &Edit) -> El {
     )
 }
 
-static DOWNLOAD: rune::Icon = rune::Icon {
-    name: "remote-download",
-    view: 24.,
-    body: r#"<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
-static WARNING: rune::Icon = rune::Icon {
-    name: "remote-warning",
-    view: 24.,
-    body: r#"<path d="M12 3 2 21h20L12 3Zm0 6v5m0 3v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
-
 pub(super) fn more(k: Look, id: &str, u: &Uploaders) -> El {
     let open = u.more.as_deref() == Some(id);
     let name = id.to_owned();
@@ -291,7 +280,7 @@ pub(super) fn protocol(k: Look, p: &Profile, leading: f32) -> El {
         )
     }
     if p.kind == "ftp" {
-        choice = choice.child(rune::icon(&WARNING, 15.).color(k.soft).ml(6.)).child(k.label("FTP is not private", k.soft, 13., 500.).role("status"));
+        choice = choice.child(rune::icon(&icons::WARNING, 16.).ml(6.)).child(k.label("FTP is not private", k.soft, 13., 500.).role("status"));
     }
     let option = "Server refuses to overwrite";
     let on = p.no_overwrite;
@@ -335,7 +324,7 @@ pub(super) fn protocol(k: Look, p: &Profile, leading: f32) -> El {
 fn header(b: &Browser, k: Look) -> El {
     let mut head = row().center_y().gap(8.).child(button(k, "remote-back", "Back to uploaders", false, |s, _| s.uploaders.browser = None));
     if b.kind == "ftp" {
-        head = head.child(rune::icon(&WARNING, 15.).color(k.soft)).child(k.label("FTP is not private", k.soft, 13., 500.).role("status"))
+        head = head.child(rune::icon(&icons::WARNING, 16.)).child(k.label("FTP is not private", k.soft, 13., 500.).role("status"))
     }
     if b.edit.is_none() && b.preview.is_none() {
         head = head.child(button(k, "remote-new", "New folder", false, |s, tx| edit(s, tx, "mkdir", "")).disabled(b.busy || b.listing.is_null()))
@@ -435,7 +424,7 @@ fn table(b: &Browser, k: Look) -> El {
         };
         let mut main = main.justify_start().grow(1.).min_w(0.).pl(8.).h(36.);
         if dir || picture {
-            main = main.child(rune::icon(if dir { &icons::FOLDER } else { &icons::IMAGE }, 16.).color(k.soft).mr(8.))
+            main = main.child(rune::icon(if dir { &icons::DIRECTORY } else { &icons::IMAGE.color }, 16.).mr(8.))
         }
         let bytes = item["bytes"].as_u64().unwrap_or(0);
         let size = if dir {
@@ -463,7 +452,7 @@ fn table(b: &Browser, k: Look) -> El {
             let rename = name.clone();
             line = line
                 .child(glyph(k, &format!("remote-rename-{i}"), "Rename", &icons::PENLINE, move |s, tx| edit(s, tx, "rename", &rename)))
-                .child(glyph(k, &format!("remote-download-{i}"), "Download", &DOWNLOAD, move |s, tx| edit(s, tx, "download", &name)))
+                .child(glyph(k, &format!("remote-download-{i}"), "Download", &icons::DOWNLOAD, move |s, tx| edit(s, tx, "download", &name)))
                 .pr(8.)
         }
         table = table.child(line);

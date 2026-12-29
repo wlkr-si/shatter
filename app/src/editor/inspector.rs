@@ -812,7 +812,7 @@ fn original(k: Look) -> El {
     .justify_start()
     .gap(6.)
     .pl(6.)
-    .child(rune::icon(&IMAGE, 14.).color(k.soft))
+    .child(ui::art(k, &IMAGE, 16., false))
     .child(k.label("Original", k.soft, 13., 400.))
 }
 
@@ -839,7 +839,7 @@ fn layer(e: &Editor, k: Look, m: &Value) -> El {
     .px(6.)
     .gap(6.)
     .justify_start()
-    .child(rune::icon(art, 14.).color(if on { k.focus } else { k.soft }).a11y_hidden())
+    .child(ui::art(k, art, 16., on).opacity(if hidden { 0.4 } else { 1. }))
     .child(k.label(&title, if hidden { k.soft } else { k.ink }, 13., if on { 500. } else { 400. }).truncate().min_w(0.).grow(1.).a11y_hidden());
     if locked {
         item = item.child(rune::icon(&LOCK, 12.).color(k.soft).label("Locked"));

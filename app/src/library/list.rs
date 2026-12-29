@@ -1,12 +1,6 @@
 use super::*;
 use rune::{Drag, Phase};
 
-static CHOOSE: rune::Icon = rune::Icon {
-    name: "shatter-columns",
-    view: 24.,
-    body: r#"<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M9 4v16M15 4v16" stroke="currentColor" stroke-width="1.8"/>"#,
-};
-
 const LEADING: f32 = 94.;
 const TRAILING: f32 = 64.;
 const COLUMNS: [&str; 8] = ["name", "title", "size", "app", "tags", "time", "source", "notes"];
@@ -155,7 +149,7 @@ pub(super) fn header(l: &Library, k: Look, w: f32) -> El {
         );
     }
     line.child(el().grow(1.)).child(
-        glyph(k, "columns", "Columns", &CHOOSE, |s, tx| {
+        glyph(k, "columns", "Columns", &icons::COLUMNS, |s, tx| {
             s.library.choose_columns ^= true;
             if s.library.choose_columns {
                 tx.focus_when_shown(if matches!(s.library.fields().as_slice(), [("name", _)]) { "column-title" } else { "column-name" }, true);

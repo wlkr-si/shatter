@@ -25,14 +25,20 @@ pub fn button_bar(s: &Window, k: Look) -> El {
             .px(11.)
             .gap(6.)
             .fill(k.ink.alpha(0.06))
-            .child(rune::icon(&icons::FOCUS, 15.).color(k.ink))
+            .child(rune::icon(&icons::CAPTURE, 16.))
             .child(k.label("Capture", k.ink, 13., 500.))
             .child(rune::icon(&icons::CHEVRONDOWN, 12.).color(k.ink)),
     )
 }
 
-const CHOICES: [(&str, &str); 6] =
-    [("region", "Area"), ("window", "Window"), ("screen", "Screen"), ("scroll", "Scroll"), ("record", "Record"), ("text", "Text")];
+const CHOICES: [(&str, &str, &rune::Icon); 6] = [
+    ("region", "Area", &icons::AREA),
+    ("window", "Window", &icons::WINDOW),
+    ("screen", "Screen", &icons::SCREEN),
+    ("scroll", "Scroll", &icons::SCROLL),
+    ("record", "Record", &icons::RECORD),
+    ("text", "Text", &icons::WORDS.color),
+];
 
 pub fn choices(k: Look, prefs: &Value) -> El {
     let mut menu = ui::popup(k, col(), 1., |s, y| {
@@ -45,16 +51,17 @@ pub fn choices(k: Look, prefs: &Value) -> El {
         .role("menu")
         .focus_return("capture")
         .on_key(key)
-        .w(172. * k.scale.min(2.))
+        .w(184. * k.scale.min(2.))
         .clip_rounded(8.)
         .anchored("capture", Side::Bottom, Align::End, 6.);
-    for (key, name) in CHOICES {
+    for (key, name, icon) in CHOICES {
         let chord = prefs[format!("hotkey_{key}")].as_str().filter(|v| !v.is_empty()).map(settings::symbols);
         let title = chord.as_ref().map_or_else(|| name.to_string(), |chord| format!("{name}, {chord}"));
         let mut choice = ui::menu_item(k, &format!("capture-{key}"), &title, move |s, _| s.capture(key))
             .px(9.)
-            .justify_between()
-            .child(k.label(name, k.ink, 13., 500.).a11y_hidden());
+            .gap(8.)
+            .child(rune::icon(icon, 16.).a11y_hidden())
+            .child(k.label(name, k.ink, 13., 500.).a11y_hidden().grow(1.));
         if let Some(chord) = chord {
             choice = choice.child(k.label(&chord, k.soft, 13., 400.).a11y_hidden());
         }
@@ -65,7 +72,7 @@ pub fn choices(k: Look, prefs: &Value) -> El {
 
 fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     let focus = tx.focused();
-    let at = CHOICES.iter().position(|(id, _)| focus.is_some_and(|key| key.strip_prefix("capture-") == Some(id)));
+    let at = CHOICES.iter().position(|(id, ..)| focus.is_some_and(|key| key.strip_prefix("capture-") == Some(id)));
     let next = match e.key {
         Key::Down => at.map_or(0, |i| (i + 1) % CHOICES.len()),
         Key::Up => at.map_or(CHOICES.len() - 1, |i| (i + CHOICES.len() - 1) % CHOICES.len()),

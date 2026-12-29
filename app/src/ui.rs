@@ -253,6 +253,10 @@ pub fn glyph(k: Look, key: &str, name: &str, art: &'static rune::Icon, act: impl
     control(k, key, name, act).size(30., 30.).help(name.to_owned()).child(rune::icon(art, 16.).color(k.ink).a11y_hidden())
 }
 
+pub fn art(k: Look, art: &'static icons::Art, size: f32, on: bool) -> El {
+    if on { rune::icon(&art.solid, size).color(k.focus) } else { rune::icon(&art.color, size) }.a11y_hidden()
+}
+
 pub fn format_name(format: &str) -> String {
     if format == "webp" { "WebP".into() } else { format.to_uppercase() }
 }

@@ -5,12 +5,12 @@ use std::path::Path;
 use std::time::Duration;
 use ui::{control, glyph, scroll};
 
-const SECTIONS: [(&str, &str); 5] = [
-    ("network", "Network watch"),
-    ("clipboard", "Clipboard"),
-    ("patterns", "Test patterns"),
-    ("report", "Folder report"),
-    ("metadata", "Metadata links"),
+const SECTIONS: [(&str, &str, &icons::Art); 5] = [
+    ("network", "Network watch", &icons::NETWORK),
+    ("clipboard", "Clipboard", &icons::CLIPBOARD),
+    ("patterns", "Test patterns", &icons::PATTERNS),
+    ("report", "Folder report", &icons::REPORT),
+    ("metadata", "Metadata links", &icons::METADATA),
 ];
 
 const PATTERNS: [(&str, &str); 7] = [
@@ -1026,10 +1026,21 @@ pub fn panel(s: &Window, k: Look, width: f32) -> El {
     let rail = 142. * k.scale.min(1.35);
     let panel_width = width - rail - 18.;
     let mut nav = col().w(rail).gap(3.).shrink_by(0.);
-    for (i, (id, label)) in SECTIONS.into_iter().enumerate() {
-        nav = nav.child(selected(k, &format!("tool-{id}"), label, s.tools.section == i, move |s, tx| select(s, i, tx)).w_full().justify_start());
+    for (i, (id, label, icon)) in SECTIONS.into_iter().enumerate() {
+        let on = s.tools.section == i;
+        nav = nav.child(
+            control(k, &format!("tool-{id}"), label, move |s, tx| select(s, i, tx))
+                .a11y_selected(on)
+                .fill(if on { k.focus.alpha(0.12) } else { k.page })
+                .w_full()
+                .justify_start()
+                .px(8.)
+                .gap(8.)
+                .child(ui::art(k, icon, 18., on))
+                .child(k.label(label, k.ink, 13., if on { 600. } else { 400. }).a11y_hidden()),
+        );
     }
-    let (_, title) = SECTIONS[s.tools.section];
+    let title = SECTIONS[s.tools.section].1;
     let content = match s.tools.section {
         0 => network_panel(s, k, panel_width),
         1 => clipboard_panel(s, k),

@@ -1,28 +1,6 @@
 use super::*;
 use rune::{Align, Phase, Side, el};
 
-macro_rules! art {
-    ($name:ident, $path:literal) => {
-        pub(super) static $name: Icon = Icon {
-            name: concat!("editor-", stringify!($name)),
-            view: 24.,
-            body: concat!(
-                r#"<path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.75" d=""#,
-                $path,
-                r#""/>"#
-            ),
-        };
-    };
-}
-art!(MORE, "M3 12h2m6 0h2m6 0h2");
-art!(GRIP, "M5 9h1m5 0h1m5 0h1M5 15h1m5 0h1m5 0h1");
-art!(GROUP, "M3 3h9v6H3zM3 15h9v6H3zM15 18h4V6m-3 3 3-3 3 3");
-art!(SPLIT, "M3 3h9v6H3zM3 15h9v6H3zM18 4v16m-3-3 3 3 3-3M15 7l3-3 3 3");
-art!(TRIANGLE, "M12 3 22 21H2Z");
-art!(POLYGON, "M12 2 21 7V17L12 22 3 17V7Z");
-art!(STAR, "M12 2 15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z");
-art!(FREEFORM, "M4 12C0 6 9 1 12 6S23 4 21 13 13 24 11 18 6 20 4 12Z");
-
 const ACTIONS: &[(&str, &str)] = &[
     ("change-text", "Edit text"),
     ("duplicate", "Duplicate"),
@@ -416,7 +394,7 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
         let key = if art.is_some() { format!("tool-{id}") } else { format!("menu-{id}") };
         let mut name = row().center_y().gap(8.).min_w(0.);
         if let Some(icon) = art {
-            name = name.child(rune::icon(icon, 15.).color(if id == e.tool { k.focus } else { k.ink }));
+            name = name.child(ui::art(k, icon, 16., id == e.tool));
         }
         let name = name.child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.));
         menu = menu.child(
@@ -491,7 +469,7 @@ fn rail(e: &Editor, k: Look, w: f32, h: f32, columns: usize, side: f32, area: Po
             .border(if on { 1.5 } else { 0. }, k.focus)
             .help(p.help(id, &title))
             .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
-            .child(rune::icon(icon, if side < 28. { 15. } else { 17. }).color(if on { k.focus } else { k.ink }).a11y_hidden());
+            .child(ui::art(k, icon, if side < 28. { 16. } else { 18. }, on));
         if menu {
             item = item
                 .expanded(p.panel == Some(Panel::Group(i)))

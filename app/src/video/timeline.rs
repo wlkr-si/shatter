@@ -1,16 +1,16 @@
 use super::*;
 use crate::{
     icons::*,
-    ui::{control, glyph, scroll},
+    ui::{art, control, glyph, scroll},
 };
-use rune::{Icon, Shape, canvas};
+use rune::{Shape, canvas};
 
-const TOOLS: [(&str, &str, &Icon); 6] = [
-    ("redact", "Redact", &RECTANGLEHORIZONTAL),
-    ("pixelate", "Pixelate", &GRID2X2),
-    ("arrow", "Arrow", &ARROWUPRIGHT),
-    ("text", "Text", &TYPE),
-    ("zoom", "Zoom", &ZOOMIN),
+const TOOLS: [(&str, &str, &Art); 6] = [
+    ("redact", "Redact", &REDACT),
+    ("pixelate", "Pixelate", &PIXELATE),
+    ("arrow", "Arrow", &ARROW),
+    ("text", "Text", &TEXT),
+    ("zoom", "Zoom", &MAGNIFY),
     ("crop", "Crop", &CROP),
 ];
 
@@ -226,7 +226,7 @@ fn tools(v: &Movie, k: Look, horizontal: bool) -> El {
     for (kind, name, icon) in TOOLS {
         let active = v.tool == kind;
         panel = panel.child(
-            glyph(k, &format!("movie-{kind}"), name, icon, move |s, tx| {
+            control(k, &format!("movie-{kind}"), name, move |s, tx| {
                 if let Some(v) = &mut s.movie {
                     v.player.pause();
                     v.selected.clear();
@@ -239,6 +239,9 @@ fn tools(v: &Movie, k: Look, horizontal: bool) -> El {
                     }
                 }
             })
+            .size(30., 30.)
+            .help(name.to_owned())
+            .child(art(k, icon, 18., active))
             .a11y_selected(active)
             .border(if active { 1.5 } else { 0. }, k.focus)
             .fill(if active { k.focus.alpha(0.14) } else { rune::Color::TRANSPARENT }),

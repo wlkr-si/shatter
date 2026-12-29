@@ -873,7 +873,7 @@ fn source(kind: &str) -> String {
 }
 
 fn details(l: &Library, k: Look, v: &Value) -> El {
-    let panel = col().grow(0.).gap(12.).px(12.).py(12.).child(
+    let panel = col().grow(0.).gap(12.).px(12.).py(12.).child(light::card(k)).child(
         row().w_full().center_y().justify_between().child(k.label("Details", k.ink, 14., 600.)).child(glyph(
             k,
             "close-details",
@@ -1611,7 +1611,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
         } else if !l.files_only {
             actions = actions.child(screen_settings(k));
         }
-        return page.child(body.child(actions.child(viewer::button_open(k, false))));
+        return page.child(light::page(k)).child(body.child(actions.child(viewer::button_open(k, false))));
     }
     let input = k
         .input(&l.query, 13.)
@@ -1710,6 +1710,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     let mut body = row().grow(1.).min_h(0.).w_full();
     if l.visible.is_empty() {
         if s.pending == 0 && (!l.query.text.is_empty() || !l.items.is_empty()) {
+            page = page.child(light::page(k));
             body = body.center().child(col().center().gap(12.).child(k.label("No matches", k.ink, 16., 500.)).child(button(
                 k,
                 "show-all-captures",
@@ -1750,7 +1751,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     }
     if let Some(item) = inspected {
         body = body.child(
-            details(l, k, &item.meta).w(pane_w - 24.).shrink_by(0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.),
+            details(l, k, &item.meta).w(pane_w - 24.).shrink_by(0.).h_full().fill(k.page).border(1., k.line).clip_rounded(8.).panel(k, 1., 0.),
         )
     }
     page = page.child(body);

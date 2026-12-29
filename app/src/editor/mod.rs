@@ -954,7 +954,7 @@ pub fn cancel_number(s: &mut Window, tx: &mut Tx) -> bool {
 pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let e = &s.editor;
     if e.image.is_none() && (e.poster.is_none() || s.error) {
-        let mut empty = col().grow(1.).w_full().center().gap(14.);
+        let mut empty = col().grow(1.).w_full().center().gap(14.).child(light::page(k));
         if e.empty {
             empty = empty.child(k.label("No captures", k.soft, 16., 500.).role("status"))
         }

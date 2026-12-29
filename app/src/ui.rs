@@ -124,6 +124,8 @@ fn readable_accent(color: Color, dark: bool) -> Color {
 
 #[derive(Clone, Copy)]
 pub struct Look {
+    pub dark: bool,
+    pub plain: bool,
     pub page: Color,
     pub mat: Color,
     pub ink: Color,
@@ -142,6 +144,8 @@ impl Look {
         let dark = if explicit { dark } else { appearance.dark.unwrap_or(dark) };
         let shade = |day: &str, night: &str| rune::hex(if dark { night } else { day }).unwrap();
         Self {
+            dark,
+            plain: false,
             scale: scale.max(1.),
             reduced,
             roomy: appearance.roomy,

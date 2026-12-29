@@ -4,6 +4,7 @@ mod capture;
 mod editor;
 mod icons;
 mod library;
+mod light;
 mod line;
 mod motion;
 mod settings;
@@ -258,6 +259,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let mut k = Look::new(cx.system_dark(), cx.system_text_scale(), cx.is_reduced_motion());
     if cx.system_increased_contrast() {
+        k.plain = true;
         k.line = k.soft;
         k.soft = k.ink;
     }
@@ -303,7 +305,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         base.justify_between().child(tabs).child(capture)
     };
     let editor_height = cx.window_height() - if stacked { k.field_height() } else { 0. };
-    let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(bar).on_window_focus(|s: &mut Window, on, _| {
+    let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(light::grain(k)).child(bar).on_window_focus(|s: &mut Window, on, _| {
         s.focused = on;
         tools::focus_changed(s);
         if !on {

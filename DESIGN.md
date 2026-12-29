@@ -43,7 +43,7 @@ spacing:
 
 ## Overview
 
-Shatter keeps the captured picture at the center of a compact Mac workspace. Use the studio look. Let the picture supply the light. Color belongs to the picture, the accent and the icons of things a person picks. Keep everything else neutral.
+Shatter keeps the captured picture at the center of a compact Mac workspace. Use the studio look on a quiet grain of light. Color belongs to the picture, the accent and the icons of things a person picks. Keep everything else neutral.
 
 ## Colors
 
@@ -63,6 +63,18 @@ Default to the system appearance and offer explicit light and dark modes. A pict
 | border-subtle | #262626 |
 | focus-ring | #33f282 |
 | danger | #ff938a |
+
+## Ground
+
+The window stands on [Astral](https://board.wlkr.si/guide.md), light drawn in grains. Shane chose the strength he calls Whisper on 29 December 2026: even across the whole window, black at a glance and a material up close.
+
+- Keep the grain still and even. Never give it a shape, a bright spot or movement.
+- Leave menus, fields, cards and the mat around a picture solid, so they sit on the grain.
+- Add the highlight only where there is room: an empty page, the capture details and the Capture menu. It is one faint crack of light in the lower right corner, running from upper right to lower left like the shading in the icons. Leave it out of lists, small menus and Settings.
+- Keep text over either one at 4.5 to 1 or better.
+- With Increase Contrast, draw neither.
+
+The pictures are in `app/assets/astral`, drawn by `scripts/astral.mjs` in [Prism](https://github.com/wlkr-si/board). Change them there.
 
 ## Typography
 
@@ -165,5 +177,5 @@ Show a length as `0:04`, with hours only from one hour up. The video page uses s
 
 ## Do's and Don'ts
 
-- Use plain verbs and short names. Keep explanations, decorative artwork and ornamental dividers out of the window.
+- Use plain verbs and short names. Keep explanations, ornamental dividers and any decoration beyond the ground out of the window.
 - Never use ticket notches or perforations.

@@ -53,7 +53,8 @@ pub fn choices(k: Look, prefs: &Value) -> El {
         .on_key(key)
         .w(184. * k.scale.min(2.))
         .clip_rounded(8.)
-        .anchored("capture", Side::Bottom, Align::End, 6.);
+        .anchored("capture", Side::Bottom, Align::End, 6.)
+        .child(light::card(k));
     for (key, name, icon) in CHOICES {
         let chord = prefs[format!("hotkey_{key}")].as_str().filter(|v| !v.is_empty()).map(settings::symbols);
         let title = chord.as_ref().map_or_else(|| name.to_string(), |chord| format!("{name}, {chord}"));

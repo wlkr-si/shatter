@@ -4,24 +4,36 @@ Capture, read, mark up, compare and share pictures on macOS. Start with the [gui
 
 ![An offscreen Shatter editor with marks on an example chat](docs/pictures/editor.png)
 
-To try an example in this checkout’s private library without registering shortcuts:
+## Install
+
+Shatter is alpha, version 0.0.1. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
 
 ```sh
-tools/dev home
+git clone https://github.com/wlkr-si/shatter && cd shatter
+tools/install
+```
+
+That puts Shatter in Applications, links the `shatter` command into `~/.local/bin` and starts it. Run it again to update, while Shatter is idle. `shatter uninstall --dry-run` shows what removing it would move to the Trash.
+
+The first capture asks for [Screen Recording access](docs/guide.md#macos-screen-access). The build signs with your Apple Development certificate, which Xcode makes for any Apple account. Without one it still works, but macOS asks for access again after every update.
+
+To try it without installing, use a private library and no shortcuts:
+
+```sh
 tools/dev up --no-keys
 tools/dev import examples/dashboard.png
 tools/dev down
 ```
 
-The development build works with files and generated frames. To update the installed app, use [tools/install](tools/install) from the checkout while Shatter is idle. The [guide](docs/guide.md#macos-screen-access) covers live capture with the installed app. Live recording from the menu through Stop Recording still needs a hands-on check.
+This copy works with files and generated frames.
+
+## Limits
+
+Live recording from the menu through Stop Recording still needs a hands-on check.
 
 Shatter covered 57 to 87 in 100 private values by itself on pictures it had not seen. On the latest two sets, it outlined 108 of 119 misses and partial covers for you to check and gave no warning for the other 11. Check every outline and the whole picture before sharing. Check code copied from a picture before using it. [Private words](wiki/private-words.md) · [Copying words](wiki/words.md)
 
 Read [how Shatter fits together](docs/architecture.md), the [edit format](docs/edit.md) and [ShareX parity](docs/parity.md) for more detail.
-
-## Status
-
-Shatter is alpha, version 0.0.1, and there is no download yet. The app only builds on the studio's Mac for now, because `tools/bundle` signs with the certificate of the copy already installed there.
 
 ## License
 

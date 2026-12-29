@@ -18,12 +18,15 @@ if [ -e "$link" ] || [ -L "$link" ]; then
   [ "$(readlink "$link")" = "$bin" ] || { echo "Keep the existing $link." >&2; exit 1; }
 fi
 mkdir -p "$HOME/.local/bin"
-requirement() { codesign -d -r- "$1" 2>&1 | grep '^designated =>'; }
+requirement() { codesign -d -r- "$1" 2>&1 | grep 'designated =>'; }
 plutil -extract CFBundleURLTypes json -o /dev/null build/Shatter.app/Contents/Info.plist >/dev/null || { echo "This is a development bundle. Run tools/install without --built." >&2; exit 1; }
-before=$(requirement "$app")
+before=
+if [ -e "$app" ]; then before=$(requirement "$app"); fi
 after=$(requirement build/Shatter.app)
-printf 'Installed %s\nCandidate %s\n' "$before" "$after"
-[ -n "$after" ] && [ "$before" = "$after" ] || exit 1
+printf 'Installed %s\nCandidate %s\n' "${before:-none}" "$after"
+case "$before" in
+  *anchor*) [ "$before" = "$after" ] || { echo "The Shatter in Applications is signed by someone else. Move it to the Trash to install your own." >&2; exit 1; } ;;
+esac
 stage=$(mktemp -d /Applications/.shatter.XXXXXX)
 keep=0
 cleanup() {
@@ -32,8 +35,12 @@ cleanup() {
 trap cleanup EXIT
 ditto build/Shatter.app "$stage/Shatter.app"
 codesign --verify --deep --strict "$stage/Shatter.app"
-[ "$(requirement "$stage/Shatter.app")" = "$before" ]
+[ "$(requirement "$stage/Shatter.app")" = "$after" ]
 swap() {
+  if [ -z "$before" ]; then
+    if [ -e "$app" ]; then mv "$app" "$stage/Shatter.app"; else mv "$stage/Shatter.app" "$app"; fi
+    return
+  fi
   /usr/bin/python3 - "$app" "$stage/Shatter.app" <<'PY'
 import ctypes, os, sys
 lib = ctypes.CDLL(None, use_errno=True)

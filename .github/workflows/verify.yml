@@ -1,0 +1,48 @@
+name: Verify
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
+          base="https://github.com/anomalyco/blood/releases/download/v$version"
+          archive="blood-$version-macos-arm64.tar.gz"
+          curl -fsSLO "$base/$archive"
+          curl -fsSL "$base/SHA256SUMS.txt" | grep "  $archive\$" | shasum -a 256 -c -
+          mkdir -p "$HOME/blood" && tar -xzf "$archive" -C "$HOME/blood" && rm "$archive"
+          echo "$HOME/blood" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: app-${{ runner.os }}-${{ hashFiles('app/Cargo.lock', 'app/rust-toolchain.toml') }}
+      - run: tools/check
+      - name: Build and install the app
+        run: |
+          SHATTER_WINDOW_PROFILE=dev tools/bundle
+          tools/install --built
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Use the installed app on example pictures
+        run: |
+          shatter status --json | grep '"running":true'
+          shatter text examples/receipt.png --plain | grep 'Fold & Grain'
+          shatter prepare --file examples/chat.png --redact private --out covered.png --json | grep '"redactions":4'
+          shatter shot editor.png --page editor
+          file covered.png editor.png
+          shatter down

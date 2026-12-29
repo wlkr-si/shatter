@@ -15,16 +15,29 @@ tools/slot make -s -f native/Makefile -j3 "mode=$mode"
 live=build/Shatter.app
 app=build/stage/Shatter.app
 id=si.wlkr.shatter
-team=QP9SJRTA44
 certs=$(mktemp -d build/signing.XXXXXX)
 trap 'rm -rf "$certs"' EXIT
-codesign -d --extract-certificates="$certs/leaf" /Applications/Shatter.app
-identity=$(shasum "$certs/leaf0" | cut -d' ' -f1 | tr 'a-f' 'A-F')
-security find-identity -v -p codesigning | grep -F "$identity" | grep -F 'Apple Development:' >/dev/null || { echo 'The installed Apple Development identity is unavailable.' >&2; exit 1; }
+owned=$(security find-identity -v -p codesigning | grep -F '"Apple Development:' || true)
+if [ -e /Applications/Shatter.app ]; then codesign -d --extract-certificates="$certs/leaf" /Applications/Shatter.app; fi
+if [ -f "$certs/leaf0" ]; then
+  identity=$(shasum "$certs/leaf0" | cut -d' ' -f1 | tr 'a-f' 'A-F')
+  grep -F "$identity" <<<"$owned" >/dev/null || { echo 'The certificate that signed the Shatter in Applications is not on this Mac. Move that copy to the Trash to build your own.' >&2; exit 1; }
+else
+  identity=$(awk 'NR == 1 { print $2 }' <<<"$owned")
+fi
+team=
+if [ -n "$identity" ]; then
+  cp build/Shatter "$certs/probe"
+  codesign --force --timestamp=none --sign "$identity" "$certs/probe"
+  team=$(codesign -dv "$certs/probe" 2>&1 | sed -n 's/^TeamIdentifier=\([A-Z0-9]\{10\}\)$/\1/p')
+  [ -n "$team" ] || { echo 'Could not read the team of the signing certificate.' >&2; exit 1; }
+else
+  echo 'No Apple Development certificate. macOS will treat every build as a new app and ask for screen access again.' >&2
+fi
 rm -rf build/stage
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 build/Shatter "$app/Contents/MacOS/Shatter"
-cp examples/dashboard.png "$app/Contents/Resources/"
+cp LICENSE examples/dashboard.png "$app/Contents/Resources/"
 mkdir -p "$app/Contents/Resources/licenses/libwebp"
 cp native/vendor/libwebp-1.6.0/{COPYING,PATENTS} "$app/Contents/Resources/licenses/libwebp/"
 if [ -f skills/shatter/SKILL.md ]; then cp skills/shatter/SKILL.md "$app/Contents/Resources/"; fi
@@ -66,6 +79,7 @@ if [ "${SHATTER_BUILD:-release}" = dev ]; then
 fi
 plutil -lint -s "$app/Contents/Info.plist"
 sign() {
+  if [ -z "$team" ]; then codesign --force --timestamp=none --sign - --identifier "$2" "$1"; return; fi
   codesign --force --options runtime --timestamp=none --sign "$identity" --identifier "$2" --requirements "=designated => identifier \"$2\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$1"
 }
 mkdir -p "$app/Contents/Frameworks"
@@ -73,7 +87,8 @@ native="$app/Contents/Frameworks/ShatterNative.dylib"
 install -m 755 "build/native/$mode/ShatterNative.dylib" "$native"
 sign "$native" "$id.native"
 if [ -x app/bundle ] && [ "${SHATTER_WINDOW:-1}" = 1 ]; then
-  SHATTER_WINDOW_PROFILE="${SHATTER_WINDOW_PROFILE:-$mode}" app/bundle "$app" "$identity"
+  SHATTER_WINDOW_PROFILE="${SHATTER_WINDOW_PROFILE:-$mode}" app/bundle "$app"
+  sign "$app/Contents/Helpers/Shatter Window.app" "$id.window"
 fi
 sign "$app" "$id"
 codesign --verify --strict --deep "$app"

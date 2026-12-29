@@ -24,7 +24,3 @@ cp app/assets/Shatter.icns "$helper/Contents/Resources/"
 cp app/assets/Shatter.icns "$app/Contents/Resources/"
 cp app/assets/Lucide-LICENSE app/assets/fonts/OFL.txt "$helper/Contents/Resources/"
 plutil -replace CFBundleIconFile -string Shatter "$app/Contents/Info.plist"
-identity=${2:-$(security find-identity -v -p codesigning | sed -n 's/.*) \([0-9A-F]\{40\}\) "Apple Development: .*/\1/p' | head -1)}
-[ -n "$identity" ] || exit 1
-codesign --force --options runtime --timestamp=none --sign "$identity" --identifier si.wlkr.shatter.window --requirements '=designated => identifier "si.wlkr.shatter.window" and anchor apple generic and certificate leaf[subject.OU] = "QP9SJRTA44"' "$helper"
-codesign --verify --strict "$helper"

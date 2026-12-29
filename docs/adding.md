@@ -1,6 +1,6 @@
 # Adding a request
 
-Use Blood 0.0.21 from the repository root. Start with a command name, one `ask` string and a JSON reply. Give the window and MCP the same request as the CLI. Keep pure decisions in `core/`, state and files in `engine/`, and Apple framework calls in `native/`.
+Use Blood 0.0.26 from the repository root. Start with a command name, one `ask` string and a JSON reply. Give the window and MCP the same request as the CLI. Keep pure decisions in `core/`, state and files in `engine/`, and Apple framework calls in `native/`.
 
 ## Worked example
 

@@ -1107,7 +1107,7 @@ priv fn network_view(s: NetworkSession, range: u64, changed: bool) -> str needs 
             outages.push(NetworkOutage { from_ms, through_ms: .None })
         }
         let availability: Option<f64> = if samples.is_empty() { .None } else { .Some(up.to_f64() * 100.0 / samples.len().to_f64()) }
-        rows.push(NetworkSeries { name: target.name, host: target.host, port: target.port, samples, availability, latest, events, outages })
+        rows.push(NetworkSeries { name: target.name.clone(), host: target.host.clone(), port: target.port, samples, availability, latest, events, outages })
     }
     "{\"active\":${s.active},\"session\":${shatter.quote(s.id)},\"started\":${shatter.quote(s.wall)},\"interval_ms\":${s.interval_ms},\"seconds\":${s.seconds},\"from_ms\":$begin,\"through_ms\":$elapsed,\"changed\":$changed,\"targets\":${std.json.encode(rows)}}"
 }

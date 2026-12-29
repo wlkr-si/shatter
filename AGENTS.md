@@ -4,6 +4,7 @@ A macOS capture app for people and agents: capture, understand, mark up, compare
 
 Read [docs/architecture.md](docs/architecture.md) before changing code, [docs/edit.md](docs/edit.md) before touching annotations, and [wiki/index.md](wiki/index.md) before a decision.
 
+- **Open source.** Shatter is MIT licensed and public. Commits, issues and comments are all public, so keep home folder paths and private details out of each. Bundle only code and artwork whose license allows it inside an MIT app. GPL work stays out, ShareX's icons included.
 - **Clean room.** ShareX is GPL-3.0. Use only its public documentation and what the program visibly does. Never open, search or copy its source or assets, or a fork of it. Anomaly's clip has no licence, so read it for ideas and copy nothing.
 - **Languages.** Decisions, state, files, requests and commands are Blood. `native/*.m` is thin Objective-C that calls Apple frameworks and decides nothing. `app/` is Rust and Rune, only for the window. Look for a Blood or Rune package before writing your own.
 - **One core.** Everything a person can do is a request to the engine, a command and an entry in `describe`, in the same change. The window only sends requests.

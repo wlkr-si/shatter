@@ -129,7 +129,10 @@ impl Window {
             }
             match result {
                 Ok(value) => receive(s, value),
-                Err(error) => s.tools.failure = error,
+                Err(error) => {
+                    s.failed_at("tool-error");
+                    s.tools.failure = error;
+                }
             }
         });
     }
@@ -278,6 +281,7 @@ fn clipboard_read(s: &mut Window) {
                 Ok(reply) => reply,
                 Err(error) => {
                     s.tools.clipboard = Clipboard::default();
+                    s.failed_at("tool-error");
                     s.tools.failure = error;
                     return;
                 }

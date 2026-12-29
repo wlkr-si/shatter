@@ -317,6 +317,7 @@ void ShatterOpenSystem(void) {
     return @{@"changed":@YES};
   });
   ShatterRegister(@"saved.terminate", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (![input[@"reason"] length]) ShatterFinishClipboard();
     if ([input[@"signal"] boolValue]) ExitOnSignal();
     uint64_t token = [input[@"token"] unsignedLongLongValue];
     if (!token || !atomic_compare_exchange_strong(&pendingQuit, &token, 0)) return @{@"accepted":@NO};

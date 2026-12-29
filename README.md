@@ -1,12 +1,14 @@
 # Shatter
 
-Capture, read, mark up, compare and share pictures on macOS. Start with the [guide](docs/guide.md) for the shortcut, Library, editor and settings.
+Capture, read, mark up, compare and share pictures on macOS. [Try a selection](https://wlkr.si/shatter) or start with the [guide](docs/guide.md).
 
-![An offscreen Shatter editor with marks on an example chat](docs/pictures/editor.png)
+Press **Command–Shift–2** and drag. Press **F** before you drag to trace a freehand outline. Drag a picture or video into the Library to work with it locally. You can also drive Shatter [from a command](skills/shatter/SKILL.md).
+
+![An offscreen Shatter editor with marks on an example chat](docs/pictures/editor.webp)
 
 ## Install
 
-Shatter is alpha, version 0.0.6. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
+Shatter is alpha, version 0.0.7. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
 
 ```sh
 git clone https://github.com/wlkr-si/shatter && cd shatter
@@ -22,10 +24,11 @@ To try it without installing, use a private library and no shortcuts:
 ```sh
 tools/dev up --no-keys
 tools/dev import examples/dashboard.png
+tools/dev shot library.png --page library
 tools/dev down
 ```
 
-This copy works with files and generated frames.
+This copy works with files and generated frames. You can [drive a whole session offscreen](docs/guide.md#try-shatter-offscreen) without putting a window on your desktop.
 
 ## Limits
 

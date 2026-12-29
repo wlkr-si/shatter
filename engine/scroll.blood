@@ -61,6 +61,32 @@ priv fn checked_step(request: str, repair: bool) -> str {
     ""
 }
 
+priv fn frame_sources(files: Vec<str>) -> Vec<SourceRevision> needs { World } {
+    let sources = files.map { path => source_revision(path) }
+    if sources.any({ source => !source.id.is_empty() }) { sources } else { [] }
+}
+
+priv fn frame_protection(plan: str, sources: Vec<SourceRevision>, numbers: Vec<u64>, count: u64) -> str needs { World } {
+    if sources.is_empty() || (sources.len() == 1 && count > 1) { return "{}" }
+    let covers: Vec<shatter.FrameCover> = []
+    for i in 0..count {
+        let at = if numbers.is_empty() { i } else { numbers[i] - 1 }
+        if at >= sources.len() { return shatter.refuse("conflict", "The source pictures changed. Start the join again.") }
+        let id = sources[at].id
+        if id.is_empty() { continue }
+        let dir = "${home()}/captures/$id"
+        if !has_edit(dir) { continue }
+        let .Ok(doc) = try shatter.edit_decode(read_json("$dir/edit.json") ?? "") else { return shatter.refuse("refused", "The edit is unreadable.") }
+        let meta = capture(id)
+        let issue = shatter.project_covers(doc, option_count(meta, "w", 0), option_count(meta, "h", 0), i, plan, mut covers)
+        if !issue.is_empty() { return issue }
+    }
+    if covers.is_empty() { return "{}" }
+    let filters = covers.filter { cover => cover.color.is_empty() }
+    filters.append_move(covers.filter { cover => !cover.color.is_empty() })
+    shatter.put("{}", "covers", std.json.encode(filters))
+}
+
 priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, client: i32, sources: Vec<SourceRevision>) -> str needs { World } {
     let issue = check_sources(sources)
     if !issue.is_empty() { return issue }
@@ -75,6 +101,10 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, 
     let steps = std.json.decode<Vec<i64>>(shatter.field(request, "steps").encode()) ?? []
     let plan = shatter.stitch_plan(measured, step, numbers, option_count(request, "overlap", 0).to_i64(), shatter.text(request, "partial"), steps)
     if !shatter.text(plan, "code").is_empty() { return plan }
+    let protection = frame_protection(plan, sources, numbers, files.len())
+    if !shatter.text(protection, "code").is_empty() { return protection }
+    issue = check_sources(sources)
+    if !issue.is_empty() { return issue }
     if shatter.flag(request, "dry") { return shatter.put(shatter.put(plan, "dry", "true"), "changed", "false") }
     let mode = shatter.text(plan, "partial")
     let details = metadata.clone()
@@ -105,7 +135,8 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, 
         details = shatter.put_text(details, "name", "Estimated - ${shatter.text(metadata, "name")}")
         details = shatter.put(details, "tags", r#"["estimated"]"#)
     }
-    let record = save_stretch(plan, input, client, details, shatter.text(request, "out"), sources)
+    let render = shatter.copy_fields(plan, protection, ["covers"])
+    let record = save_stretch(render, input, client, details, shatter.text(request, "out"), sources)
     shatter.put(record, "stitch", plan)
 }
 
@@ -161,7 +192,7 @@ pub fn stitch(request: str, client: i32) -> str needs { World } {
         let stage = "${home()}/run/inbox/transfer-stitch-${std.sys.Clock.now()}"
         std.sys.Fs.create_dir_mode(stage, 448)?
         defer { std.sys.Fs.remove_tree(stage) ?? () }
-        let sources = picture_sources(request)
+        let sources = frame_sources(files)
         let issue = stage_sequence(request, stage, 2_147_483_648, client)?
         if !issue.is_empty() { return issue }
         let frames: Vec<str> = []
@@ -280,7 +311,7 @@ priv fn scroll_target(request: str, stage: str, mut sources: Vec<SourceRevision>
         }
         let files = std.json.decode<Vec<str>>(shatter.field(request, "files").encode()) ?? []
         if files.len() < 2 || files.len() > 256 { return shatter.refuse("usage", "Give 2 to 256 frame files in scroll order.") }
-        sources = picture_sources(request)
+        sources = frame_sources(files)
         return "{\"kind\":\"sequence\",\"count\":${files.len()}}"
     }
     if file {
@@ -706,6 +737,11 @@ priv fn scroll_change(request: str, client: i32 = -1) -> str needs { World } fai
         let result = start_scroll(mut run, request, replacing)?
         if !result.is_empty() { return result }
     } else if stop {
+        if run.state == "failed" && run.frames >= 2 && run.id.is_empty() {
+            let reason = if run.reason.is_empty() { "The frames could not be joined." } else { run.reason.clone() }
+            let failed = shatter.refuse("refused", "$reason The frames are still available. Use scroll retry to align or save them.")
+            return shatter.put(shatter.put(failed, "scroll", scroll_view(run)), "changed", "false")
+        }
         if !session.is_null() && run.state != "watching" {
             return shatter.refuse("conflict", "That scroll capture ended.")
         }

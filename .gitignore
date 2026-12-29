@@ -1,5 +1,6 @@
-build/
+/build
 .blood/
 target/
+/app/target
 .DS_Store
 *.log

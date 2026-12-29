@@ -74,13 +74,18 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
             continue
         }
         let option = args[i]
-        let allowed: Vec<str> = ["--out", "--format", "--max-kb", "--max-bytes", "--quality", "--png-colors",
+        let allowed: Vec<str> = ["--out", "--format", "--if-revision", "--max-kb", "--max-bytes", "--quality", "--png-colors",
             "--png-level", "--png-filter", "--jpeg-chroma", "--bmp-depth", "--edit", "--dither", "--lossless", "--optimize-png"]
         if !allowed.contains(option) { return option_usage(option, allowed, "Use --out PATH, --format FORMAT, --quality NUMBER or --edit JSON.") }
         if i + 1 == args.len() { return usage("Give $option a value.") }
         let value = args[i + 1]
         match option {
             "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
+            "--if-revision" => {
+                if !shatter.field(request, "if_revision").is_null() { return usage("Give --if-revision once.") }
+                let revision = std.num.parse_u64(value) ?? { return usage("Give a whole edit revision.") }
+                request = shatter.put(request, "if_revision", "$revision")
+            }
             "--format" => { request = shatter.put_text(request, "format", value) }
             "--max-kb" | "--max-bytes" | "--quality" |
             "--png-colors" | "--png-level" | "--png-filter" | "--jpeg-chroma" | "--bmp-depth" => {
@@ -108,7 +113,7 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
 pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if args[0] != "edit" { return export_command(args, dry) }
     if args.len() == 2 && args[1] == "kinds" { return ask("{\"ask\":\"edit.kinds\"}") }
-    if args.len() < 2 { return usage("Use edit ID [show|add|set|move|duplicate|remove|clear|order|crop|insert|pad|apply|undo|redo|reset|flush].") }
+    if args.len() < 2 { return usage("Use edit ID [show|add|set|move|duplicate|remove|clear|order|crop|insert|pad|apply|undo|redo|reset|flush|finish-review].") }
     let action = args.get(2) ?? "show"
     let request = "{\"ask\":${shatter.quote("edit.$action")},\"id\":${shatter.quote(args[1])},\"dry\":$dry}"
     let count = args.len()
@@ -118,6 +123,11 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     match action {
         "show" if count <= 3 => {}
+        "finish-review" if count == 5 && args[3] == "--if-revision" => {
+            let revision = std.num.parse_u64(args[4]) ?? { return usage("Give a whole edit revision.") }
+            request = shatter.put(request, "if_revision", "$revision")
+        }
+        "finish-review" if count == 3 => {}
         "undo" | "redo" | "reset" | "flush" | "clear" if count == 3 => {}
         "remove" | "duplicate" if count == 4 => {}
         "add" | "set" => {

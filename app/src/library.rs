@@ -1,7 +1,9 @@
 mod actions;
 mod compare;
 mod details;
+mod join;
 mod list;
+mod resize;
 mod viewer;
 use super::*;
 use chrono::{DateTime, Local};
@@ -124,11 +126,20 @@ impl Item {
         &self.id
     }
     fn current(&self) -> bool {
+        self.current_in(None)
+    }
+    fn image_version(&self) -> Option<&str> {
+        let version = field(&self.meta, "image_version");
+        let (directory, _) = version.split_once(':')?;
+        (self.modified.is_some() && self.current_in(Some(directory))).then_some(version)
+    }
+    fn current_in(&self, directory: Option<&str>) -> bool {
         let identity = field(&self.meta, "match_directory");
         let Some(dir) = self.path.parent() else { return false };
         dir.symlink_metadata().ok().is_some_and(|info| {
             info.is_dir()
                 && self.directory == Some(info.ino())
+                && directory.is_none_or(|expected| expected == format!("{}-{}", info.dev(), info.ino()))
                 && (identity.is_empty() || identity == format!("{}-{}", info.dev(), info.ino()))
                 && self.edited == has_edit(dir)
                 && (!self.edited || current_render(dir))
@@ -181,6 +192,13 @@ impl Preview {
     }
 }
 type Grid = Rc<Vec<(usize, usize, bool)>>;
+
+#[derive(Clone, PartialEq, Hash)]
+struct Picture {
+    id: String,
+    version: String,
+}
+
 #[derive(Default)]
 pub struct Library {
     pub(super) prefs: Value,
@@ -189,6 +207,8 @@ pub struct Library {
     drag_press: Cell<bool>,
     press_start: Option<(f32, f32)>,
     compare: Option<compare::Compare>,
+    join: Option<join::Join>,
+    resize: Option<resize::Resize>,
     choose_columns: bool,
     bar: [f32; 3],
     suggestions: Vec<String>,
@@ -199,7 +219,7 @@ pub struct Library {
     pub denied: bool,
     files_only: bool,
     shortcuts_active: bool,
-    query: TextEdit,
+    pub(super) query: TextEdit,
     displayed_query: String,
     submit_query: Option<String>,
     preview_size: [f32; 2],
@@ -208,6 +228,7 @@ pub struct Library {
     pub undo: Vec<String>,
     shared: BTreeSet<String>,
     picks: BTreeSet<String>,
+    pick_order: Vec<String>,
     anchor: String,
     details: bool,
     draft: Option<details::Draft>,
@@ -222,6 +243,7 @@ pub struct Library {
     layout: RefCell<Grid>,
     layout_version: u64,
     images: RefCell<VecDeque<(PathBuf, u16, Image)>>,
+    loading_images: Cell<bool>,
     in_grid: bool,
     deferred: bool,
     refresh_restored: bool,
@@ -292,6 +314,7 @@ impl Library {
         self.positions.clear();
         self.positions.extend(self.visible.iter().enumerate().map(|(pos, &i)| (self.items[i].id.clone(), pos)));
         self.picks.retain(|id| self.positions.contains_key(id.as_str()));
+        self.pick_order.retain(|id| self.picks.contains(id));
         if let Some(pos) = self.position() {
             self.selected = Some(self.items[self.visible[pos]].meta.clone());
         } else {
@@ -332,6 +355,8 @@ impl Library {
     }
     pub fn leave_grid(&mut self) {
         self.compare = None;
+        self.join = None;
+        self.resize = None;
         self.choose_columns = false;
         self.completing = false;
         self.viewer = None;
@@ -372,7 +397,9 @@ impl Library {
     }
     pub fn ready(&self) -> bool {
         let loaded = |img: &Image| img.is_ready() || img.error().is_some();
-        self.images.borrow().iter().all(|(_, _, image)| loaded(image)) && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full))
+        let ready = self.images.borrow().iter().all(|(_, _, image)| loaded(image)) && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full));
+        self.loading_images.set(!ready);
+        ready
     }
     fn evict(&self, cache: &ImageCache, stale: impl Fn(&Path) -> bool, stale_preview: impl Fn(&Path) -> bool) {
         self.images.borrow_mut().retain(|(path, _, image)| {
@@ -391,7 +418,7 @@ impl Library {
         let item = &self.items[i];
         let path = PathBuf::from(field(&meta, "thumb"));
         let Some(modified) = preview_stamp(&path) else { return };
-        if item.edited && item.modified == Some(modified) && item.path == path {
+        if item.edited && item.modified == Some(modified) && item.path == path && item.meta["image_version"] == meta["image_version"] {
             return;
         }
         self.evict(cache, |p| p == item.path || p == path, |p| p.parent() == path.parent());
@@ -407,7 +434,8 @@ impl Library {
         self.thumbnail(cache, &self.items[i]).warm()
     }
     pub fn poll(&mut self) -> bool {
-        (self.large || self.prefs["library_preview"] == true) && self.preview.get_mut().as_mut().is_some_and(Preview::advance)
+        let loaded = self.loading_images.get() && self.ready();
+        (self.large || self.prefs["library_preview"] == true) && self.preview.get_mut().as_mut().is_some_and(Preview::advance) || loaded
     }
     fn update(&mut self, entries: Vec<Item>, cache: Option<&ImageCache>) {
         if !std::mem::take(&mut self.refresh_restored)
@@ -430,7 +458,8 @@ impl Library {
                 let Some(id) = path.parent().and_then(Path::file_name).and_then(|v| v.to_str()) else { return true };
                 let old = self.items.iter().find(|it| it.id() == id);
                 let new = entries.iter().find(|it| it.id() == id);
-                !matches!((old, new), (Some(a),Some(b)) if a.path == b.path && a.modified == b.modified && a.directory == b.directory)
+                !matches!((old, new), (Some(a),Some(b)) if a.path == b.path && a.modified == b.modified && a.directory == b.directory
+                    && a.meta["image_version"] == b.meta["image_version"])
             };
             self.evict(cache, stale, stale);
         }
@@ -454,10 +483,28 @@ impl Library {
     fn index(&self, id: &str) -> Option<usize> {
         self.positions.get(id).map(|&pos| self.visible[pos])
     }
+    fn image_version(&self, id: &str) -> Option<&str> {
+        self.items[self.index(id)?].image_version()
+    }
+    fn picked_pictures(&self) -> Option<Vec<Picture>> {
+        self.pick_order.iter().map(|id| Some(Picture { id: id.clone(), version: self.image_version(id)?.to_owned() })).collect()
+    }
+    fn unchanged_picture(&self, source: &Picture) -> Option<&Item> {
+        let item = &self.items[self.index(&source.id)?];
+        (item.image_version() == Some(source.version.as_str())).then_some(item)
+    }
     fn pick_id(&mut self, id: &str, extend: bool, toggle: bool) {
         if let Some(i) = self.index(id) {
             self.pick(i, extend, toggle);
         }
+    }
+    fn clear_picks(&mut self) {
+        self.picks.clear();
+        self.pick_order.clear();
+    }
+    fn select_in_order(&mut self, ids: Vec<String>) {
+        self.picks = ids.iter().cloned().collect();
+        self.pick_order = ids;
     }
     fn pick(&mut self, i: usize, extend: bool, toggle: bool) {
         let Some(item) = self.items.get(i) else { return };
@@ -465,17 +512,21 @@ impl Library {
         self.draft = None;
         self.selected = Some(item.meta.clone());
         if !toggle {
-            self.picks.clear()
+            self.clear_picks()
         }
         if extend && let (Some(&start), Some(&end)) = (self.positions.get(self.anchor.as_str()), self.positions.get(id.as_str())) {
             for &j in &self.visible[start.min(end)..=start.max(end)] {
                 self.picks.insert(self.items[j].id().into());
             }
+            self.pick_order = self.visible.iter().map(|&i| self.items[i].id()).filter(|id| self.picks.contains(*id)).map(str::to_owned).collect();
         } else {
             self.anchor = id.clone();
             if !self.picks.insert(id.clone()) {
                 self.picks.remove(&id);
+                self.pick_order.retain(|v| v != &id);
                 self.selected = self.visible.iter().map(|&j| &self.items[j]).find(|v| self.picks.contains(v.id())).map(|v| v.meta.clone());
+            } else {
+                self.pick_order.push(id);
             }
         }
         if self.picks.is_empty() {
@@ -723,6 +774,7 @@ impl Window {
                 }
                 let root = line::home().join("captures");
                 let mut entries = Vec::new();
+                let mut cursors = BTreeSet::new();
                 let mut answer = ask(request.clone())?;
                 std::thread::scope(|scope| loop {
                     if generation != current.load(Ordering::Relaxed) {
@@ -730,8 +782,11 @@ impl Window {
                     }
                     let Value::Array(batch) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
                     let before = field(&answer, "next_before");
-                    let next = if listing && !before.is_empty() {
-                        if request["before"].as_str().is_some_and(|last| last <= before) {
+                    let next = if !before.is_empty() {
+                        if batch.last().is_none_or(|item| field(item, "id") != before)
+                            || !cursors.insert(before.to_owned())
+                            || listing && request["before"].as_str().is_some_and(|last| last <= before)
+                        {
                             return Err("Cannot continue the capture list.".into());
                         }
                         request["before"] = json!(before);
@@ -873,6 +928,12 @@ fn source(kind: &str) -> String {
     }
 }
 
+const SELECTION_CHANGED: &str = "The selection changed. Check it and try again.";
+
+fn save_capture(id: &str, version: &str) -> Reply<Value> {
+    line::file_command(&["save", id, "--if-unchanged", version])
+}
+
 fn details(l: &Library, k: Look, v: &Value) -> El {
     let panel = col().grow(0.).gap(12.).px(12.).py(12.).child(light::card(k)).child(
         row().w_full().center_y().justify_between().child(k.label("Details", k.ink, 14., 600.)).child(glyph(
@@ -885,9 +946,14 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
     );
     let action = if v["kind"] == "video" {
         let id = field(v, "id").to_owned();
+        let version = field(v, "image_version").to_owned();
         button(k, "save-video", "Save", true, move |s, _| {
+            if s.library.image_version(&id) != Some(version.as_str()) {
+                return s.fail(SELECTION_CHANGED.into());
+            }
             let capture = id.clone();
-            s.run(move || line::file_command(&["save", &capture]), |s, response| s.notice = format!("Saved {}", field(&response, "path")))
+            let version = version.clone();
+            s.run(move || save_capture(&capture, &version), |s, response| s.notice = format!("Saved {}", field(&response, "path")))
         })
     } else {
         button(k, "edit", "Edit", false, |s, _| s.go("Editor"))
@@ -1038,19 +1104,24 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
 #[derive(PartialEq)]
 struct DropSource {
     id: String,
-    dir: PathBuf,
-    directory: u64,
+    version: String,
+    picture: (u64, i64, i64),
     edit: Option<(u64, i64, i64)>,
 }
 
 impl DropSource {
-    fn read(id: &str, dir: &Path) -> Option<Self> {
-        let directory = directory_inode(dir)?;
-        let edit = preview_stamp(&dir.join("edit.json"));
-        if has_edit(dir) != edit.is_some() {
+    fn read(item: &Item) -> Option<Self> {
+        let version = item.image_version()?.to_owned();
+        let picture = if item.edited { item.modified? } else { preview_stamp(Path::new(field(&item.meta, "original")))? };
+        let edit = preview_stamp(&item.path.parent()?.join("edit.json"));
+        if item.edited != edit.is_some() {
             return None;
         }
-        Some(Self { id: id.to_owned(), dir: dir.to_owned(), directory, edit })
+        Some(Self { id: item.id().to_owned(), version, picture, edit })
+    }
+
+    fn current(&self, library: &Library) -> bool {
+        library.index(&self.id).and_then(|i| Self::read(&library.items[i])).as_ref() == Some(self)
     }
 }
 
@@ -1075,7 +1146,15 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
         if !(if picked { l.picks.contains(item.id()) } else { item.id() == id }) {
             continue;
         }
-        sources.push(DropSource::read(item.id(), item.path.parent()?)?);
+        let Some(source) = DropSource::read(item) else {
+            l.drop_files.take();
+            s.worker.as_ref()?.0.update(|s, _| s.fail(SELECTION_CHANGED.into()));
+            return None;
+        };
+        sources.push(source);
+    }
+    if sources.is_empty() || (picked && sources.len() != l.picks.len()) {
+        return None;
     }
     let sources = Arc::new(sources);
     let (handle, _) = s.worker.as_ref()?;
@@ -1097,10 +1176,19 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
         let (send, receive) = std::sync::mpsc::sync_channel(0);
         std::thread::spawn(move || {
             let ids: Vec<_> = token.iter().map(|source| &source.id).collect();
-            let result = ask(json!({"ask":"clipboard.drag","paths":ids})).map(|v| line::strings(&v, "files").map(str::to_owned).collect::<Vec<_>>());
+            let versions: Vec<_> = token.iter().map(|source| &source.version).collect();
+            let result = ask(json!({"ask":"clipboard.drag","paths":ids,"if_unchanged":versions}))
+                .map(|v| line::strings(&v, "files").map(str::to_owned).collect::<Vec<_>>());
             if let Err(err) = send.send(result) {
                 handle.update(move |s, _| {
-                    let Some(waiting) = s.library.drop_files.get_mut().as_mut().filter(|d| Arc::ptr_eq(&d.sources, &token)) else { return };
+                    if !s.library.drop_files.get_mut().as_ref().is_some_and(|d| Arc::ptr_eq(&d.sources, &token)) {
+                        return;
+                    }
+                    if token.iter().any(|source| !source.current(&s.library)) {
+                        s.library.drop_files.take();
+                        return s.fail(SELECTION_CHANGED.into());
+                    }
+                    let Some(waiting) = s.library.drop_files.get_mut().as_mut() else { return };
                     match err.0 {
                         Ok(files) if drop_paths_exist(&files, token.len()) => {
                             waiting.paths = files;
@@ -1140,7 +1228,7 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
         s.worker.as_ref()?.0.update(|s, _| s.fail("The files are unavailable. Drag again.".into()));
         return None;
     }
-    if sources.iter().any(|v| DropSource::read(&v.id, &v.dir).as_ref() != Some(v)) {
+    if sources.iter().any(|v| !v.current(l)) {
         s.worker.as_ref()?.0.update(|s, _| s.fail("The selection changed. Drag again.".into()));
         return None;
     }
@@ -1363,6 +1451,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
     let strips = col()
         .key(format!("capture-rows-{cols}"))
         .growth(rune::GrowthSpec { spring: motion::ENTER, ..Default::default() })
+        .scroll_anchor_off_top()
         .w_full()
         .px(24.)
         .pb(18.)
@@ -1447,10 +1536,39 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
     }
     bar
 }
+fn picture_choices(
+    k: Look,
+    key: &str,
+    label: &str,
+    values: [(&'static str, &'static str); 3],
+    current: &str,
+    busy: bool,
+    select: fn(&mut Window, &'static str),
+) -> El {
+    let mut controls = row().w_full().gap(6.).center_y().flex_wrap().role("radiogroup").label(label.to_owned()).focus_group().focus_follows().tab_always(true);
+    for (value, title) in values {
+        let selected = value == current;
+        let choice = ui::control(k, &format!("{key}-{value}"), title, move |s, _| {
+            if !selected {
+                select(s, value);
+            }
+        })
+        .px(12.)
+        .role("radio")
+        .checked(selected)
+        .focus_selected(selected)
+        .disabled(busy)
+        .fill(if selected { k.focus.alpha(0.15) } else { k.mat })
+        .child(k.label(title, if selected { k.focus } else { k.ink }, 13., 500.).a11y_hidden());
+        controls = controls.child(choice);
+    }
+    controls
+}
+
 fn accepts_files(s: &Window) -> bool {
     let l = &s.library;
     s.page == "Library" && s.words.is_none() && !s.capture_menu && !s.tools.menu
-        && l.viewer.is_none() && l.compare.is_none() && !l.large && l.draft.is_none() && l.tag.is_none()
+        && l.viewer.is_none() && l.compare.is_none() && l.join.is_none() && l.resize.is_none() && !l.large && l.draft.is_none() && l.tag.is_none()
         && !l.choose_columns && l.menu.is_none() && !(l.completing && !l.suggestions.is_empty())
 }
 
@@ -1470,7 +1588,7 @@ fn import_files(s: &mut Window, paths: &[PathBuf], tx: &mut Tx) {
     let filters = s.library.filters.clone();
     s.run(
         move || {
-            let mut ids = BTreeSet::new();
+            let mut ids = Vec::new();
             let mut last = None;
             let mut failure = None;
             for path in paths {
@@ -1480,7 +1598,7 @@ fn import_files(s: &mut Window, paths: &[PathBuf], tx: &mut Tx) {
                 };
                 match reply {
                     Ok(item) => {
-                        ids.insert(field(&item, "id").to_owned());
+                        ids.push(field(&item, "id").to_owned());
                         last = Some(item);
                     }
                     Err(why) => {
@@ -1499,7 +1617,7 @@ fn import_files(s: &mut Window, paths: &[PathBuf], tx: &mut Tx) {
                 if accepts_files(s) && s.library.picks == picked && s.library.query.text == query && s.library.filters == filters {
                     let l = &mut s.library;
                     l.anchor = field(&item, "id").to_owned();
-                    l.picks = ids;
+                    l.select_in_order(ids);
                     l.selected = Some(item);
                     if count > 1 {
                         l.details = false;
@@ -1550,6 +1668,12 @@ fn library_alerts(mut page: El, l: &Library, k: Look, leading: f32) -> El {
 
 pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     let l = &s.library;
+    if let Some(join) = &l.join {
+        return join::view(s, k, join);
+    }
+    if let Some(resize) = &l.resize {
+        return resize::view(s, k, resize);
+    }
     if let Some(c) = &l.compare {
         return compare::view(s, k, c);
     }
@@ -1624,7 +1748,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
         .placeholder("Search", k.soft)
         .on_edit(|s: &mut Window| &mut s.library.query)
         .on_input_change(|s: &mut Window, tx| {
-            tx.scroll_to_y("captures", 0.);
+            tx.scroll_to_instant("captures", 0., 0.);
             s.library.completing = true;
             s.library.submit_query = None;
             s.search()
@@ -1652,7 +1776,8 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
         .child(icon(&icons::SEARCH, 15.).color(k.soft))
         .child(input);
     if !l.query.text.is_empty() {
-        search = search.child(glyph(k, "clear-search", "Clear search", &icons::X, |s, _| {
+        search = search.child(glyph(k, "clear-search", "Clear search", &icons::X, |s, tx| {
+            tx.scroll_to_instant("captures", 0., 0.);
             s.library.query = TextEdit::new("");
             s.library.completing = false;
             s.library.submit_query = None;
@@ -1671,7 +1796,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     if s.pending > 0 && l.denied {
         heading = heading.child(k.working().pl(10.));
     } else if !l.items.is_empty() || s.pending == 0 {
-        heading = heading.child(k.label(&l.visible.len().to_string(), k.soft, 14., 400.).pl(10.));
+        heading = heading.child(k.label(&l.visible.len().to_string(), k.soft, 14., 400.).key("capture-count").pl(10.));
     }
     page = page.on_any_press(|s: &mut Window, button, p, tx| {
         if button == rune::PointerButton::Primary {
@@ -1776,8 +1901,10 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
             let text = library_text(text.trim_matches('"'));
             popup = popup.child(
                 ui::control(k, &format!("complete-{i}"), &format!("{text}, {category}"), move |s, tx| {
+                    tx.scroll_to_instant("captures", 0., 0.);
                     s.library.query = TextEdit::new(&value);
                     s.library.completing = false;
+                    s.library.submit_query = None;
                     tx.blur();
                     s.search()
                 })
@@ -1820,7 +1947,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
                     s.library.filters[i] = option.clone();
                     s.library.menu = None;
                     s.library.filter();
-                    tx.scroll_to_y("captures", 0.);
+                    tx.scroll_to_instant("captures", 0., 0.);
                 })
                 .w_full()
                 .justify_start()

@@ -17,13 +17,14 @@ pub struct Settings {
     profiles: Vec<Value>,
     active: String,
     folder: Option<usize>,
-    search: TextEdit,
+    pub(super) search: TextEdit,
     menu_items: Vec<Value>,
     pointer: Option<&'static str>,
     accent_open: bool,
     lit: bool,
     sound_actions: Vec<Value>,
     selection_key: Option<(usize, &'static str)>,
+    selection_error: Option<(&'static str, String)>,
     route: Option<String>,
     extension: TextEdit,
 }
@@ -37,6 +38,7 @@ struct Setting {
     order: usize,
     choices: Vec<(String, String)>,
     value: Value,
+    builtins: Value,
     cleared: Option<String>,
     edit: TextEdit,
 }
@@ -212,6 +214,7 @@ impl Window {
                             cleared: None,
                             edit,
                             value,
+                            builtins: item["builtins"].clone(),
                         })
                     })
                     .collect();
@@ -219,6 +222,15 @@ impl Window {
             },
         )
     }
+    fn invalid_setting(&mut self, index: usize, why: String, tool: Option<&'static str>) {
+        self.failed_at(self.settings.fields.get(index).map_or_else(|| "clash-uploader".into(), |item| format!("clash-{}", item.key)));
+        if let Some(tool) = tool {
+            self.settings.selection_error = Some((tool, why));
+        } else {
+            self.settings.errors.insert(index, why);
+        }
+    }
+
     fn save_setting(&mut self, index: usize, tx: &mut Tx) {
         let Some(item) = self.settings.fields.get(index) else { return };
         let key = item.key.clone();
@@ -228,14 +240,14 @@ impl Window {
             "integer" | "number" => match numeric_value(&key, &item.kind, &item.edit.text) {
                 Some(value) => value,
                 None => {
-                    self.settings.errors.insert(index, "Enter a number.".into());
+                    self.invalid_setting(index, "Enter a number.".into(), None);
                     return;
                 }
             },
             _ => match serde_json::from_str(&item.edit.text) {
                 Ok(value) => value,
                 Err(_) => {
-                    self.settings.errors.insert(index, "Enter a valid value.".into());
+                    self.invalid_setting(index, "Enter a valid value.".into(), None);
                     return;
                 }
             },
@@ -273,7 +285,7 @@ impl Window {
                     }
                 }
                 Err(why) => {
-                    s.settings.errors.insert(index, why);
+                    s.invalid_setting(index, why, None);
                 }
             }
         })
@@ -288,6 +300,7 @@ impl Window {
         let requested = key.clone();
         let expected = item.value.clone();
         let edit = item.edit.text.clone();
+        let selection = self.settings.selection_key.filter(|&(i, _)| i == index && !undo).map(|(_, tool)| (tool, field(&value, tool).to_owned()));
         if self.settings.folder == Some(index) || tx.focused().is_some_and(|id| id.starts_with("choose-") || id.starts_with("clear-hotkey_")) {
             tx.focus_when_shown(format!("setting-{key}"), true);
         }
@@ -317,11 +330,22 @@ impl Window {
                         if requested.starts_with("hotkey_") && why.starts_with("macOS could not register ") {
                             why = format!("macOS couldn’t register {}.", symbols(&edit));
                         }
-                        s.settings.errors.insert(index, why);
+                        if let Some((tool, chord)) = selection {
+                            item.edit = TextEdit::new(setting_text(&item.key, &item.value));
+                            if let Some(&used) = SELECTION_SHORTCUTS.iter().find(|&&id| selection_keys(item, id).any(|key| key == chord)) {
+                                why = format!("{} is in use by {}.", symbols(&chord), selection_tool_name(used));
+                            }
+                            s.invalid_setting(index, why, Some(tool));
+                            return;
+                        }
+                        s.invalid_setting(index, why, None);
                         return;
                     }
                 };
                 s.settings.errors.remove(&index);
+                if requested == "overlay_shortcuts" {
+                    s.settings.selection_error = None;
+                }
                 if let Some(actions) = reply["sound_actions"].as_array() {
                     s.settings.sound_actions = actions.clone();
                 }
@@ -430,23 +454,26 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if let Some((index, tool)) = s.settings.selection_key {
+        s.settings.selection_error = None;
         if e.key == Key::Escape {
             s.settings.selection_key = None;
+            tx.focus_when_shown(format!("selection-key-{tool}"), true);
             return true;
         }
         if let Some(key) = editor::shortcut(e, tx) {
             let mut values = s.settings.fields[index].value.as_object().cloned().unwrap_or_default();
-            if key == "delete" {
-                values.remove(tool);
-            } else {
+            values.remove(selection_binding(&s.settings.fields[index].value, tool));
+            if key != "delete" {
                 let letter = key.strip_prefix("shift+").unwrap_or(&key);
                 if letter.len() != 1 || !letter.as_bytes()[0].is_ascii_lowercase() {
+                    s.invalid_setting(index, "Press a letter, with or without Shift.".into(), Some(tool));
                     return true;
                 }
                 values.insert(tool.into(), json!(key));
             }
-            s.settings.selection_key = None;
             change_value(s, index, json!(values), tx);
+            s.settings.selection_key = None;
+            tx.focus_when_shown(format!("selection-key-{tool}"), true);
         }
         return true;
     }
@@ -458,7 +485,7 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         _ => match chord(e) {
             Some(v) => v,
             None => {
-                s.settings.errors.insert(i, "Include ⌘, ⌃ or ⌥".into());
+                s.invalid_setting(i, "Include ⌘, ⌃ or ⌥".into(), None);
                 return true;
             }
         },
@@ -473,7 +500,7 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             .map(|(_, x)| x.title.as_str())
             .or_else(|| s.settings.workflows.iter().find(|w| symbols(field(w, "hotkey")) == symbols(&shortcut)).map(|w| field(w, "name")));
         if let Some(name) = taken {
-            s.settings.errors.insert(i, format!("{} is in use by {name}.", symbols(&shortcut)));
+            s.invalid_setting(i, format!("{} is in use by {name}.", symbols(&shortcut)), None);
             return true;
         }
     }
@@ -817,6 +844,11 @@ fn pointer_actions(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El 
 }
 
 const SELECTION_SHORTCUTS: &[&str] = &[
+    "rectangle",
+    "ellipse",
+    "freehand",
+    "ruler",
+    "picker",
     "select",
     "arrow",
     "rect",
@@ -836,14 +868,6 @@ const SELECTION_SHORTCUTS: &[&str] = &[
     "spotlight",
     "callout",
     "emoji",
-    "ruler",
-    "picker",
-    "rectangle",
-    "ellipse",
-    "freehand",
-    "box",
-    "highlight",
-    "cover",
 ];
 
 const SELECTION_ORDER: &[(&str, &str)] = &[
@@ -851,6 +875,7 @@ const SELECTION_ORDER: &[(&str, &str)] = &[
     ("arrow", "Arrow"),
     ("box", "Rectangle mark"),
     ("text", "Text"),
+    ("pen", "Pen"),
     ("highlight", "Highlighter"),
     ("pixelate", "Pixelate"),
     ("cover", "Redact"),
@@ -861,6 +886,7 @@ const SELECTION_ORDER: &[(&str, &str)] = &[
     ("share", "Share"),
     ("edit", "Edit"),
     ("more", "More"),
+    ("return", "Take picture"),
     ("capture", "Capture"),
     ("ruler", "Ruler"),
     ("picker", "Color picker"),
@@ -894,34 +920,73 @@ const SELECTION_ORDER: &[(&str, &str)] = &[
     ("palette", "Color palette"),
 ];
 
-fn selection_tool_name(id: &str) -> &str {
-    let tool = match id {
-        "oval" => "ellipse",
-        "box" => "rect",
-        "highlight" => "marker",
-        "cover" => "redact",
-        _ => id,
-    };
-    editor::tool_name(tool).unwrap_or_else(|| {
-        SELECTION_ORDER.iter().find(|(name, _)| *name == id).map_or(if id == "clone" { "Clone" } else { "Selection tool" }, |(_, title)| *title)
-    })
+fn selection_tool_name(id: &str) -> &'static str {
+    match id {
+        "oval" => "Draw ellipse",
+        "rect" => "Draw rectangle",
+        "clone" => "Clone",
+        _ => SELECTION_ORDER
+            .iter()
+            .find(|(name, _)| *name == id)
+            .map(|(_, title)| *title)
+            .or_else(|| editor::tool_name(id))
+            .unwrap_or("Selection tool"),
+    }
 }
 
-fn selection_shortcuts(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
+fn selection_binding<'a>(value: &Value, tool: &'a str) -> &'a str {
+    match tool {
+        "rect" if value["box"].is_string() => "box",
+        "marker" if value["highlight"].is_string() => "highlight",
+        "redact" if value["cover"].is_string() => "cover",
+        _ => tool,
+    }
+}
+
+fn selection_keys<'a>(item: &'a Setting, tool: &'static str) -> impl Iterator<Item = &'a str> {
+    line::strings(&item.builtins, tool).chain(item.value[selection_binding(&item.value, tool)].as_str())
+}
+
+fn matches_selection_tool(item: &Setting, tool: &str, terms: &[&str]) -> bool {
+    let name = selection_tool_name(tool).to_lowercase();
+    terms.iter().all(|term| item.search.contains(*term) || name.contains(*term) || tool.contains(*term))
+}
+
+fn selection_shortcuts(s: &Window, k: Look, i: usize, item: &Setting, w: f32, terms: &[&str]) -> El {
     let open = s.settings.choices == Some(i);
-    let count = item.value.as_object().map_or(0, |map| map.len());
-    let label = if count == 0 { "Default shortcuts".to_owned() } else { format!("{count} additional shortcuts") };
-    let mut body = col().w(w).gap(4.).child(disclosure(k, item, &label, open, i, w));
-    if open {
+    let filtered = terms.iter().any(|term| !item.search.contains(*term));
+    let mut body = col().w(w).gap(4.);
+    if !filtered {
+        let label = match item.value.as_object().map_or(0, |map| map.len()) {
+            0 => "Default shortcuts".to_owned(),
+            1 => "1 additional shortcut".to_owned(),
+            count => format!("{count} additional shortcuts"),
+        };
+        body = body.child(disclosure(k, item, &label, open, i, w));
+    }
+    if open || filtered {
         let mut list = col().w_full().gap(3.).panel(k, 0.5, 0.);
-        for &tool in SELECTION_SHORTCUTS.iter().filter(|&&tool| !matches!(tool, "box" | "highlight" | "cover") || item.value[tool].is_string()) {
+        for &tool in SELECTION_SHORTCUTS.iter().filter(|&&tool| !filtered || matches_selection_tool(item, tool, terms)) {
             let title = selection_tool_name(tool);
             let current = s.settings.selection_key == Some((i, tool));
-            let label = if current { "Press a key…".into() } else { symbols(field(&item.value, tool)) };
+            let label = if current { "Press a key…".into() } else { selection_keys(item, tool).map(symbols).collect::<Vec<_>>().join(" / ") };
+            let error = s.settings.selection_error.as_ref().filter(|(id, _)| *id == tool);
             list = list.child(
                 control(k, &format!("selection-key-{tool}"), &format!("{title}, {label}"), move |s, tx| {
+                    if s.settings.writing.contains(&i) {
+                        return;
+                    }
                     tx.blur();
+                    s.settings.recording = None;
+                    s.settings.errors.remove(&i);
+                    s.settings.selection_error = None;
                     s.settings.selection_key = (!current).then_some((i, tool));
+                })
+                .invalid(error.is_some())
+                .help(if item.value[selection_binding(&item.value, tool)].is_string() {
+                    "Change the extra shortcut or press Delete to remove it"
+                } else {
+                    "Add a shortcut"
                 })
                 .w_full()
                 .px(9.)
@@ -929,6 +994,9 @@ fn selection_shortcuts(s: &Window, k: Look, i: usize, item: &Setting, w: f32) ->
                 .child(k.label(title, k.ink, 13., 500.).min_w(0.).truncate())
                 .child(k.label(&label, if current { k.focus } else { k.soft }, 13., 500.)),
             );
+            if let Some((_, why)) = error {
+                list = list.child(k.failure(&library_text(why)).key("clash-overlay_shortcuts").px(9.).wrap_anywhere());
+            }
         }
         body = body.child(list)
     }
@@ -1237,7 +1305,7 @@ fn strength(k: Look, i: usize, item: &Setting, w: f32) -> El {
     row().w(w).center_y().justify_between().child(slider).child(k.label(&format!("{value:.0}%"), k.ink, 13., 500.).a11y_hidden())
 }
 
-fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
+fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32, terms: &[&str]) -> El {
     let key = format!("setting-{}", item.key);
     let mut tail = row().center_y().gap(6.);
     if item.kind == "boolean" {
@@ -1262,7 +1330,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     } else if matches!(item.key.as_str(), "toast_clicks" | "overlay_buttons") {
         tail = tail.child(pointer_actions(s, k, i, item, w))
     } else if item.key == "overlay_shortcuts" {
-        tail = tail.child(selection_shortcuts(s, k, i, item, w))
+        tail = tail.child(selection_shortcuts(s, k, i, item, w, terms))
     } else if item.key == "overlay_order" {
         tail = tail.child(selection_order(s, k, i, item, w))
     } else if item.key == "upload_routes" {
@@ -1439,6 +1507,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 s.settings.choices = None;
                 s.settings.recording = None;
                 s.settings.selection_key = None;
+                s.settings.selection_error = None;
                 tx.scroll_to_instant("scroll-settings", 0., 0.);
             }),
     );
@@ -1446,7 +1515,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         let fields = s.settings.fields.iter().enumerate().filter(|(_, item)| {
             item.group == title
                 && (!terms.is_empty() || title != "Sounds" || sound || item.key == "sound")
-                && terms.iter().all(|term| item.search.contains(*term))
+                && (terms.iter().all(|term| item.search.contains(*term))
+                    || item.key == "overlay_shortcuts" && SELECTION_SHORTCUTS.iter().any(|tool| matches_selection_tool(item, tool, &terms)))
         });
         let show_uploader = title == "Uploads" && terms.iter().all(|term| "uploads default uploader".contains(*term));
         let mut fields = fields.peekable();
@@ -1457,7 +1527,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         let mut body =
             col().key(format!("group-{title}")).w_full().gap(3. + k.space() / 2.).child(k.label(title, k.soft, 13., 600.).role("heading").mb(3.));
         for (i, item) in fields {
-            body = body.child(setting_row(s, k, i, item, w));
+            body = body.child(setting_row(s, k, i, item, w, &terms));
         }
         if show_uploader {
             body = body.child(row().w_full().center_y().justify_between().child(setting_label(k, "Default uploader")).child(menu(
@@ -1468,7 +1538,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 w,
             )));
             if let Some(why) = s.settings.errors.get(&s.settings.fields.len()) {
-                body = body.child(k.failure(&library_text(why)).wrap_anywhere());
+                body = body.child(k.failure(&library_text(why)).key("clash-uploader").wrap_anywhere());
             }
         }
         list = list.child(body)

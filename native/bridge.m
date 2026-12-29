@@ -202,6 +202,7 @@ void shatter_app_run(void) {
 }
 
 void shatter_app_stop(void) {
+  ShatterFinishClipboard();
   ShatterAfter(DISPATCH_TIME_NOW, ^{
     [NSApp stop:nil];
     NSEvent *nudge = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];

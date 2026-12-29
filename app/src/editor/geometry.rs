@@ -71,6 +71,7 @@ pub struct Rotation {
 impl Rotation {
     pub fn new(m: &Value, b: Bounds) -> Self {
         let center = match kind(m) {
+            _ if m["points"].is_array() => b.center(),
             "cut" | "line" | "arrow" | "emoji" | "pen" | "marker" => b.center(),
             "magnify" => [n(&m["to"], "x"), n(&m["to"], "y")],
             _ => [n(m, "x") + n(m, "w") / 2., n(m, "y") + n(m, "h") / 2.],
@@ -153,6 +154,30 @@ fn distance(p: Point, a: Point, b: Point) -> f32 {
     (x - t * u).hypot(y - t * v)
 }
 
+pub fn outline(tool: &str, mut path: Vec<Point>) -> Vec<Point> {
+    if path.len() < 3 {
+        return path;
+    }
+    if tool == "polygon" {
+        path.push(path[0]);
+    } else if tool == "freeform" {
+        let midpoint = |a: Point, b: Point| Bounds(a, b).center();
+        let mut start = midpoint(path[path.len() - 1], path[0]);
+        let mut curve = vec![start];
+        for (i, &control) in path.iter().enumerate() {
+            let end = midpoint(control, path[(i + 1) % path.len()]);
+            let steps = ((distance(control, start, end) * 2.).sqrt().ceil() as usize).clamp(1, 32);
+            for j in 1..=steps {
+                let t = j as f32 / steps as f32;
+                curve.push(std::array::from_fn(|a| (1. - t).powi(2) * start[a] + 2. * (1. - t) * t * control[a] + t * t * end[a]));
+            }
+            start = end;
+        }
+        return curve;
+    }
+    path
+}
+
 pub fn hit(m: &Value, p: Point, margin: f32, b: Bounds) -> bool {
     if m["hidden"] == true || m["locked"] == true {
         return false;
@@ -168,7 +193,19 @@ pub fn hit(m: &Value, p: Point, margin: f32, b: Bounds) -> bool {
     }
     let threshold = margin + n(m, "width") / 2.;
     if m["points"].is_array() {
-        return points(m).windows(2).any(|pair| distance(p, pair[0], pair[1]) < threshold);
+        if !b.contains(p, threshold) {
+            return false;
+        }
+        let path = outline(kind(m), points(m));
+        if path.windows(2).any(|edge| distance(p, edge[0], edge[1]) <= threshold) {
+            return true;
+        }
+        return matches!(kind(m), "freeform" | "polygon")
+            && m["fill"].as_str().is_some_and(|v| v.len() != 9 || !v.ends_with("00"))
+            && path.windows(2).fold(false, |inside, edge| {
+                let [a, b] = [edge[0], edge[1]];
+                inside ^ ((a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]))
+            });
     }
     if matches!(kind(m), "line" | "arrow") {
         return shaft(m, b).windows(2).any(|ab| distance(p, ab[0], ab[1]) < threshold);
@@ -219,6 +256,15 @@ pub fn resize(m: &Value, b: Bounds, index: usize, p: Point) -> Value {
             for i in 0..2 {
                 if (old[i] - from[i]).abs() > 0.01 {
                     q[i] = from[i] + (q[i] - from[i]) * (p[i] - from[i]) / (old[i] - from[i]);
+                }
+            }
+        }
+        if n(m, "rotate") != 0. {
+            let center = Bounds::enclosing(path.iter().copied()).center();
+            let next = rotation.apply(center);
+            for q in &mut path {
+                for i in 0..2 {
+                    q[i] += next[i] - center[i];
                 }
             }
         }

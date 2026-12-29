@@ -17,6 +17,7 @@ priv struct Part {
     name: str
     words: str
     focused: bool
+    disabled: bool
     can: bool
 }
 
@@ -31,7 +32,10 @@ priv struct Window {
     door: str
     app: str
     running: bool = false
+    offscreen: bool = false
     busy: bool = false
+    @std.Json(omit_empty: true) alert: str = ""
+    @std.Json(omit_empty: true) alert_id: str = ""
     changed: bool = false
 }
 
@@ -66,8 +70,29 @@ priv fn launch_window(program: str, move args: Vec<str>) -> std.sys.Output needs
 }
 
 priv fn open_behind(app: str, page: str) needs { World } fails { WindowError, std.sys.IoError } {
-    let result = launch_window("/usr/bin/open", ["-g", "-n", "--env", "RUNE_OPEN_INACTIVE=1", "--env", "SHATTER_HOME=${home()}", app.clone(), "--args", "--shatter-page=$page"])?
+    let result = launch_window("/usr/bin/open", ["-g", "-n", "--env", "RUNE_OPEN_INACTIVE=1", "--env", "SHATTER_HOME=${home()}", app.clone(), "--args", "--shatter-desktop", "--shatter-page=$page"])?
     if !(result.status is .Code { code: 0 }) { fail WindowError { why: "macOS could not open the Shatter window.", code: "failed" } }
+}
+
+priv fn open_offscreen(app: str, page: str) needs { World } fails { WindowError, std.sys.IoError } {
+    let socket = "${home()}/run/shatter.sock"
+    let fd = provide { std.sys.Unix.Live } {
+        std.sys.Unix.connect(socket) ?? fail WindowError { why: "Start Shatter with tools/dev up --no-keys first.", code: "not-running" }
+    }
+    let verified = socket_peer(fd.borrow().raw_fd(), socket)
+    std.sys.Net.close_quiet(move fd)
+    if !verified { fail WindowError { why: "Start Shatter in a separate development home.", code: "refused" } }
+    let args: Vec<str> = ["--inspect-socket", window_door(), "--realtime", "--size", "1120x760", "--scale", "2", "--shatter-page=$page"]
+    let command = std.sys.Command { program: app_program(app), args, cwd: "/", stdout: .Null, stderr: .Null, timeout_ns: 0 }
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        .Err(e) => {
+            let std.sys.IoDetachError { child: remaining, error } = move e
+            remaining.abort()
+            fail error
+        }
+    }
 }
 
 priv fn bring_forward(door: str) needs { World } fails { WindowError } { let _ = rune(door, "window.foreground", "{\"confirm\":true}")? }
@@ -156,9 +181,10 @@ priv fn screen(door: str, deadline: u64 = std.u64.MAX) -> Screen needs { World }
     let .Some(all) = tree.get_view("elements") else { return out }
     for i in 0..all.len() {
         let .Some(e) = all.at_view(i) else { continue }
-        let one = e.to_owned()
-        let role = read(one, "role")
-        let part = Part { path: read(one, "path"), key: read(one, "key"), name: read(one, "label"), words: read(one, "text"), focused: window_flag(one, "focused"), can: PRESSABLE.any({ p => p == role }), role }
+        if window_flag(e, "inert") { continue }
+        let role = read(e, "role")
+        let part = Part { path: read(e, "path"), key: read(e, "key"), name: read(e, "label"), words: read(e, "text"),
+            focused: window_flag(e, "focused"), disabled: window_flag(e, "disabled"), can: PRESSABLE.any({ p => p == role }), role }
         if part.path == "window" { out.page = std.text.ascii_lower_str(part.name) }
         out.parts.push(part)
     }
@@ -171,6 +197,7 @@ priv fn Part.line(p: Part) -> str {
     if p.can && !p.key.is_empty() { out.push(" [${p.key}]") }
     if !p.words.is_empty() { out.push(if p.name.is_empty() { " ${std.json.encode(p.words)}" } else { " = ${std.json.encode(p.words)}" }) }
     if p.focused { out.push(" focused") }
+    if p.disabled { out.push(" disabled") }
     out
 }
 
@@ -178,12 +205,31 @@ priv fn Screen.outline(s: Screen) -> str {
     let out = "${s.page}, ${s.width}x${s.height}\n"
     let named: str = ""
     for p in s.parts {
-        if p.path == "window" || (p.name.is_empty() && p.words.is_empty()) { continue }
+        if p.path == "window" || p.key.starts_with("window-failure-") || (p.name.is_empty() && p.words.is_empty()) { continue }
         if !named.is_empty() && p.path.starts_with(named) { continue }
         out.push("${p.line()}\n")
         named = if p.can && !p.name.is_empty() { "${p.path}/" } else { "" }
     }
     out
+}
+
+priv fn Screen.failure(s: Screen) -> (str, str) {
+    let prefix = "window-failure-"
+    let id = ""
+    let key = "error"
+    for part in s.parts {
+        if part.key.starts_with(prefix) {
+            id = part.key[prefix.len()..].clone()
+            if !part.name.is_empty() { key = part.name.clone() }
+            break
+        }
+    }
+    for part in s.parts {
+        if part.key == key && part.role == "alert" {
+            return (id, if part.words.is_empty() { part.name.clone() } else { part.words.clone() })
+        }
+    }
+    (id, "")
 }
 
 priv fn Screen.seek(s: Screen, target: str) -> Part fails { WindowError } {
@@ -206,8 +252,8 @@ priv fn Screen.seek(s: Screen, target: str) -> Part fails { WindowError } {
     fail WindowError { why: "'$target' could be several things. Use the name in brackets:\n  $list", code: "usage" }
 }
 
-priv fn settle(door: str) needs { World } fails { WindowError } {
-    if (try rune(door, "wait", r#"{"key":"window-ready","idle":true,"timeout":1.5}"#)).is_ok() { return }
+priv fn settle(door: str, idle: bool = true) needs { World } fails { WindowError } {
+    if (try rune(door, "wait", "{\"key\":\"window-ready\",\"idle\":$idle,\"timeout\":1.5}")).is_ok() { return }
     if door == window_door() && !look_at_window().open { return }
     try { let _ = rune(door, "wait", r#"{"key":"window-ready","timeout":20}"#)? } catch {
         WindowError { why, code } => {
@@ -231,12 +277,12 @@ priv fn input(door: str, event: str) needs { World } fails { WindowError } {
     } else {
         let _ = rune(door, "input", "{\"events\":[$event]}")?
     }
-    settle(door)?
+    settle(door, door != window_door())?
 }
 
-priv fn press(door: str, target: str) needs { World } fails { WindowError } {
-    let s = screen(door)?
+priv fn press(door: str, s: Screen, target: str) needs { World } fails { WindowError } {
     let p = s.seek(target)?
+    if p.disabled { fail WindowError { why: "The control '$target' is disabled.", code: "refused" } }
     let duplicate = s.parts.any({ other => other.key == p.key && other.path != p.path })
     let key = if p.key.is_empty() || duplicate { p.path } else { p.key }
     input(door, "{\"type\":\"click\",\"key\":${std.json.encode(key)},\"hold\":0.01}")?
@@ -281,10 +327,9 @@ priv fn chord(text: str) -> str fails { WindowError } {
     out
 }
 
-priv fn leave_to_person(door: str, step: Step) needs { World } fails { WindowError } {
+priv fn leave_to_person(s: Screen, step: Step) fails { WindowError } {
     let held: Vec<str> = ["confirm-allow", "after-open", "words-open-link", "reveal-sxcu", "save-storage", "save-sxcu", "import-uploader", "network-start", "metadata-open-confirm", "clipboard-clear-confirm", "report-reveal"]
     held.append_move(["workflow-next", "workflow-skip", "workflow-stop", "goal-send", "goal-markup", "goal-keep", "goal-read", "goal-pin"])
-    let s = screen(door)?
     for part in s.parts {
         if part.key.starts_with("stop-run-") { held.push(part.key.clone()) }
     }
@@ -298,25 +343,29 @@ priv fn leave_to_person(door: str, step: Step) needs { World } fails { WindowErr
 }
 
 priv fn act(door: str, step: Step, agent: bool = false) needs { World } fails { WindowError } {
-    if agent { leave_to_person(door, step)? }
+    act_on(door, screen(door)?, step, agent)?
+}
+
+priv fn act_on(door: str, s: Screen, step: Step, agent: bool) needs { World } fails { WindowError } {
+    if agent { leave_to_person(s, step)? }
     match step {
         .Pointer { event } => input(door, event)?,
         .Show { page } => {
             let name = page_named(page)?
             if name == "tools" {
-                if screen(door)?.page != "library" { press(door, "tab-library")? }
-                if !screen(door)?.parts.any({ p => p.key == "open-tools" }) { press(door, "library-more")? }
-                press(door, "open-tools")?
-            } else { press(door, "tab-$name")? }
+                if s.page != "library" { press(door, s, "tab-library")? }
+                let library = screen(door)?
+                if !library.parts.any({ p => p.key == "open-tools" }) { press(door, library, "library-more")? }
+                press(door, screen(door)?, "open-tools")?
+            } else { press(door, s, "tab-$name")? }
         }
-        .Press { target } => press(door, target)?,
+        .Press { target } => press(door, s, target)?,
         .Type { text } => {
-            if !screen(door)?.parts.any({ p => p.focused && p.role == "textbox" }) { fail WindowError { why: "Nothing is ready to type into. Press a text field first." } }
+            if !s.parts.any({ p => p.focused && !p.disabled && p.role == "textbox" }) { fail WindowError { why: "Nothing is ready to type into. Press a text field first." } }
             input(door, "{\"type\":\"type\",\"every\":0,\"text\":${std.json.encode(text)}}")?
         }
         .Key { chord: keys } => input(door, chord(keys)?)?,
         .Scroll { by } => {
-            let s = screen(door)?
             let half = std.json.encode(s.width / 2)
             input(door, "{\"type\":\"wheel\",\"x\":$half,\"y\":${s.height / 2},\"dy\":${std.json.encode(0.0 - by)}}")?
         }
@@ -481,7 +530,11 @@ priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowErro
             fail WindowError { why, code }
         }
     }
-    Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true, busy: s.parts.any({ p => p.key == "working" }) }
+    let (serial, alert) = s.failure()
+    let alert_id = if alert.is_empty() { "" } else { serial }
+    let ready = s.parts.any({ p => p.key == "window-ready" })
+    let offscreen = s.parts.any({ p => p.key == "window-offscreen" })
+    Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id }
 }
 
 priv fn page_named(page: str) -> str fails { WindowError } {
@@ -515,9 +568,12 @@ priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World
     let wanted = if page.is_empty() { "" } else { page_named(page)? }
     let app = window_bundle()?
     let now = old.clone()
+    let virtual = dev() && !front
     if !now.open {
         if (try rune(window_door(), "quit", "{\"confirm\":true}")).is_ok() { gone_from(window_door()) }
-        if (try rune(window_door(), "hello", "{}")).is_err() { open_behind(app, wanted)? }
+        if (try rune(window_door(), "hello", "{}")).is_err() {
+            if virtual { open_offscreen(app, wanted)? } else { open_behind(app, wanted)? }
+        }
         let until = std.sys.Clock.now() + 10_000_000_000
         while std.sys.Clock.now() < until {
             now = probe_window(until) ?? now.clone()
@@ -526,6 +582,7 @@ priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World
         }
     }
     if !now.open { fail WindowError { why: "Shatter’s window did not open within ten seconds.", code: "failed" } }
+    if now.offscreen != virtual { fail WindowError { why: "Close the current Shatter window before switching between the desktop and offscreen.", code: "conflict" } }
     if !wanted.is_empty() && now.page != wanted {
         act(now.door, .Show { page: wanted })?
         now = look_at_window()
@@ -533,7 +590,6 @@ priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World
         settle(now.door)?
         now = look_at_window()
     }
-    if front { bring_forward(now.door)? }
     now
 }
 
@@ -543,10 +599,10 @@ priv fn show_workflow_prompt(ticket: str) needs { World } {
         defer { std.sys.Fs.close(move lock) ?? () }
         if !current_prompt(ticket) { return }
         let old = look_at_window()
-        let now = open_window(if old.open { "" } else { "workflows" }, false, old)?
+        let now = open_window(if old.open { "" } else { "workflows" }, dev() && old.open && !old.offscreen, old)?
         if !current_prompt(ticket) { return }
         if old.open { act(now.door, .Show { page: "workflows" })? }
-        if current_prompt(ticket) { bring_forward(now.door)? }
+        if current_prompt(ticket) && !dev() { bring_forward(now.door)? }
     } catch {
         WindowError { code, .. } => note("workflow.prompt", code),
         std.sys.IoError { .. } => note("workflow.prompt", "failed"),
@@ -561,7 +617,7 @@ pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
         let lock = window_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
         let old = look_at_window()
-        let now = open_window("library", false, old)?
+        let now = open_window("library", front, old)?
         if old.open && old.page == "library" { act(now.door, .Show { page: "library" })? }
         if (try screen(now.door)?.seek("close-preview")).is_ok() {
             act(now.door, .Press { target: "close-preview" })?
@@ -676,11 +732,12 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
         "window.status" => std.json.encode(look_at_window()),
         "window.show" => {
             if !page.is_empty() { let _ = page_named(page)? }
-            if dry { return unchanged }
+            if dry { return shatter.put(unchanged, "offscreen", "${dev() && !front}") }
             let lock = window_lock()?
             defer { std.sys.Fs.close(move lock) ?? () }
             let old = look_at_window()
             let now = open_window(page, front, old)?
+            if front { bring_forward(now.door)? }
             now.changed = !old.open || old.page != now.page || front
             std.json.encode(now)
         }
@@ -741,9 +798,14 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
             let action = name[7..name.len()]
             let step = Step.read("$action $value")?
             if dry { return unchanged }
-            act(door, step, shatter.flag(request, "agent"))?
+            let before = screen(door)?
+            let (previous, _) = before.failure()
+            act_on(door, before, step, shatter.flag(request, "agent"))?
             let now = look_at_window()
             now.changed = action != "wait"
+            if now.changed && !now.alert.is_empty() && (now.alert_id.is_empty() || now.alert_id != previous) {
+                return shatter.refuse("refused", now.alert)
+            }
             std.json.encode(now)
         }
     }

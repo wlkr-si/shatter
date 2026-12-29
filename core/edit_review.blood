@@ -1,0 +1,143 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct ReviewPlace {
+    pub box: PickBox
+    pub reason: str
+}
+
+pub struct VisibleReading {
+    pub frame: PickBox
+    pub page: Reading
+    pub covers: Vec<PickBox>
+}
+
+priv fn check_review(places: Vec<ReviewPlace>) fails { EditError } {
+    if places.len() > 256 { fail EditError { message: "Keep up to 256 review places." } }
+    for place in places {
+        let valid = match place.reason {
+            "Cut off at edge" | "Incomplete key block" | "Incomplete reading" | "Possible continuation" | "Private path" |
+            "Small text" | "Uncertain reading" | "Unmatched field" | "Unread text" | "Unusual value" |
+            "Unverified bank number" | "Unverified number" => true,
+            _ => false,
+        }
+        let b = place.box
+        if !valid || b.x < -8192 || b.y < -8192 || b.x > 131072 || b.y > 131072 || b.w < 1 || b.h < 1 || b.w > 131072 || b.h > 131072 {
+            fail EditError { message: "Use a review place returned by Private Words." }
+        }
+    }
+}
+
+priv fn cover_in_crop(mark: Map<str, std.json.Value>, doc: EditDocument) -> bool {
+    let .Some(crop) = doc.crop else { return true }
+    if crop.contains("points") { return perspective_contains(perspective_corners(doc), mark_box(mark), true) }
+    intersects(mark_box(crop), mark_box(mark))
+}
+
+pub fn review_frame(doc: EditDocument, w: u64, h: u64) -> PickBox {
+    if doc.crop is .Some(crop) && !crop.contains("points") {
+        let box = mark_box(crop)
+        let x = box.left.ceil().to_i64()
+        let y = box.top.ceil().to_i64()
+        return PickBox { x, y, w: box.right.floor().to_i64() - x, h: box.bottom.floor().to_i64() - y }
+    }
+    let edges = doc.outset ?? EditOutset {}
+    PickBox { x: -edges.left.to_i64(), y: -edges.top.to_i64(), w: (w + edges.left + edges.right).to_i64(), h: (h + edges.top + edges.bottom).to_i64() }
+}
+
+priv fn overlap_area(a: PickBox, b: PickBox) -> Option<PickBox> {
+    let x = std.num.max(a.x, b.x)
+    let y = std.num.max(a.y, b.y)
+    let w = std.num.min(a.x + a.w, b.x + b.w) - x
+    let h = std.num.min(a.y + a.h, b.y + b.h) - y
+    if w <= 0 || h <= 0 { .None } else { .Some(PickBox { x, y, w, h }) }
+}
+
+priv fn translated_area(box: PickBox, x: i64, y: i64) -> PickBox {
+    PickBox { x: box.x + x, y: box.y + y, w: box.w, h: box.h }
+}
+
+pub fn view_covers(covers: Vec<PickBox>, frame: PickBox) -> Vec<PickBox> {
+    let result: Vec<PickBox> = []
+    for box in covers {
+        if overlap_area(box, frame) is .Some(area) { result.push(translated_area(area, -frame.x, -frame.y)) }
+    }
+    result
+}
+
+priv fn visible_matches(page: Reading, view: VisibleReading, pattern: str) -> str {
+    let kinds = text_patterns(pattern)
+    if kinds.is_empty() { return refuse("usage", pattern_choices()) }
+    let full = kinds.len() == text_patterns("private").len()
+    let seen = if full { reviewed_scan(view.page, kinds) } else { private_scan(view.page, kinds) }
+    let original = private_scan(page, kinds)
+    let counts: Map<str, u64> = Map.new()
+    for kind in kinds { counts.insert(kind.clone(), 0) }
+    let boxes: Vec<PickBox> = []
+    let frame = view.frame
+    for hit in seen.hits {
+        counts.insert(hit.kind.clone(), (counts.get(hit.kind) ?? 0) + 1)
+        for box in hit.boxes { boxes.push(translated_area(cover_box(box, view.page), frame.x, frame.y)) }
+    }
+    let rendered = boxes.len()
+    for hit in original.hits {
+        let added = false
+        let matched = false
+        for box in hit.boxes {
+            let .Some(area) = overlap_area(box, frame) else { continue }
+            if view.covers.any({ cover => contains(placement_word(cover), placement_word(area)) }) { continue }
+            let .Some(padded) = overlap_area(cover_box(box, page), frame) else { continue }
+            let index = for i in 0..rendered {
+                if contains_center(boxes[i], area) && contains_center(padded, boxes[i]) { break i }
+            } else { rendered }
+            if index < rendered {
+                let _ = boxes.replace(index, union_box(boxes[index], padded)) ?? PickBox {}
+                matched = true
+            } else {
+                boxes.push(padded)
+                added = true
+            }
+        }
+        if added && !matched { counts.insert(hit.kind.clone(), (counts.get(hit.kind) ?? 0) + 1) }
+    }
+    let review: Vec<std.json.Value> = []
+    for spot in seen.review {
+        let .Ok(box) = try std.json.decode<PickBox>(spot.encode()) else { continue }
+        let reason = (spot.get("reason") ?? .Null).as_str() ?? "Uncertain reading"
+        review.push(review_box(translated_area(box, frame.x, frame.y), reason))
+    }
+    let answer = put(put("{}", "boxes", std.json.encode(boxes)), "counts", std.json.encode(counts))
+    review_reply(answer, review, view.page.incomplete || incomplete_review(review))
+}
+
+pub fn remember_review(mut doc: EditDocument, report: EditPlacement, frame: PickBox) {
+    let places: Vec<ReviewPlace> = []
+    for spot in report.review {
+        let .Ok(box) = try std.json.decode<PickBox>(spot.encode()) else { continue }
+        let reason = (spot.get("reason") ?? .Null).as_str() ?? "Uncertain reading"
+        places.push(ReviewPlace { box, reason })
+    }
+    if places.len() > 256 || report.incomplete && !incomplete_review(report.review) {
+        places = [ReviewPlace { box: frame, reason: "Incomplete reading" }]
+    }
+    doc.review = places
+}
+
+pub fn remaining_review(doc: EditDocument, w: u64, h: u64) -> EditPlacement {
+    let report = EditPlacement {}
+    if doc.review.is_empty() { return report }
+    let frame = review_frame(doc, w, h)
+    let covers = review_covers(doc)
+    for place in doc.review {
+        if place.reason == "Incomplete reading" {
+            report.incomplete = true
+            report.review.push(review_box(frame, place.reason))
+            continue
+        }
+        let .Some(area) = overlap_area(place.box, frame) else { continue }
+        if !covers.any({ cover => contains(placement_word(cover), placement_word(area)) }) {
+            report.review.push(review_box(area, place.reason))
+        }
+    }
+    report
+}

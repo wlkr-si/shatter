@@ -92,6 +92,10 @@ Translate wlkr/ui buttons, inputs, switches and segmented choices into Rune with
 
 ### Icons
 
+The Mac icon is an ivory bone broken in two on a charcoal square. Tip the halves away from each other along a rising diagonal and leave daylight between their jagged ends. Keep the three loose shards bright and separate. The silhouette should still read at menu size. The bone is a nod to Blood and Anomaly.
+
+In the menu bar, use the bone alone as an 18-point macOS template. Open the break and give the shards extra space so the silhouette survives at 1×. Let the system choose its color.
+
 Give a full color icon to anything a person picks: a tool in the picture or video editor, a shape, a layer, a page in Tools, a choice in the Capture menu, a folder or picture in remote storage, or a button on the selection, preview, pins and recording control. Color a warning too. Keep the tabs as words. In the window, draw small commands such as undo, zoom, move, show and remove as one-color lines in the text color, so they stay quieter than the tools beside them. On the Mac panels, only Close, Back and the options button stay SF Symbols in one color.
 
 Choose the color by the job, so tools that do similar work look related.

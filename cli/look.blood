@@ -134,6 +134,10 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
                 continue
             }
             "--from" if args[0] == "since" => { request = shatter.put_text(request, key, absolute(value)) }
+            "--if-unchanged" if args[0] == "compare" => {
+                if !shatter.field(request, "if_unchanged").is_null() { return usage("Give --if-unchanged once.") }
+                request = shatter.put(request, "if_unchanged", std.json.encode(value.split(",")))
+            }
             "--out" => { request = shatter.put_text(request, key, absolute(value)) }
             "--view" => { request = shatter.put_text(request, key, value) }
             "--max" | "--tolerance" | "--divider" => {

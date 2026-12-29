@@ -1,0 +1,100 @@
+namespace shatter.engine
+
+pub fn join_captures(request: str, client: i32) -> str needs { World } {
+    try { make_join(request, client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn join_problem(result: str) -> str {
+    let pairs = std.json.decode<Vec<Vec<u64>>>(shatter.field(result, "failed_pairs").encode()) ?? []
+    if pairs.is_empty() || pairs[0].len() != 2 { return result.clone() }
+    let first = pairs[0][0]
+    let second = pairs[0][1]
+    let message = "Pictures $first and $second do not line up. Change the order or choose Top to bottom."
+    shatter.put_text(result, "error", message)
+}
+
+priv fn make_join(request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    let ids = std.json.decode<Vec<str>>(shatter.field(request, "ids").encode()) ?? []
+    if ids.len() < 2 || ids.len() > 128 || !ids.all({ id => shatter.capture_id(id) }) {
+        return shatter.refuse("usage", "Choose 2 to 128 picture IDs in order.")
+    }
+    let action = shatter.field(request, "mode")
+    let mode = if action.is_null() { "vertical" } else { action.as_str() ?? "" }
+    if mode != "horizontal" && mode != "vertical" && mode != "stitch" {
+        return shatter.refuse("usage", "Choose vertical, horizontal or stitch.")
+    }
+    let dry = shatter.flag(request, "dry")
+    let versions = image_condition(request)
+    let sources: Vec<SourceRevision> = []
+    for i in 0..ids.len() {
+        let source = source_revision(ids[i])
+        let conflict = check_image_at(versions, i, ids.len(), source)
+        if !conflict.is_empty() { return shatter.put(conflict, "item", "${i+1}") }
+        if source.identity.is_empty() { return shatter.refuse("not-found", "Picture ${i+1} is no longer available.") }
+        if shatter.video_path(source.original) { return shatter.refuse("usage", "Choose pictures or extract video frames.") }
+        sources.push(source)
+    }
+    let stage = "${home()}/run/outbox/transfer-join-${std.sys.Clock.now()}"
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let files: Vec<str> = []
+    let sizes: Vec<shatter.PictureSize> = []
+    let bytes: u64 = 0
+    let checks: u64 = 0
+    for i in 0..sources.len() {
+        if scroll_client_gone(client) { return shatter.refuse("refused", "The join was canceled.") }
+        let source = sources[i]
+        let path = source.original.clone()
+        if has_edit("${home()}/captures/${source.id}") {
+            path = "$stage/$i.png"
+            let plan = shatter.put_text(r#"{"ask":"render"}"#, "out", path)
+            let render = edit_result(shatter.put_text(plan, "id", source.id), client)
+            if !shatter.text(render, "code").is_empty() { return render }
+            if !shatter.text(render, "warning").is_empty() { checks += 1 }
+        }
+        let size = std.sys.Fs.lstat(path)?.len
+        if size > 536870912 || size > 2147483648 - bytes { return shatter.refuse("refused", "Join fewer or smaller pictures.") }
+        bytes += size
+        files.push(path.clone())
+        if mode == "stitch" { continue }
+        let info = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
+        if !shatter.text(info, "code").is_empty() { return info }
+        let w = option_count(info, "w", 0)
+        let h = option_count(info, "h", 0)
+        if w == 0 || h == 0 || w > 67108864 / h { return shatter.refuse("refused", "Choose pictures up to 64 megapixels.") }
+        sizes.push(shatter.PictureSize { w, h })
+    }
+    let issue = check_sources(sources)
+    if !issue.is_empty() { return issue }
+    let metadata = r#"{"source":"join","name":"Joined.png"}"#
+    let result = if mode == "stitch" {
+        let plan = joined(files, [], "{\"dry\":$dry}", metadata, client, sources)
+        if !shatter.text(plan, "code").is_empty() { return join_problem(plan) }
+        if dry {
+            let width = option_count(plan, "width", 0)
+            let height = option_count(plan, "height", 0)
+            "{\"w\":$width,\"h\":$height,\"stitch\":$plan,\"changed\":false,\"dry\":true}"
+        } else { plan }
+    } else {
+        let out = "$stage/joined.png"
+        let stack = shatter.put_text("{\"dry\":$dry}", "out", out)
+        let plan = shatter.combine_layout(stack, files, sizes, 0, mode == "vertical")
+        if !shatter.text(plan, "code").is_empty() { return plan }
+        if dry { plan }
+        else {
+            let written = shatter.native.call("image.combine", shatter.put(plan, "client", "$client"))
+            if !shatter.text(written, "code").is_empty() { return written }
+            if scroll_client_gone(client) { return shatter.refuse("refused", "The join was canceled.") }
+            ingest(out, metadata, sources)
+        }
+    }
+    if !shatter.text(result, "code").is_empty() { return result }
+    if dry {
+        let stale = finish_read(sources)
+        if !stale.is_empty() { return stale }
+    }
+    if checks > 0 {
+        result = shatter.put_text(result, "warning", "Review the covered areas in the source pictures before sharing.")
+    }
+    shatter.put_text(result, "mode", mode)
+}

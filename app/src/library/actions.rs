@@ -1,16 +1,14 @@
 use super::*;
 use rune::{PointerPress, PopupItem, PopupMenu};
 
-fn join(ids: &[String]) -> Reply<Value> {
-    let paths = ids.iter().map(|id| ask(json!({"ask":"render","id":id})).map(|v| v["path"].clone())).collect::<Reply<Vec<_>>>()?;
-    let out = line::temporary("png");
-    ask(json!({"ask":"image.combine","paths":paths,"out":out}))?;
-    let reply = ask(json!({"ask":"import","path":out,"name":"Joined.png"}));
-    let _ = std::fs::remove_file(out);
-    reply
-}
 impl Window {
     fn library_action(&mut self, action: &str, tx: &mut Tx) {
+        if action == "join" {
+            return join::open(self, tx);
+        }
+        if action == "resize" {
+            return resize::open(self, tx);
+        }
         let l = &mut self.library;
         let ids = if action == "restore" {
             l.undo.clone()
@@ -20,6 +18,15 @@ impl Window {
         if ids.is_empty() {
             return;
         }
+        let versions = if matches!(action, "copy" | "save") {
+            let versions = ids.iter().map(|id| l.image_version(id).map(str::to_owned)).collect::<Option<Vec<_>>>();
+            let Some(versions) = versions.filter(|v| v.len() == l.picks.len()) else {
+                return self.fail(SELECTION_CHANGED.into());
+            };
+            versions
+        } else {
+            Vec::new()
+        };
         match action {
             "open" => {
                 if let Some(i) = l.index(&ids[0]) {
@@ -28,6 +35,12 @@ impl Window {
                 }
             }
             "preview" => l.toggle_preview(tx),
+            "words" if ids.len() == 1 => {
+                if let Some(i) = l.index(&ids[0]) {
+                    let title = name(&l.items[i].meta).to_owned();
+                    words::open(self, tx, title, words::Source::Capture(ids[0].clone()));
+                }
+            }
             "copy" => {
                 let count = ids.len();
                 let pending = Arc::new(());
@@ -45,7 +58,7 @@ impl Window {
                         }
                     });
                 }
-                self.request(json!({"ask":"clipboard.write","paths":ids}), move |s, result| {
+                self.request(json!({"ask":"clipboard.write","paths":ids,"if_unchanged":versions}), move |s, result| {
                     drop(pending);
                     match result {
                         Ok(_) => s.notice = if count == 1 { "Copied".into() } else { format!("Copied {count} captures") },
@@ -75,29 +88,6 @@ impl Window {
                     },
                 )
             }
-            "join" => {
-                tx.blur();
-                let picked = l.picks.clone();
-                let query = l.query.text.clone();
-                let filters = l.filters.clone();
-                self.run(
-                    move || join(&ids),
-                    move |s, joined| {
-                        let l = &mut s.library;
-                        if s.page != "Library" || l.picks != picked || l.query.text != query || l.filters != filters {
-                            return;
-                        }
-                        l.anchor = field(&joined, "id").to_owned();
-                        l.picks = BTreeSet::from([l.anchor.clone()]);
-                        l.selected = Some(joined);
-                        l.details = false;
-                        l.query = TextEdit::new("");
-                        l.filters = Default::default();
-                        s.search();
-                        s.notice = "Joined".into()
-                    },
-                )
-            }
             "history.remove" | "restore" | "save" | "history.tag" => {
                 let tag = l.tag.as_ref().map(|t| t.text.trim().to_owned()).unwrap_or_default();
                 if action == "history.tag" && tag.is_empty() {
@@ -116,8 +106,8 @@ impl Window {
                     move || {
                         let mut done = vec![];
                         let mut error = None;
-                        for id in ids {
-                            let reply = if op == "save" { line::file_command(&["save", &id]) } else { ask(json!({"ask":op,"id":id,"tag":tag})) };
+                        for (i, id) in ids.into_iter().enumerate() {
+                            let reply = if op == "save" { save_capture(&id, &versions[i]) } else { ask(json!({"ask":op,"id":id,"tag":tag})) };
                             match reply {
                                 Ok(v) => {
                                     if v["changed"] != false {
@@ -165,12 +155,14 @@ impl Window {
         }
     }
 }
-const ACTIONS: [(&str, &str); 9] = [
+const ACTIONS: [(&str, &str); 11] = [
     ("open", "Open"),
     ("preview", "Preview"),
     ("copy", "Copy"),
+    ("words", "Words"),
     ("tag", "Tag"),
     ("save", "Save"),
+    ("resize", "Resize…"),
     ("join", "Join"),
     ("compare", "Compare"),
     ("links", "Copy links"),
@@ -179,9 +171,14 @@ const ACTIONS: [(&str, &str); 9] = [
 fn applicable(l: &Library, id: &str) -> bool {
     match id {
         "links" => l.picks.iter().any(|id| l.shared.contains(id)),
+        "resize" => (1..=128).contains(&l.picks.len()) && l.picks.iter().all(|id| l.index(id).is_some_and(|i| {
+            let item = &l.items[i];
+            item.meta["kind"] != "video" && !item.animated()
+        })),
         "compare" => l.picks.len() == 2 && l.picks.iter().all(|id| l.index(id).is_some_and(|i| l.items[i].meta["kind"] != "video")),
         "join" => l.picks.len() > 1 && !l.items.iter().any(|it| l.picks.contains(it.id()) && it.meta["kind"] == "video"),
         "open" | "preview" => l.picks.len() == 1,
+        "words" => l.picks.len() == 1 && l.picks.iter().any(|id| l.index(id).is_some_and(|i| l.items[i].meta["kind"] != "video")),
         _ => true,
     }
 }
@@ -226,7 +223,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
             }));
     }
     if !l.picks.is_empty() {
-        bar = bar.child(k.label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.));
+        bar = bar.child(k.label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.).key("selection-count"));
         for (id, title) in ACTIONS {
             if applicable(l, id) && id != "open" {
                 bar = bar.child(button(k, id, title, false, move |s, tx| s.library_action(id, tx)).px(8.))
@@ -234,7 +231,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
         }
         bar = bar.child(glyph(k, "deselect", "Deselect", &icons::X, |s, tx| {
             s.library.restore_scroll(tx);
-            s.library.picks.clear();
+            s.library.clear_picks();
             s.library.details = false;
             s.library.selected = None
         }))
@@ -250,6 +247,12 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
     bar
 }
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.library.join.is_some() {
+        return join::key(s, e, tx);
+    }
+    if s.library.resize.is_some() {
+        return resize::key(s, e, tx);
+    }
     if s.library.compare.is_some() {
         return compare::key(s, e, tx);
     }
@@ -280,7 +283,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
                 tx.blur();
                 return true;
             }
-            l.picks.clear();
+            l.clear_picks();
             l.selected = None;
             l.details = false
         }
@@ -334,7 +337,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             }
             l.toggle_preview(tx)
         }
-        Key::Command('a') => l.picks = l.visible.iter().map(|&i| l.items[i].id().into()).collect(),
+        Key::Command('a') => l.select_in_order(l.visible.iter().map(|&i| l.items[i].id().into()).collect()),
         Key::Command('c') if !l.picks.is_empty() => s.library_action("copy", tx),
         Key::Delete | Key::Backspace if !l.picks.is_empty() => s.library_action("history.remove", tx),
         _ => return false,

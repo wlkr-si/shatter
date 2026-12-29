@@ -234,6 +234,10 @@ Choose Default, Sharing, Editing or Archiving with `video-purpose-default`, `vid
 
 ## Picture editor
 
+Draw with Pen, Marker or Freeform from the first press through release. Returning to the starting point keeps the loop. A new stroke can start over a previous one. Choose Select to move a mark. Shatter keeps long strokes within 4,096 points by thinning earlier points as the stroke grows.
+
+The editor carries the displayed picture version into actions that use its pixels. If another window or command changes the picture, reopen it before copying or saving. A solid cover in an overlap follows the corresponding pixels in a stitched page even when a different frame supplies that part of the page.
+
 Open the editor menu beside Export or right-click the canvas. A right-click on a mark selects it. Choose Arrange tools for layout, automatic window fitting and optional right-click removal. Drag the toolbar grip to any edge. Lock toolbar holds it in place. Use the arrows to reorder buttons, Group with the tool above to share a button, and Separate tools to undo the grouping. Reset toolbar restores the original edge, size and groups. Backslash hides and restores both tools and inspector. Shift-R rotates the view a quarter turn clockwise. Exports stay upright. Drag with the middle button to pan a zoomed picture.
 
 Click a number to type its value. Return applies it, Tab applies it and moves focus, and Escape cancels. Use a period or comma for decimals. For example, use `shatter shot zoom.png --page editor --do 'press view-value' --do 'type 800' --do 'key enter'` for 800% zoom. The other fields are `width-value`, `size-value`, `zoom-value` for Magnify, `pad-value`, `radius-value` and `shadow-value` in percent. The layer list scrolls separately from tool options. Its IDs match the edit document. Use `press layer-m3` for a visible row. To reach a distant row, click the layer count and type its ID with `--do 'press go-to-layer' --do 'type m3' --do 'key enter'`.

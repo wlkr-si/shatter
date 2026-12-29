@@ -194,6 +194,11 @@ priv fn toast_media(request: str) -> str needs { World } {
             let source = if rendered.is_empty() { shatter.text(item, "original") } else { rendered.clone() }
             return shatter.put_text(media, "path", source)
         }
+        let dir = "${home()}/captures/$id"
+        let thumb = "$dir/thumb.jpg"
+        if !has_edit(dir) && !reading_identity(thumb).is_empty() {
+            return shatter.put_text(media, "path", thumb)
+        }
     }
     if failed { return shatter.refuse("usage", "Choose a capture ID for a failed save or copy preview.") }
     if shatter.video_path(path) {

@@ -136,10 +136,11 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
     let suggestions: Vec<Vec<i64>> = []
     let chosen: u64 = 0
     let ambiguous: u64 = 0
+    let stationary = !m.pairs.is_empty() && m.pairs.all({ pair => !pair.is_empty() && pair[0].dy == 0 && pair[0].error <= 0.18 })
     for i in 0..m.pairs.len() {
         let pair = m.pairs[i]
         let failed = pair.is_empty() || pair[0].error > 0.18
-        let tied = pair.len() > 1 && pair[1].error <= pair[0].error * 1.15
+        let tied = stationary || pair.len() > 1 && pair[1].error <= pair[0].error * 1.15
         let dy: i64 = 0
         if !failed && !tied {
             states.push(if pair[0].between { "skipped" } else { "joined" })
@@ -171,7 +172,7 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
             if dy.abs() >= usable {
                 return refuse("usage", "Choose a smaller step or keep more frames between ${frames[i]} and ${frames[i+1]}.")
             }
-            if numbers.is_empty() {
+            if numbers.is_empty() && !stationary {
                 dy = pair[0].dy
                 for j in 1..pair.len() {
                     if pair[j].error > pair[0].error * 1.15 { break }
@@ -220,7 +221,8 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
     } else if !failures.is_empty() && mode.is_empty() {
         let first = failures[0][0]
         let second = failures[0][1]
-        let reason = if repeating { "Rows repeat in frames $first and $second." } else { "Frames $first and $second do not line up." }
+        let reason = if stationary { "No scroll movement was visible between the pictures." }
+            else if repeating { "Rows repeat in frames $first and $second." } else { "Frames $first and $second do not line up." }
         if numbers.is_empty() {
             reason.push(if repeating { " Give --step PIXELS or include a distinctive part of the page." } else { " Scroll more slowly and include more overlap." })
         }

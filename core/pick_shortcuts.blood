@@ -1,0 +1,23 @@
+namespace shatter
+
+pub fn pick_shortcuts() -> std.json.Value {
+    let letters = "abcdefghijklmnopqrstuvwxyz"
+    let keys: Map<str, Vec<str>> = Map.new()
+    for i in 0..letters.len() {
+        let letter = letters[i..i+1].clone()
+        for shape in [true, false] {
+            let plain = pick_key(letter, PickModifiers {}, shape)
+            for shift in [false, true] {
+                let tool = if shift { pick_key(letter, PickModifiers { shift }, shape) } else { plain.clone() }
+                if tool == letter || shift && tool == plain { continue }
+                let chord = if shift { "shift+$letter" } else { letter.clone() }
+                let group = keys.get(tool) ?? []
+                if !group.contains(chord) {
+                    group.push(chord)
+                    keys.insert(tool, group)
+                }
+            }
+        }
+    }
+    parse_json(std.json.encode(keys))
+}

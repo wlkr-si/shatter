@@ -137,6 +137,9 @@ priv fn Selection.trace(mut s: Selection, action: str) {
     if action == "down" {
         s.dragging = true
         s.fixed = false
+        s.start = PickBox {}
+        s.snapped = false
+        s.release_tab = false
         s.points.clear()
         s.strokes.clear()
         s.rect = PickBox { x: s.x, y: s.y }
@@ -269,6 +272,29 @@ pub fn PickBox.contains(b: PickBox, x: i64, y: i64) -> bool {
     x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h
 }
 
+priv fn PickBox.in_ellipse(r: PickBox, x: i64, y: i64) -> bool {
+    let dx = (2*(x-r.x)-r.w).to_f64()/r.w.to_f64()
+    let dy = (2*(y-r.y)-r.h).to_f64()/r.h.to_f64()
+    dx*dx + dy*dy <= 1.0
+}
+
+priv fn PickBox.hit_shape(r: PickBox, shape: str, points: Vec<PickPoint>, x: i64, y: i64) -> bool {
+    if !r.contains(x,y) { return false }
+    if shape == "ellipse" { return r.in_ellipse(x,y) }
+    if shape != "freehand" { return true }
+    if points.len() < 3 { return false }
+    let inside = false
+    let previous = points[points.len()-1]
+    for point in points {
+        let (low, high) = if previous.y < point.y { (previous, point) } else { (point, previous) }
+        if low.y <= y && y < high.y && (x-low.x)*(high.y-low.y) < (y-low.y)*(high.x-low.x) {
+            inside = !inside
+        }
+        previous = point
+    }
+    inside
+}
+
 priv fn span(a: i64, b: i64) -> i64 { std.num.max(a, b) - std.num.min(a, b) }
 
 priv fn slide(b: PickBox, dx: i64, dy: i64, limit: PickBox) -> PickBox {
@@ -286,14 +312,14 @@ priv fn edge(p: i64, a: i64, width: i64) -> i64 {
     0
 }
 
-priv fn begin_pick(mut s: Selection, snap: PickBox) {
+priv fn begin_pick(mut s: Selection, snap: PickBox, inside: bool) {
     let r = s.rect
     let hx = edge(s.x, r.x, r.w)
     let hy = edge(s.y, r.y, r.h)
     let handle = s.fixed && ((hx != 0 && (hy != 0 || span(s.y, r.y + r.h / 2) <= 5)) ||
         (hy != 0 && span(s.x, r.x + r.w / 2) <= 5))
     s.dragging = true
-    s.moving = s.fixed && !handle && (s.space || r.contains(s.x, s.y))
+    s.moving = s.fixed && !handle && (s.space || inside)
     s.edge_x = if handle { hx } else { 1 }
     s.edge_y = if handle { hy } else { 1 }
     s.anchor_x = if handle && hx > 0 { r.x } else if handle { r.x + r.w } else { s.x }
@@ -373,11 +399,7 @@ priv fn PickStroke.hit(m: PickStroke, x: i64, y: i64) -> bool {
         return x >= m.x - 4 && x <= m.x + w && y >= m.y - 4 && y <= m.y + 32
     }
     let r = PickBox { x: std.num.min(m.x,m.x2), y: std.num.min(m.y,m.y2), w: span(m.x,m.x2), h: span(m.y,m.y2) }
-    if m.kind == "ellipse" && r.valid() {
-        let dx = (2*(x-r.x)-r.w).to_f64()/r.w.to_f64()
-        let dy = (2*(y-r.y)-r.h).to_f64()/r.h.to_f64()
-        return dx*dx + dy*dy <= 1.0
-    }
+    if m.kind == "ellipse" && r.valid() { return r.in_ellipse(x,y) }
     r.contains(x,y)
 }
 
@@ -400,14 +422,14 @@ priv fn Selection.hits_mark(s: Selection, x: i64, y: i64) -> bool {
 }
 
 pub fn Selection.remove_mark(mut s: Selection, x: i64, y: i64) -> bool {
-    if s.fixed && s.rect.contains(x,y) {
+    if s.fixed && s.rect.hit_shape(s.shape, s.points, x, y) {
         if s.draft.visible() && s.draft.hit(x,y) { s.draft = PickStroke {}; return true }
         if erase_hit(mut s.strokes,x,y) { return true }
     }
     let i = s.areas.len()
     while i > 0 {
         i -= 1
-        if s.areas[i].rect.contains(x,y) && erase_hit(mut s.areas[i].strokes,x,y) { return true }
+        if s.areas[i].rect.hit_shape(s.areas[i].shape, s.areas[i].points, x, y) && erase_hit(mut s.areas[i].strokes,x,y) { return true }
     }
     false
 }
@@ -468,7 +490,12 @@ pub fn Selection.ruler_key(mut s: Selection, key: str, shift: bool) -> bool {
 
 pub fn Selection.release_gesture(s: Selection, after_select: str) -> bool {
     !after_select.is_empty() && s.dragging && s.mode == "capture" && s.tool == "select" &&
-        s.shape == "rectangle" && s.areas.is_empty() && !s.size.valid() && !s.start.valid()
+        !s.moving && s.areas.is_empty() && !s.size.valid() && !s.start.valid()
+}
+
+priv fn Selection.capture_on_release(s: Selection, after_select: str, mods: PickModifiers) -> bool {
+    let capture = (after_select == "capture") != s.release_tab
+    s.fixed && capture != mods.command
 }
 
 pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: PickBox, mods: PickModifiers, after_select: str) -> bool {
@@ -499,13 +526,14 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         }
         return false
     }
-    if action == "down" && mods.command && s.fixed && s.tool == "select" && s.rect.contains(s.x,s.y) && s.hits_mark(s.x,s.y) {
+    let inside = action == "down" && s.rect.hit_shape(s.shape, s.points, s.x, s.y)
+    if inside && mods.command && s.fixed && s.tool == "select" && s.hits_mark(s.x,s.y) {
         s.over = true
         s.tool = s.last_tool.clone()
     }
     if s.tool != "select" {
         let r = s.rect
-        if action == "down" && r.contains(s.x, s.y) {
+        if inside {
             s.commit_stroke()
             s.draft = PickStroke { kind: s.tool.clone(), x: s.x, y: s.y, x2: s.x, y2: s.y }
             if s.tool == "step" {
@@ -520,7 +548,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
             if s.tool == "pen" {
                 let last = s.draft.points.len()
                 let pt = PickPoint { x: s.draft.x2, y: s.draft.y2 }
-                if last == 0 || s.draft.points[last - 1].x != pt.x || s.draft.points[last - 1].y != pt.y {
+                if last == 0 || last == 1 && action == "up" || s.draft.points[last - 1].x != pt.x || s.draft.points[last - 1].y != pt.y {
                     if last == 2048 {
                         let shorter: Vec<PickPoint> = []
                         for i in 0..last { if i % 2 == 0 { shorter.push(s.draft.points[i]) } }
@@ -539,13 +567,14 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
     }
     if action == "down" && !s.dragging && s.fixed { s.before_drag = s.area() }
     if action == "up" { s.before_drag = PickArea {} }
-    if s.shape == "freehand" && !s.moving && (!s.fixed || action == "down" && !s.rect.contains(s.x,s.y)) {
+    if s.shape == "freehand" && !s.moving && (!s.fixed || action == "down" && !inside) {
+        let release = action == "up" && s.release_gesture(after_select)
         s.trace(action)
-        return false
+        return release && s.capture_on_release(after_select, mods)
     }
     if action == "down" {
         if s.size.valid() || s.shape == "freehand" {
-            if !s.fixed || !s.rect.contains(s.x,s.y) {
+            if !s.fixed || !inside {
                 s.rect = slide(s.size,s.x - s.size.w / 2,s.y - s.size.h / 2,b)
             }
             s.dragging = true
@@ -554,7 +583,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
             return false
         }
         s.snapped = false
-        begin_pick(mut s, snap)
+        begin_pick(mut s, snap, inside)
         if s.release_gesture(after_select) {
             s.release_snap = snap
             s.release_dragged = false
@@ -603,8 +632,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         s.dragging = false
         s.moving = false
         s.fixed = s.rect.valid()
-        let capture = (after_select == "capture") != s.release_tab
-        return release && s.fixed && capture != mods.command
+        return release && s.capture_on_release(after_select, mods)
     }
     false
 }
@@ -638,14 +666,6 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
             s.aspect = !s.aspect
             s.ratio = if s.rect.valid() { s.rect } else { s.bounds }
         }
-        "last" | "l" => {
-            if !s.last.valid() { return false }
-            s.points.clear()
-            s.shape = "rectangle"
-            s.size = PickBox {}
-            s.rect = s.last
-            s.fixed = true
-        }
         "left" | "right" | "up" | "down" => {
             if !s.rect.valid() { return false }
             let dx = if key == "right" { step } else if key == "left" { -step } else { 0 }
@@ -667,7 +687,7 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
                 s.rect = slide(s.rect, dx, dy, s.bounds)
                 s.shift_outline(old)
             }
-            s.fixed = true
+            if !s.dragging || s.shape != "freehand" { s.fixed = true }
         }
         _ => return false,
     }
@@ -790,7 +810,7 @@ priv fn drawing_tools() -> Vec<str> {
 pub fn check_pick_bindings(name: str, value: std.json.Value) -> str {
     let seen: Set<str> = Set.new()
     if name == "overlay_order" {
-        let buttons: Vec<str> = ["select","arrow","box","text","highlight","pixelate","cover","undo","copy","save","pin","share","edit","more","capture","ruler","picker","rectangle","ellipse","freehand","saved","add","remove-area","joined","separate","crosshair","loupe","geometry","fit-content","toolbar","aspect","lock","off","save-size","hex","rgb","hsl","oklch","hsv","cmyk","alpha","decimal","template","sliders","palette"]
+        let buttons: Vec<str> = ["select","arrow","box","text","pen","highlight","pixelate","cover","undo","copy","save","pin","share","edit","more","return","capture","ruler","picker","rectangle","ellipse","freehand","saved","add","remove-area","joined","separate","crosshair","loupe","geometry","fit-content","toolbar","aspect","lock","off","save-size","hex","rgb","hsl","oklch","hsv","cmyk","alpha","decimal","template","sliders","palette"]
         for i in 0..value.len() {
             let key = (value.at(i) ?? .Null).as_str() ?? ""
             if !buttons.contains(key) || !seen.insert(key) { return "Give each toolbar button key once. See overlay state." }

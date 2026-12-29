@@ -7,6 +7,7 @@
 - [third-wave.md](third-wave.md): limits and choices for the run that started at midday on 2026-12-26
 - [macos-picker-dialog.md](macos-picker-dialog.md): the second macOS dialog, what sets it off and how to avoid it
 - [first-trial.md](first-trial.md): the first agent trial, command counts and remaining gaps
+- [Capture trials](capture-trials.md) covers the offscreen window, freehand release, repeat, clipboard and guide.
 - [threats.md](threats.md): what hostile files, links, servers and programs were tried, what broke and what is accepted
 - [speed.md](speed.md) covers capture latency, large libraries, idle wakes and memory under load.
 - [Requests and timers](requests.md) covers client and resident behavior, lock waits and native callbacks.

@@ -9,6 +9,8 @@ use geometry::*;
 use icons::*;
 use line::{ask, field, rows};
 use rune::Pixels;
+use std::collections::VecDeque;
+use std::sync::OnceLock;
 use std::time::Duration;
 use tools::{Palette, Panel};
 use ui::{control, glyph};
@@ -47,6 +49,8 @@ struct Field {
     key: &'static str,
     edit: TextEdit,
     draft: Option<Value>,
+    revision: Option<u64>,
+    directory: Option<u64>,
 }
 
 pub(super) fn caption(mut raw: &str) -> String {
@@ -61,6 +65,31 @@ pub(super) fn caption(mut raw: &str) -> String {
 
 fn no_captures() -> bool {
     std::fs::read_dir(line::home().join("captures")).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+struct PendingEdit {
+    command: String,
+    target: String,
+    mark: Value,
+    preview: bool,
+    saved: Arc<OnceLock<(u64, u64)>>,
+}
+
+struct Word {
+    text: String,
+    area: Bounds,
+    line: usize,
+    prefix: String,
+}
+
+struct ReviewPosition {
+    id: String,
+    review: inspector::Review,
+    color: String,
+    zoom: f32,
+    turns: u8,
+    viewport: Point,
+    backing_scale: f32,
 }
 
 #[derive(Default)]
@@ -94,22 +123,25 @@ pub struct Editor {
     backing_scale: f32,
     pointer: Option<(Point, Point)>,
     pending_mark: Option<Value>,
-    restyle: Option<Value>,
+    edits: VecDeque<PendingEdit>,
     cursor: Option<ui::KeyCursor>,
     drag: Option<canvas::Gesture>,
     input: Option<Field>,
     stickers: Vec<Value>,
     export_formats: Vec<String>,
     export_format: String,
-    words: Vec<Value>,
+    words: Vec<Word>,
+    reading: String,
     picked: Vec<usize>,
     finish: finish::Finish,
     removed: bool,
+    history: [u64; 2],
     undo: bool,
     redo: bool,
     earlier_copy: String,
     weak_filters: Vec<String>,
     review: inspector::Review,
+    resume_review: Option<ReviewPosition>,
     short_side: f32,
 }
 impl Editor {
@@ -127,6 +159,24 @@ impl Editor {
     }
     pub fn loading(&self) -> bool {
         self.poster.is_some()
+    }
+    pub(super) fn leave_page(&mut self) {
+        let previous = std::mem::replace(self, Self::new());
+        self.resume_review = if previous.revision.is_none() {
+            previous.resume_review
+        } else if previous.tool == "redact" && !line::items(&previous.doc, "review").is_empty() {
+            Some(ReviewPosition {
+                id: previous.id,
+                review: previous.review,
+                color: previous.color,
+                zoom: previous.zoom,
+                turns: previous.turns,
+                viewport: previous.viewport,
+                backing_scale: previous.backing_scale,
+            })
+        } else {
+            None
+        };
     }
     fn editing_marks(&self) -> bool {
         self.before_effects.is_some() && (self.editing || self.current().is_some() || !matches!(self.tool, "select" | "hand" | "words"))
@@ -150,6 +200,27 @@ impl Editor {
     fn current(&self) -> Option<&Value> {
         self.marks().iter().find(|v| field(v, "id") == self.selected)
     }
+    fn update_history(&mut self) {
+        let [mut undo, mut redo] = self.history;
+        for edit in &self.edits {
+            match edit.command.as_str() {
+                "edit.undo" => {
+                    undo = undo.saturating_sub(1);
+                    redo += 1;
+                }
+                "edit.redo" => {
+                    redo = redo.saturating_sub(1);
+                    undo += 1;
+                }
+                _ => {
+                    undo += 1;
+                    redo = 0;
+                }
+            }
+        }
+        self.undo = undo > 0;
+        self.redo = redo > 0;
+    }
     fn select(&mut self, id: &str) {
         self.cancel_drag();
         self.tool = "select";
@@ -165,7 +236,7 @@ impl Editor {
         self.font = None;
         self.palette.hidden = false;
         tx.scroll_to_instant("inspector", 0., 0.);
-        self.input = Some(Field { key, draft, edit: TextEdit::new(text.to_owned()) });
+        self.input = Some(Field { key, draft, edit: TextEdit::new(text.to_owned()), revision: self.revision, directory: self.directory });
         tx.focus_when_shown(format!("edit-{key}"), true)
     }
     fn max_zoom(&self) -> f32 {
@@ -190,7 +261,39 @@ impl Editor {
         self.pending_mark.as_ref().filter(|m| !self.selected.is_empty() && m["id"] == self.selected).or_else(|| self.current())
     }
     fn selection(&self) -> String {
-        self.picked.iter().filter_map(|i| self.words.get(*i)).map(|v| field(v, "text")).collect::<Vec<_>>().join(" ")
+        let mut out = String::new();
+        let mut previous = None;
+        for word in self.picked.iter().filter_map(|i| self.words.get(*i)) {
+            if let Some(row) = previous {
+                out.push_str(if word.line == row {
+                    " "
+                } else if word.line == row + 1 && !word.prefix.is_empty() {
+                    &word.prefix
+                } else {
+                    "\n"
+                });
+            }
+            out.push_str(&word.text);
+            previous = Some(word.line);
+        }
+        out
+    }
+    pub(super) fn read_words(&mut self, page: &Value) {
+        if field(page, "id") != self.id || self.id.is_empty() {
+            return;
+        }
+        self.reading = field(page, "reading").to_owned();
+        self.picked.clear();
+        self.words.clear();
+        for (line, row) in line::items(page, "lines").iter().enumerate() {
+            let prefix = field(row, "prefix");
+            self.words.extend(line::items(row, "words").iter().map(|word| Word {
+                text: field(word, "text").to_owned(),
+                area: bounds(word),
+                line,
+                prefix: prefix.to_owned(),
+            }));
+        }
     }
 }
 
@@ -394,8 +497,10 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                         if editor.id == id && editor.revision == Some(revision) && s.pending == 0 && editor.drag.is_none() {
                             let input = editor.input.take();
                             editor.load(&reply, picture, tile.as_ref(), observed);
-                            if let (Some(cache), Some(meta)) = (&s.cache, tile) {
-                                if meta["edited"] == true { s.library.refresh_render(cache, meta); }
+                            if let (Some(cache), Some(meta)) = (&s.cache, tile)
+                                && meta["edited"] == true
+                            {
+                                s.library.refresh_render(cache, meta);
                             }
                             if editor.selected.is_empty() || editor.current().is_some() {
                                 editor.input = input;
@@ -425,7 +530,22 @@ impl Editor {
         }
         self.number = None;
         self.font = None;
-        self.review = inspector::Review::default();
+        if let Some(position) = self.resume_review.take()
+            && position.id == self.id
+            && !line::items(reply, "review").is_empty()
+        {
+            self.tool = "redact";
+            self.color = position.color;
+            self.zoom = position.zoom;
+            self.turns = position.turns;
+            if self.viewport == [0.; 2] {
+                self.viewport = position.viewport;
+                self.backing_scale = position.backing_scale;
+            }
+            self.palette.fit = false;
+            self.review = position.review;
+        }
+        self.review = self.review.at_reply(reply);
         self.doc = reply["edit"].clone();
         self.label_sizes = reply["label_sizes"].clone();
         self.revision = reply["revision"].as_u64();
@@ -434,8 +554,8 @@ impl Editor {
         self.image = Some(picture);
         self.poster = None;
         self.removed = false;
-        self.undo = n(reply, "undo") > 0.;
-        self.redo = n(reply, "redo") > 0.;
+        self.history = ["undo", "redo"].map(|key| reply[key].as_u64().unwrap_or_default());
+        self.update_history();
         self.earlier_copy = field(reply, "earlier_copy").into();
         self.weak_filters = line::items(reply, "weak_filters").iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
         self.words.clear();
@@ -543,7 +663,7 @@ impl Window {
         let generation = self.editor_generation();
         let active = self.editor_generation.clone();
         let opening = self.editor.revision.is_none();
-        let directory = self.editor.directory;
+        let mut directory = self.editor.directory;
         action["id"] = json!(id);
         if action["ask"] != "edit.show" {
             action["if_revision"] = json!(self.editor.revision);
@@ -551,7 +671,27 @@ impl Window {
         if matches!(field(&action, "ask"), "edit.apply" | "effect.add") {
             self.editor.editing = false
         }
-        let add = matches!(field(&action, "ask"), "edit.add" | "edit.duplicate");
+        let command = field(&action, "ask");
+        let target = field(&action, "mark_id");
+        let add = matches!(command, "edit.add" | "edit.duplicate");
+        let drawing = command == "edit.add" && matches!(kind(&action["mark"]), "pen" | "marker");
+        let redacting = command == "edit.add" && kind(&action["mark"]) == "redact";
+        let history = matches!(command, "edit.undo" | "edit.redo");
+        let preview = !drawing && matches!(command, "edit.add" | "edit.set" | "edit.move");
+        let ordered = match command {
+            "edit.add" => kind(&action["mark"]) != "cut" && action["mark"]["on"].is_null() && action["mark"]["path"].is_null(),
+            "edit.move" | "edit.duplicate" | "edit.remove" | "edit.order" | "edit.set" => !target.is_empty() && action["mark"]["path"].is_null(),
+            _ => history,
+        };
+        let previous = self.editor.edits.back().filter(|_| ordered).map(|item| item.saved.clone());
+        let submitted = ordered.then(|| {
+            let saved = Arc::new(OnceLock::new());
+            let mark = if drawing { action["mark"].clone() } else { Value::Null };
+            self.editor.edits.push_back(PendingEdit { command: command.into(), target: target.into(), mark, preview, saved: saved.clone() });
+            self.editor.update_history();
+            saved
+        });
+        let completed = submitted.clone();
         let crop = action["ask"] == "edit.crop";
         let remaining = self.editor.review.after(&action, &self.editor.color);
         let removing = matches!(field(&action, "ask"), "edit.remove" | "edit.clear")
@@ -566,20 +706,26 @@ impl Window {
                     if opening && active.load(Ordering::Relaxed) != generation {
                         return Ok(None);
                     }
+                    if let Some(previous) = previous {
+                        let &(revision, inode) = previous.get().ok_or("The previous edit could not be saved. Check the picture.")?;
+                        directory = Some(inode);
+                        action["if_revision"] = json!(revision);
+                    }
                     if !opening && directory.is_some() && capture_directory(&id) != directory {
                         return Err("This capture changed. Open it again before editing.".into());
                     }
-                    let mut reply = if action["mark"]["path"].is_string() || line::items(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
-                        if let Some(path) = action["mark"]["path"].as_str()
-                            && !std::path::Path::new(path).is_absolute()
-                        {
-                            let path = std::path::absolute(path).map_err(|_| "Could not find the picture.")?;
-                            action["mark"]["path"] = json!(path);
-                        }
-                        line::file_command(&["ask", &action.to_string()])?
-                    } else {
-                        ask(action)?
-                    };
+                    let mut reply =
+                        if action["mark"]["path"].is_string() || line::items(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
+                            if let Some(path) = action["mark"]["path"].as_str()
+                                && !std::path::Path::new(path).is_absolute()
+                            {
+                                let path = std::path::absolute(path).map_err(|_| "Could not find the picture.")?;
+                                action["mark"]["path"] = json!(path);
+                            }
+                            line::file_command(&["ask", &action.to_string()])?
+                        } else {
+                            ask(action)?
+                        };
                     if opening && active.load(Ordering::Relaxed) != generation {
                         return Ok(None);
                     }
@@ -601,6 +747,9 @@ impl Window {
                         }
                     } else {
                         reply["earlier_copy"] = current["earlier_copy"].clone();
+                        if let (Some(saved), Some(revision), Some(inode)) = (completed, reply["revision"].as_u64(), observed) {
+                            let _ = saved.set((revision, inode));
+                        }
                     }
                     let tile = updated_tile(&reply);
                     Ok(Some((reply, picture, removed, same, tile, observed)))
@@ -610,8 +759,18 @@ impl Window {
                 if s.editor_generation() != generation || s.editor.id != id {
                     return;
                 }
-                let pending = s.editor.pending_mark.take();
-                let retry = s.editor.restyle.take();
+                if let Some(ticket) = submitted {
+                    let queue = &mut s.editor.edits;
+                    let Some(at) = queue.iter().position(|item| Arc::ptr_eq(&item.saved, &ticket)) else { return };
+                    if at + 1 < queue.len() && ticket.get().is_some_and(|(_, inode)| capture_directory(&id) != Some(*inode)) {
+                        return;
+                    }
+                    queue.drain(..=at);
+                    s.editor.update_history();
+                }
+                if preview && !s.editor.edits.iter().any(|edit| edit.preview) {
+                    s.editor.pending_mark = None;
+                }
                 let (reply, picture, removed, same, tile, observed) = match result {
                     Ok(Some(data)) => data,
                     Err(reason) => {
@@ -649,6 +808,12 @@ impl Window {
                 } else if same && remaining.is_some() {
                     e.start_review(&reply, remaining);
                     s.notice = "Redacted. Check the whole picture before sharing.".into();
+                } else if (redacting || history || opening) && !line::items(&reply, "review").is_empty() {
+                    e.start_review(&reply, None);
+                } else if drawing || !e.edits.is_empty() || e.drag.is_some() || (history && matches!(e.tool, "pen" | "marker")) {
+                    if e.current().is_none() {
+                        e.selected.clear();
+                    }
                 } else if add {
                     let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
                     e.select(&new);
@@ -659,11 +824,6 @@ impl Window {
                     e.zoom(0.)
                 }
                 s.watch_editor();
-                if same && let (Some(mark), Some(changes)) = (pending, retry) {
-                    let mark_id = mark["id"].clone();
-                    s.editor.pending_mark = Some(mark);
-                    s.edit(json!({"ask":"edit.set", "mark_id":mark_id, "mark":changes}))
-                }
             },
         )
     }
@@ -707,7 +867,7 @@ impl Window {
     }
 
     fn reveal_earlier_copy(&mut self) {
-        if !self.focused {
+        if rune::is_headless() || !self.focused {
             self.fail("Bring Shatter forward to reveal the saved copy.".into());
             return;
         }
@@ -726,15 +886,7 @@ impl Window {
         if (changes["color"].is_string() || changes["width"].is_number() || changes["size"].is_number() || changes["zoom"].is_number())
             && let Some(m) = e.style()
         {
-            let next = preview(m, changes.clone());
-            if let Some(previous) = &e.pending_mark {
-                if previous["id"] == next["id"] {
-                    e.pending_mark = Some(next);
-                    e.restyle = Some(preview(e.restyle.as_ref().unwrap_or(&json!({})), changes));
-                }
-                return;
-            }
-            e.pending_mark = Some(next);
+            e.pending_mark = Some(preview(m, changes.clone()));
         }
         self.edit(json!({"ask":"edit.set","mark_id":self.editor.selected,"mark":changes}))
     }
@@ -758,20 +910,35 @@ impl Window {
         }
         .into();
         e.width = (e.short_side / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
-        if tool == "words" && e.words.is_empty() {
+        if matches!(tool, "pen" | "marker")
+            && let Some(mark) = e.edits.iter().rev().map(|s| &s.mark).chain(e.marks().iter().rev()).find(|m| kind(m) == tool)
+        {
+            let color = field(mark, "color").to_owned();
+            let width = n(mark, "width");
+            if !color.is_empty() {
+                e.color = color;
+            }
+            if width > 0. {
+                e.width = width;
+            }
+        }
+        if tool == "words" {
             let id = e.id.clone();
             let revision = e.revision;
+            e.words.clear();
+            e.picked.clear();
+            e.reading.clear();
             self.run(
                 move || {
-                    let read = ask(json!({"ask":"text.read","id":id}))?;
+                    let read = ask(json!({"ask":"text.view","id":id}))?;
                     Ok((id, revision, read))
                 },
                 |s, (id, revision, read)| {
                     let e = &mut s.editor;
-                    if e.id != id || e.revision != revision {
+                    if e.id != id || e.revision != revision || e.tool != "words" {
                         return;
                     }
-                    e.words = line::items(&read, "lines").iter().flat_map(|l| line::items(l, "words")).cloned().collect();
+                    e.read_words(&read);
                     if e.words.is_empty() {
                         s.notice = "No words found".into()
                     }
@@ -780,7 +947,12 @@ impl Window {
         }
     }
     fn copy_words(&mut self) {
-        let copy = json!({"ask":"clipboard.write","text":self.editor.selection(),"source_id":self.editor.id,"if_revision":self.editor.revision});
+        let words: Vec<_> = self.editor.picked.iter().map(|i| i + 1).collect();
+        if words.is_empty() {
+            return;
+        }
+        let mut copy = json!({"ask":"text.copy","id":self.editor.id,"reading":self.editor.reading,"words":words});
+        words::private_board(&mut copy);
         self.run(move || ask(copy), |s, _| s.notice = "Copied".into())
     }
     fn reload_stickers(&mut self) {
@@ -824,19 +996,31 @@ impl Window {
         }
         tx.blur();
         if input.key == "out" {
+            let (Some(revision), Some(directory)) = (input.revision, input.directory) else {
+                self.fail("Wait for the picture to load, then open Export again.".into());
+                return;
+            };
             let id = self.editor.id.clone();
             let format = self.editor.export_format.clone();
+            let generation = self.editor_generation();
             self.run(
                 move || {
+                    if capture_directory(&id) != Some(directory) {
+                        return Err("This capture changed. Check it and open Export again.".into());
+                    }
+                    let revision = revision.to_string();
                     if format.is_empty() {
-                        line::file_command(&["export", &id, "--out", &value])
+                        line::file_command(&["export", &id, "--if-revision", &revision, "--out", &value])
                     } else {
                         let path = std::path::Path::new(&value).with_extension(if format == "jpeg" { "jpg" } else { &format });
                         let path = path.to_str().ok_or("Choose a file path.")?;
-                        line::file_command(&["export", &id, "--out", path, "--format", &format])
+                        line::file_command(&["export", &id, "--if-revision", &revision, "--out", path, "--format", &format])
                     }
                 },
-                |s, answer| {
+                move |s, answer| {
+                    if generation != s.editor_generation() {
+                        return;
+                    }
                     s.editor.input = None;
                     s.notice = format!("Exported {}", field(&answer, "path"))
                 },

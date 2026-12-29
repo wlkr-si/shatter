@@ -18,6 +18,12 @@ fn number(v: &Value, name: &str) -> f64 {
     v[name].as_f64().unwrap_or_default()
 }
 
+#[derive(Default)]
+pub(super) struct SelectionHistory {
+    undo: Vec<[f64; 3]>,
+    redo: Vec<[f64; 3]>,
+}
+
 impl Movie {
     pub(crate) fn revision(&self) -> &Value {
         &self.state["revision"]
@@ -50,6 +56,47 @@ impl Movie {
             }
         }
         self.length
+    }
+    pub(super) fn restore_timeline(&mut self, previous: &mut Movie, action: &str) {
+        if action != "show" || self.revision() == previous.revision() {
+            self.selections = std::mem::take(&mut previous.selections);
+        }
+        let before = [previous.from, previous.to, previous.at];
+        let [from, to, at] = if self.spans() == previous.spans() {
+            before
+        } else {
+            let saved = match action {
+                "undo" => {
+                    self.selections.redo.push(before);
+                    self.selections.undo.pop()
+                }
+                "redo" => {
+                    self.selections.undo.push(before);
+                    self.selections.redo.pop()
+                }
+                _ => {
+                    if self.state["changed"] == true {
+                        self.selections.undo.push(before);
+                    }
+                    None
+                }
+            };
+            saved.unwrap_or_else(|| {
+                let map = |t, end| self.playback(previous.original(t, end));
+                [map(previous.from, false), map(previous.to, true), map(previous.at, false)]
+            })
+        };
+        for (key, stack) in [("undo", &mut self.selections.undo), ("redo", &mut self.selections.redo)] {
+            let keep = self.state[key].as_u64().unwrap_or_default() as usize;
+            stack.drain(..stack.len().saturating_sub(keep));
+        }
+        if from < to.min(self.length) {
+            self.from = from;
+            self.to = to.min(self.length);
+        }
+        if at > 0. {
+            self.seek(at)
+        }
     }
     pub(super) fn section_starts(&self) -> Vec<f64> {
         let mut starts = vec![self.original(self.from, false)];
@@ -222,7 +269,8 @@ fn tools(v: &Movie, k: Look, horizontal: bool) -> El {
         row().key("movie-tools").center_y().h(32.).shrink_by(0.)
     } else {
         scroll("movie-tools").grow(0.).pt(4.).w(32.).min_w(32.).max_w(32.)
-    }.gap(4.);
+    }
+    .gap(4.);
     for (kind, name, icon) in TOOLS {
         let active = v.tool == kind;
         panel = panel.child(
@@ -335,15 +383,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
             s.movie_request(json!({"action":"undo"}))
         }));
     }
-    pane = pane.child(title("Presets")).child(
-        row().gap(6.).child(apply(k, "movie-demo", "Demo", json!({"action":"add","preset":"demo"}))).child(apply(
-            k,
-            "movie-pr",
-            "Pull request",
-            json!({"action":"add","preset":"pr"}),
-        )),
-    );
-    pane = pane.child(row().w_full().center_y().justify_between().pt(7.).child(title("Selection")).child(k.label(
+    pane = pane.child(row().w_full().center_y().justify_between().child(title("Selection")).child(k.label(
         &format!("{:.2} s", v.to - v.from),
         k.soft,
         12.,
@@ -384,11 +424,9 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
             )
             .child(apply(k, "movie-idle", "Cut stills", json!({"action":"add","idle":"cut"})).w(2. * column + 6.)),
     );
-    pane = pane.child(row().w_full().center_y().justify_between().pt(7.).child(title("Edits")).child(if v.marks().is_empty() {
-        k.label("0", k.soft, 12., 500.)
-    } else {
-        clock(v, k, Time::Edit, 0.)
-    }));
+    if !v.marks().is_empty() {
+        pane = pane.child(row().w_full().center_y().justify_between().pt(7.).child(title("Edits")).child(clock(v, k, Time::Edit, 0.)));
+    }
     if let Some(m) = v.selected() {
         let kind = field(m, "kind");
         let id = &m["id"];
@@ -455,6 +493,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
         let id = field(m, "id").to_owned();
         let on = id == v.selected;
         let name = mark_name(field(m, "kind"));
+        let numbered = format!("{}  {name}", id.trim_start_matches('m'));
         let when = if m["from"].is_number() { format!("{:.2} s", v.playback(number(m, "from"))) } else { String::new() };
         let caption = format!("{name} {id} {when}");
         pane = pane.child(
@@ -466,14 +505,18 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
                 .a11y_selected(on)
                 .border(if on { 1.5 } else { 0. }, k.focus)
                 .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
-                .child(k.label(name, k.ink, 13., 500.))
+                .child(k.label(&numbered, k.ink, 13., 500.))
                 .child(k.label(&when, k.soft, 12., 400.)),
         )
     }
-    if v.marks().is_empty() {
-        pane = pane.child(k.label("Original", k.soft, 13., 400.))
-    }
-    pane
+    pane.child(title("Presets").pt(7.)).child(
+        row().gap(6.).child(apply(k, "movie-demo", "Demo", json!({"action":"add","preset":"demo"}))).child(apply(
+            k,
+            "movie-pr",
+            "Pull request",
+            json!({"action":"add","preset":"pr"}),
+        )),
+    )
 }
 
 fn title_bar(s: &Window, v: &Movie, k: Look, small: bool) -> El {
@@ -510,15 +553,13 @@ fn stage(v: &Movie, k: Look, id: &str, name: String) -> El {
         return stage.center().child(k.status("Rendering…", 13.));
     }
     if matches!(v.player.state(), rune::PlayerState::Failed(_)) {
-        return stage.center().child(
-            col().center().gap(8.).child(k.failure("Cannot play this video")).child(button(
-                k,
-                "retry-video",
-                "Try again",
-                false,
-                |s, _| s.reload_movie(),
-            )),
-        );
+        return stage.center().child(col().center().gap(8.).child(k.failure("Cannot play this video")).child(button(
+            k,
+            "retry-video",
+            "Try again",
+            false,
+            |s, _| s.reload_movie(),
+        )));
     }
     stage = stage.video(&v.player, SurfaceFit::Fit);
     if let Some([x, y, u, t]) = v.drawing {
@@ -580,20 +621,26 @@ fn lanes(v: &Movie, k: Look, w: f32) -> El {
         }
         let x = x.clamp(0., w - 24.);
         let width = (end - x).max(24.).min(w - x);
-        let row = ends.iter().position(|&right| right <= x).unwrap_or(ends.len());
-        if row == ends.len() {
+        let lane = ends.iter().position(|&right| right <= x).unwrap_or(ends.len());
+        if lane == ends.len() {
             ends.push(0.);
         }
-        ends[row] = x + width;
+        ends[lane] = x + width;
         let id = field(m, "id").to_owned();
         let active = v.selected == id;
-        let lower = !matches!(kind, "speed" | "zoom" | "cut" | "trim");
-        let color = if active {
-            k.focus
-        } else if lower {
-            k.ink.alpha(0.58)
+        let tone = if active { k.focus } else { k.ink };
+        let label = format!("{}  {}", id.trim_start_matches('m'), mark_name(kind));
+        let bar = if width >= (label.len() as f32 * 8. + 16.) * k.scale {
+            row()
+                .w_full()
+                .h(21.)
+                .center_y()
+                .px(7.)
+                .fill(tone.alpha(if active { 0.2 } else { 0.09 }))
+                .radius(4.)
+                .child(k.label(&label, tone, 12., 550.))
         } else {
-            k.soft.alpha(0.44)
+            el().w_full().h(if active { 9. } else { 6. }).fill(if active { tone } else { tone.alpha(0.55) }).radius(2.)
         };
         strip = strip.child(
             el().key(format!("movie-range-{id}"))
@@ -604,10 +651,10 @@ fn lanes(v: &Movie, k: Look, w: f32) -> El {
                 .a11y_selected(active)
                 .size(width, 24.)
                 .focus_ring(2., -2., k.focus)
-                .absolute(x, row as f32 * 26.)
+                .absolute(x, lane as f32 * 26.)
                 .radius(2.)
                 .center_y()
-                .child(el().w_full().h(if active { 9. } else { 6. }).fill(color).radius(2.))
+                .child(bar)
                 .on_press(move |s: &mut Window, tx: &mut Tx| select(s, &id, tx)),
         )
     }

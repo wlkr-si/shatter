@@ -17,6 +17,7 @@ pub struct EditDocument {
     @std.Json(omit_empty: true) pub crop: Option<Map<str, std.json.Value>> = .None
     @std.Json(omit_empty: true) pub effects: Vec<Map<str, std.json.Value>> = []
     @std.Json(omit_empty: true) pub backdrop: Option<Map<str, std.json.Value>> = .None
+    @std.Json(omit_empty: true) pub review: Vec<ReviewPlace> = []
 }
 
 @derive(std.Json)
@@ -30,7 +31,10 @@ pub struct EditHistory {
 pub struct EditError { pub code: str = "usage", pub message: str, pub wanted: str = "", pub counts: str = "" }
 
 pub fn edit_redacted(doc: EditDocument) -> bool {
-    doc.marks.any { mark => mark_text(mark, "kind") == "redact" && !((mark.get("hidden") ?? .Null).as_bool() ?? false) }
+    doc.marks.any { mark =>
+        mark_text(mark, "kind") == "redact" && !((mark.get("hidden") ?? .Null).as_bool() ?? false) &&
+            (doc.crop.is_none() || number(mark, "rotate") != 0.0 || cover_in_crop(mark, doc))
+    }
 }
 
 pub fn mark_text(m: Map<str, std.json.Value>, key: str) -> str {
@@ -189,7 +193,7 @@ pub fn edit_decode(json: str) -> EditDocument fails { EditError } {
     if obj is .Object { keys, .. } {
         for i in 0..keys.len() {
             let k = keys[i]
-            if k != "version" && k != "marks" && k != "crop" && k != "outset" && k != "backdrop" && k != "effects" && k != "preserve_alpha" {
+            if k != "version" && k != "marks" && k != "crop" && k != "outset" && k != "backdrop" && k != "effects" && k != "preserve_alpha" && k != "review" {
                 fail EditError { message: "Unknown document field $k." }
             }
         }
@@ -230,8 +234,9 @@ pub fn draw_document(doc: EditDocument) -> str {
     let dy = margin.top.to_f64()
     let shift = dx != 0.0 || dy != 0.0
     let styled = doc.marks.any { m => mark_text(m, "kind") == "step" && m.contains("style") }
-    if !shift && !styled { return std.json.encode(doc) }
+    if !shift && !styled && doc.review.is_empty() { return std.json.encode(doc) }
     let drawing = doc.clone()
+    drawing.review.clear()
     for mark in mut drawing.marks {
         if shift { shift_mark(mut mark, dx, dy) }
         if mark_text(mark, "kind") == "step" {
@@ -417,6 +422,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
     }
     let short = std.num.min(w, h)
     let unit = stroke_unit(short)
+    check_review(doc.review)?
     if doc.outset is .Some(outset) {
         if outset.left > 8192 || outset.top > 8192 || outset.right > 8192 || outset.bottom > 8192 {
             fail EditError { message: "Keep each canvas margin within 8192 pixels." }

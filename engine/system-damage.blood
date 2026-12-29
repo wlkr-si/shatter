@@ -64,7 +64,9 @@ priv fn usable_startup_file(name: str, raw: str) -> bool {
         let first = raw.find(" ") ?? { return false }
         return (try std.time.parse_rfc3339(raw[0..first])) is .Ok
     }
-    if name == "run/overlay-last.json" { return (std.json.decode<shatter.PickBox>(raw) ?? shatter.PickBox {}).valid() }
+    if name == "run/overlay-last.json" {
+        return raw == "{}" || saved_area(raw).is_some() || (std.json.decode<shatter.PickBox>(raw) ?? shatter.PickBox {}).valid()
+    }
     if name == "run/overlay-colors.json" { return (try std.json.decode<Vec<str>>(raw)) is .Ok }
     if name == "watch.json" { return (try std.json.decode<Vec<WatchFolder>>(raw)) is .Ok }
     if name == "run/scroll.json" { return (try std.json.decode<ScrollRun>(raw)) is .Ok && !shatter.text(raw, "state").is_empty() }

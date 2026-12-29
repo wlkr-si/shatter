@@ -56,6 +56,11 @@ class Demo:
                           "press Fit", *steps)
 
     def follow_capture(self, host):
+        self.ask("overlay", "open", "examples/dashboard.png", "--after-select", "adjust")
+        self.ask("overlay", "key", "f")
+        self.ask("overlay", "trace", "[[846,537],[851,511],[898,486],[927,486],[978,534],[978,718],[954,730],[855,730],[844,709],[846,537]]")
+        self.ask("overlay", "shot", self.png("freehand"))
+        self.ask("overlay", "close")
         self.ask("overlay", "open", "examples/chat.png", "--after-select", "adjust")
         self.ask("overlay", "drag", 288, 12, 1186, 737)
         self.ask("overlay", "shot", self.png("overlay"))
@@ -153,7 +158,7 @@ class Demo:
         receipt = self.import_picture("examples/receipt.png", "Fold and Grain.png")
         self.ask("settings", "set", "library_click", "preview")
         self.shoot("words", "library", f"press capture-{receipt}", "press preview-words",
-                   "wait Close Words", "press words-line-1")
+                   "wait Close Words", "press words-line-1", "press dismiss")
         self.ask("settings", "set", "library_click", "open")
         dashboard = self.import_picture("examples/dashboard.png", "Fieldnote.png")
         self.ask("effects", "add", dashboard, "--effects", '[{"kind":"border","size":12,"color":"#15483d"}]')
@@ -162,6 +167,15 @@ class Demo:
         self.shoot("settings", "settings", "press settings-search", "type Library")
         for path in sorted((ROOT / "examples").glob("*.png")):
             self.import_picture(path, "Sales overview.png" if path.stem == "dashboard" else None)
+
+    def guide_pictures(self):
+        guide = self.output / "guide"
+        guide.mkdir()
+        self.ask("metadata", "strip", self.png("freehand"), "--out", guide / "freehand.png")
+        for name in ("changes", "redaction", "player", "workflow", "editor", "words", "settings", "library-list", "library-search"):
+            small = self.output / f"{name}-small.png"
+            self.ask("image", "thumb", self.png(name), "--max", 1120, "--out", small)
+            self.ask("image", "convert", small, "--quality", 91, "--out", guide / f"{name}.webp")
 
     def library(self, dashboard_pair):
         captures = self.home / "captures"
@@ -235,6 +249,7 @@ def main():
                 demo.video()
                 demo.more_pictures()
                 demo.library(pair)
+                demo.guide_pictures()
             finally:
                 mock.terminate()
                 demo.ask("down")

@@ -116,6 +116,8 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "trash" => trash_list(request),
         "trash.empty" => empty_trash(request),
         "history.folder" | "history.progress" => import_folder(request, disconnected),
+        "history.join" => join_captures(request, client),
+        "history.cutout" => keep_cutout(request, client),
         "history.complete" | "history.edit" | "history.links" | "history.rename" => history(request),
         "history" | "history.list" | "history.stats" | "history.search" | "history.show" | "history.tag" | "history.remove" | "restore" => history(request),
         "settings.list" => restore_warning(settings(request)),

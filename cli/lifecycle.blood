@@ -73,7 +73,8 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
     if already_up && no_keys && !shatter.flag(state, "no_keys") {
         return shatter.refuse("conflict", "Shatter is already running. Use shatter restart --no-keys to start without shortcuts.")
     }
-    if dry || already_up || (down && !loaded && !running && !present) {
+    let helper = dev && (std.sys.Fs.exists("$root/run/window.sock") ?? false)
+    if dry || already_up || (down && !loaded && !running && !present && !helper) {
         let reply = life_reply(running, !dev && present, false, dry)
         if down { return reply }
         let suppressed = if already_up { shatter.flag(state, "no_keys") } else { no_keys }
@@ -83,7 +84,7 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
         return shatter.refuse("conflict", "Another resident owns this home.")
     }
     let active = shatter.field(state, "active_requests").as_u64() ?? 0
-    let window_state = shatter.field(state, "window").encode()
+    let window_state = if helper { shatter.engine.window_request(r#"{"ask":"window.status"}"#) } else { shatter.field(state, "window").encode() }
     let window = shatter.flag(window_state, "open")
     if shatter.flag(window_state, "busy") || (window && shatter.text(window_state, "page") == "editor") {
         return shatter.refuse("busy", "Close the Shatter window to save its work before stopping Shatter.")
@@ -112,6 +113,10 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
             shatter.engine.startup_space() ?? ()
             std.sys.Fs.write_atomic(path, plist)?
         }
+    }
+    if helper && shatter.flag(window_state, "running") {
+        let result = shatter.engine.window_request(r#"{"ask":"window.close"}"#)
+        if !shatter.text(result, "code").is_empty() { return result }
     }
     if loaded {
         if !launchctl(["bootout", job.clone()])? { return shatter.refuse("failed", "launchd could not stop Shatter.") }

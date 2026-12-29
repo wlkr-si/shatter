@@ -291,8 +291,24 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
         Operation::Move(m) => shift(m, delta),
         Operation::Resize(m, i, _) => preview(m, resize(m, frame.bounds(e, m), *i, p)),
         Operation::Draw => {
-            if matches!(e.tool, "pen" | "marker" | "freeform") && g.path.last() != Some(&p) {
-                g.path.push(p)
+            if matches!(e.tool, "pen" | "marker" | "freeform") {
+                if g.path.last() != Some(&p) {
+                    if g.path.len() == 4096 {
+                        let mut keep = false;
+                        g.path.retain(|_| {
+                            keep = !keep;
+                            keep
+                        });
+                    }
+                    g.path.push(p);
+                }
+                if release.is_none() {
+                    e.drag = Some(g);
+                    return;
+                }
+                if g.path.len() == 1 && e.tool != "freeform" {
+                    g.path.push(p);
+                }
             }
             mark(e, &g, frame)
         }
@@ -311,8 +327,8 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
                 .iter()
                 .enumerate()
                 .filter_map(|(i, word)| {
-                    let [x, y, w, h] = bounds(word).rect();
-                    (if moved { area.contains([x + w / 2., y + h / 2.], 0.) } else { bounds(word).contains(p, 2.) }).then_some(i)
+                    let [x, y, w, h] = word.area.rect();
+                    (if moved { area.contains([x + w / 2., y + h / 2.], 0.) } else { word.area.contains(p, 2.) }).then_some(i)
                 })
                 .collect();
             Value::Null
@@ -322,11 +338,30 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
         e.drag = Some(g);
         return;
     }
+    if moved && let Operation::Move(m) | Operation::Resize(m, ..) = &g.op {
+        let id = field(m, "id");
+        let absolute = matches!(g.op, Operation::Resize(..));
+        if e.current().is_none_or(|current| field(current, "id") != id || absolute && current != m)
+            || e.edits.iter().any(|edit| match edit.command.as_str() {
+                "edit.undo" | "edit.redo" => true,
+                "edit.remove" => edit.target == id,
+                "edit.move" | "edit.set" => absolute && edit.target == id,
+                _ => false,
+            })
+        {
+            s.fail("This mark changed. Drag it again.".into());
+            return;
+        }
+    }
     let action = match g.op {
-        Operation::Move(_) if moved => json!({"ask":"edit.move","mark_id":e.selected,"dx":delta[0],"dy":delta[1]}),
-        Operation::Resize(m, i, _) if moved => json!({"ask":"edit.set","mark_id":e.selected,"mark":resize(&m,frame.bounds(e, &m),i,p)}),
+        Operation::Move(m) if moved => json!({"ask":"edit.move","mark_id":m["id"],"dx":delta[0],"dy":delta[1]}),
+        Operation::Resize(m, i, _) if moved => json!({"ask":"edit.set","mark_id":m["id"],"mark":resize(&m,frame.bounds(e, &m),i,p)}),
         Operation::Draw => {
-            if !moved && !matches!(e.tool, "emoji" | "step" | "cursor" | "text" | "callout") {
+            let traced = g.path.iter().any(|[x, y]| (x - g.start[0]).hypot(y - g.start[1]) * frame.scale > 2.);
+            if !moved && !traced && !matches!(e.tool, "pen" | "marker" | "emoji" | "step" | "cursor" | "text" | "callout") {
+                if e.tool == "redact" {
+                    e.pick_place(g.start, frame, tx);
+                }
                 return;
             }
             if e.tool == "freeform" && g.path.len() < 3 {
@@ -356,7 +391,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
         }
         _ => return,
     };
-    if !matches!(e.tool, "crop" | "cut") {
+    if !matches!(e.tool, "crop" | "cut" | "pen" | "marker") {
         e.pending_mark = Some(g.mark)
     }
     s.edit(action)
@@ -415,12 +450,16 @@ fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
     let width = (n(m, "width") * f.scale).max(1.5);
     let [x, y, w, h] = b.rect();
     if m["points"].is_array() {
-        let mut path = points(m).into_iter().map(map).collect::<Vec<_>>();
-        if matches!(kind(m), "freeform" | "polygon") && path.len() > 2 {
-            path.push(path[0]);
-        }
+        let path = outline(kind(m), points(m).into_iter().map(map).collect());
         if path.len() > 1 {
-            shape = shape.stroke(path, width, if kind(m) == "marker" { color.alpha(m["opacity"].as_f64().unwrap_or(0.32) as f32) } else { color })
+            let opacity = if m["drawing"] == 2 {
+                0.32
+            } else if m["drawing"] == 3 || m["drawing"].is_null() {
+                0.46
+            } else {
+                0.58
+            };
+            shape = shape.stroke(path, width, if kind(m) == "marker" { color.alpha(m["opacity"].as_f64().unwrap_or(opacity) as f32) } else { color })
         }
         return shape;
     }
@@ -479,11 +518,16 @@ fn stroke(mut shape: Shape, m: &Value, b: Bounds, f: Frame, k: Look) -> Shape {
 
 fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
     let mut shape = inspector::outlines(e, f, k);
+    for item in &e.edits {
+        if !item.mark.is_null() {
+            shape = stroke(shape, &item.mark, f.bounds(e, &item.mark), f, k);
+        }
+    }
     if e.tool == "words" {
         for (index, item) in e.words.iter().enumerate() {
-            let b = bounds(item);
+            let b = item.area;
             let r = Bounds(f.map(b.0), f.map(b.1));
-            shape = shape.rect(r.rect(), k.focus.alpha(if e.picked.contains(&index) { 0.42 } else { 0.09 }));
+            shape = shape.rect(r.rect(), k.focus.alpha(if e.picked.binary_search(&index).is_ok() { 0.42 } else { 0.09 }));
         }
     }
     if e.editing_marks() {
@@ -494,6 +538,18 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
             let b = f.bounds(e, m);
             shape = shape.rect(Bounds(f.map(b.0), f.map(b.1)).rect(), k.danger.alpha(0.24));
         }
+    }
+    if let Some(g) = &e.drag
+        && matches!(g.op, Operation::Draw)
+        && matches!(e.tool, "pen" | "marker" | "freeform")
+    {
+        let path = outline(e.tool, g.path.iter().map(|p| f.map(*p)).collect());
+        let color = rune::hex(&e.color).unwrap_or(k.focus);
+        return if path.len() < 2 {
+            shape
+        } else {
+            shape.stroke(path, (e.width * f.scale).max(1.5), if e.tool == "marker" { color.alpha(0.46) } else { color })
+        };
     }
     let live = e.drag.as_ref().map(|g| &g.mark).filter(|m| !m.is_null()).or(e.pending_mark.as_ref()).or_else(|| e.input.as_ref()?.draft.as_ref());
     let live = live.map(|m| {
@@ -588,6 +644,9 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
                     e.cancel_drag();
                     e.pointer = None;
                     e.pan = Frame::new(e, w, h).clamp_pan(e.pan);
+                    if e.tool == "redact" {
+                        e.show_place();
+                    }
                     tx.instant();
                 } else {
                     tx.live_only();

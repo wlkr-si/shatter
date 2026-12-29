@@ -148,6 +148,15 @@ priv fn field_value(page: Reading, index: u64, first: u64) -> Option<PickBox> {
     best
 }
 
+priv fn complete_sentence(line: ReadLine, value: str) -> bool {
+    if line.confidence < 0.9 || line.words.len() < 3 || !(value.ends_with(".") || value.ends_with("!") || value.ends_with("?")) { return false }
+    for i in 0..value.len() - 1 {
+        let c = value.byte(i)
+        if c != ' ' && !latin(c) { return false }
+    }
+    true
+}
+
 priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bool, mut places: Vec<Doubt>) {
     let line = page.lines[index]
     let area = line_box(line)
@@ -165,7 +174,7 @@ priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bo
     let linked = hits.any { hit => contains_center(area, hit) }
     if !linked && !ordinary && page.review_covers.any({ cover =>
         same_row(area, cover) && ((area.x - cover.x - cover.w).abs() <= short / 2 || (cover.x - area.x - area.w).abs() <= short / 2)
-    }) && !line.words.any({ word => private_caption(std.text.lower(word.text)) }) {
+    }) && (sensitive || !complete_sentence(line, value)) && !line.words.any({ word => private_caption(std.text.lower(word.text)) }) {
         doubt(mut places, area, "Possible continuation")
     }
     if sensitive && !linked && (value == "street" || value == "road" || value == "avenue") {
@@ -339,31 +348,39 @@ priv fn reviewed_scan(page: Reading, names: Vec<str>) -> PrivateScan {
     scan
 }
 
-pub fn same_review_geometry(doc: EditDocument) -> bool {
-    if doc.crop.is_some() || doc.outset.is_some() || doc.backdrop.is_some() { return false }
+pub fn review_maps_to_original(doc: EditDocument) -> bool {
+    if doc.crop is .Some(crop) && crop.contains("points") { return false }
+    if doc.backdrop.is_some() { return false }
     if doc.marks.any({ m =>
         !((m.get("hidden") ?? .Null).as_bool() ?? false) &&
-            (mark_text(m, "kind") == "cut" || mark_text(m, "kind") == "redact" && number(m, "rotate") != 0.0)
+            (m.contains("note") || mark_text(m, "kind") == "cut" || mark_text(m, "kind") == "redact" && number(m, "rotate") != 0.0)
     }) { return false }
     for effect in doc.effects {
         if !((effect.get("enabled") ?? .Null).as_bool() ?? true) { continue }
         match mark_text(effect, "kind") {
             "auto-crop" | "canvas" | "crop" | "flip" | "force-proportions" | "resize" | "rotate" | "scale" |
             "skew" | "tile" | "slice" | "border" | "reflection" | "shadow" | "glow" | "outline" | "torn-edge" | "wave-edge" => return false,
+            "pixelated-border" | "multicolor-border" => return false,
+            "particles" if number(effect, "bleed") > 0.0 => return false,
             _ => (),
         }
     }
     true
 }
 
+priv fn cover_pixels(mark: Map<str, std.json.Value>) -> PickBox {
+    let x = number(mark, "x").floor().to_i64()
+    let y = number(mark, "y").floor().to_i64()
+    let w = (number(mark, "x") + number(mark, "w")).ceil().to_i64() - x
+    let h = (number(mark, "y") + number(mark, "h")).ceil().to_i64() - y
+    PickBox { x, y, w, h }
+}
+
 pub fn review_covers(doc: EditDocument) -> Vec<PickBox> {
     let boxes: Vec<PickBox> = []
     for mark in doc.marks {
         if mark_text(mark, "kind") != "redact" || number(mark, "rotate") != 0.0 || ((mark.get("hidden") ?? .Null).as_bool() ?? false) { continue }
-        boxes.push(PickBox {
-            x: number(mark, "x").round().to_i64(), y: number(mark, "y").round().to_i64(),
-            w: number(mark, "w").round().to_i64(), h: number(mark, "h").round().to_i64(),
-        })
+        boxes.push(cover_pixels(mark))
     }
     boxes
 }

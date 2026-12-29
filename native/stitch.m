@@ -1,4 +1,4 @@
-#import "image.h"
+#import "drawing.h"
 #import "motion.h"
 #import <Accelerate/Accelerate.h>
 #import <CoreText/CoreText.h>
@@ -63,17 +63,25 @@ static BOOL Different(const float *a, const float *b, float threshold, int toler
   return NO;
 }
 
-static int FixedEdge(NSArray<NSMutableData *> *strips, int h, BOOL bottom) {
+static int StableRows(NSArray<NSMutableData *> *strips, int h, BOOL bottom, int start, int end, int tolerance) {
   const float *rows = strips.firstObject.bytes;
-  int count = h/3, exact = count;
   for (NSUInteger i = 1; i < strips.count; i++) {
     const float *next = strips[i].bytes;
-    for (int n = 0; n < count; n++) {
+    for (int n = start; n < end; n++) {
       int at = (bottom ? h-1-n : n) * Columns;
-      if (n < exact && Different(rows+at, next+at, 2, 0)) exact = n;
-      if (Different(rows+at, next+at, 2, 5)) count = n;
+      if (Different(rows+at, next+at, 2, tolerance)) {
+        end = n;
+        break;
+      }
     }
   }
+  return MAX(start, end);
+}
+
+static int FixedEdge(NSArray<NSMutableData *> *strips, int h, BOOL bottom) {
+  const float *rows = strips.firstObject.bytes;
+  int count = StableRows(strips, h, bottom, 0, h/3, 5);
+  int exact = StableRows(strips, h, bottom, 0, count, 0);
   if (count == h/3) count = exact;
   if (count < 2 || count >= h / 3) return 0;
   int detail = 0, boundary = 0;
@@ -93,8 +101,8 @@ static int FixedEdge(NSArray<NSMutableData *> *strips, int h, BOOL bottom) {
     }
     if (edge && n <= exact) detail++;
   }
-  if (boundary) return boundary;
-  return detail >= 3 ? exact : 0;
+  if (boundary > exact) return StableRows(strips, h, bottom, boundary, count, 0);
+  return boundary || detail >= 3 ? exact : 0;
 }
 
 static NSData *Margin(Frame f) {
@@ -980,6 +988,42 @@ static void DrawGap(CGContextRef canvas, int y, int width, int total, NSString *
   CFRelease(font);
 }
 
+static BOOL ApplyCovers(CGContextRef canvas, NSArray *files, NSDictionary *input, int w, int h, ShatterError error) {
+  NSInteger width = CGBitmapContextGetWidth(canvas), height = CGBitmapContextGetHeight(canvas);
+  uint32_t *output = CGBitmapContextGetData(canvas);
+  CGContextRef source = NULL;
+  NSInteger last = -1;
+  CGContextSetShouldAntialias(canvas, false);
+  for (NSDictionary *cover in input[@"covers"]) {
+    NSInteger index = [cover[@"frame"] integerValue], offset = [cover[@"offset"] integerValue];
+    CGRect box = ShatterRect(cover[@"box"]);
+    if (index < 0 || index >= (NSInteger)files.count || offset < 0 || offset > height ||
+        !CGRectContainsRect(CGRectMake(0, 0, width, MIN(h, height-offset)), box)) {
+      CGContextRelease(source);
+      *error = ShatterRefusal(@"refused", @"A cover would fall outside the joined picture.");
+      return NO;
+    }
+    NSString *color = cover[@"color"];
+    if (color.length) {
+      CGContextSetFillColorWithColor(canvas, ShatterColor(color).CGColor);
+      CGContextFillRect(canvas, CGRectMake(box.origin.x, height-offset-CGRectGetMaxY(box), box.size.width, box.size.height));
+      continue;
+    }
+    if (index != last) {
+      CGContextRelease(source);
+      source = ReadFrame(files[index], w, h, error);
+      if (!source) return NO;
+      last = index;
+    }
+    const uint32_t *pixels = CGBitmapContextGetData(source);
+    NSInteger x = box.origin.x;
+    for (NSInteger y = box.origin.y; y < CGRectGetMaxY(box); y++)
+      memcpy(output+(y+offset)*width+x, pixels+y*w+x, (size_t)box.size.width*sizeof(uint32_t));
+  }
+  CGContextRelease(source);
+  return YES;
+}
+
 static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   NSArray *files = input[@"files"], *offsets = input[@"offsets"];
   NSString *out = input[@"out"];
@@ -1089,6 +1133,10 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
       DrawGap(canvas, (int)base, (int)width, (int)total, [NSString stringWithFormat:@"Covered rows %ld–%ld",end+1,high-low+h-ignored]);
       base += 36;
     }
+  }
+  if (input[@"covers"] && !ApplyCovers(canvas, files, input, (int)w, (int)h, error)) {
+    CGContextRelease(canvas);
+    return nil;
   }
   CGImageRef image = CGBitmapContextCreateImage(canvas);
   CGContextRelease(canvas);

@@ -522,6 +522,34 @@ pub fn selected_words(raw: str, rows: Vec<u64>) -> str {
     out
 }
 
+pub fn picked_words(raw: str, picks: std.json.Value) -> Option<str> {
+    if !picks.is_array() || picks.len() == 0 { return .None }
+    let .Ok(page) = try std.json.decode<Reading>(raw) else { return .None }
+    let out = ""
+    let pos: u64 = 0
+    let index: u64 = 0
+    let previous: u64 = 0
+    for i in 0..page.lines.len() {
+        let line = page.lines[i]
+        for word in line.words {
+            index += 1
+            let next = (picks.at(pos) ?? .Null).as_u64() ?? 0
+            if next < index { return .None }
+            if next != index { continue }
+            if pos > 0 {
+                if previous == i { out.push(" ") }
+                else if i == previous + 1 && !line.prefix.is_empty() { out.push(line.prefix) }
+                else { out.push("\n") }
+            }
+            out.push(word.text)
+            previous = i
+            pos += 1
+            if pos == picks.len() { return .Some(out) }
+        }
+    }
+    .None
+}
+
 @derive(std.Json)
 pub struct CopyLine {
     pub line: u64
@@ -579,7 +607,16 @@ pub fn ink_boxes(raw: str, ink: str) -> str {
     let boxes: Vec<PickBox> = []
     for band in scan.bands {
         let middle = band.y + band.h / 2
-        let row = words.filter { word => word.y <= middle && word.y + word.h > middle && word.x < band.x + band.w && word.x + word.w > band.x }
+        let extended = page.review_covers.any { cover =>
+            cover.x < band.x + band.w && cover.x + cover.w > band.x && cover.y <= middle && cover.y + cover.h > middle &&
+                (cover.y <= band.y || cover.y + cover.h >= band.y + band.h)
+        }
+        let row = words.filter { word =>
+            if word.x >= band.x + band.w || word.x + word.w <= band.x { return false }
+            if word.y <= middle && word.y + word.h > middle { return true }
+            let overlap = std.num.min(band.y + band.h, word.y + word.h) - std.num.max(band.y, word.y)
+            extended && overlap * 4 >= std.num.min(band.h, word.h)
+        }
         let start: i64 = -1
         for i in 0..band.spans.len() / 2 {
             let left = band.spans[2*i]

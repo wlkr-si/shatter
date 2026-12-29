@@ -430,9 +430,24 @@ static NSAppearance *DeskAppearance(void) {
   return NSApp.effectiveAppearance ?: NSAppearance.currentDrawingAppearance;
 }
 
+static NSImage *TrayIcon(void) {
+  NSImage *icon = [SHIcon(@"shatter",18,YES) copy];
+  icon.template = YES;
+  icon.accessibilityDescription = @"Shatter";
+  return icon;
+}
+
 static ShatterOp const TrayShot = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
   NSString *name = [input[@"menu"] isKindOfClass:NSString.class] ? input[@"menu"] : @"";
+  if ([name isEqual:@"icon"]) {
+    NSImage *icon = TrayIcon();
+    if (!icon) return ShatterFail(error,@"failed",@"The Shatter menu icon is missing.");
+    if (!SaveDeskPicture(out,icon.size,^{
+      [icon drawInRect:NSMakeRect(0,0,icon.size.width,icon.size.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    },error)) return nil;
+    return @{@"path":out,@"menu":name,@"changed":@YES,@"template":@(icon.template)};
+  }
   NSArray *items = TrayItems(name.length > 0);
   if (name.length) {
     NSArray *children = nil;
@@ -1143,7 +1158,7 @@ void ShatterOpenDesk(void) {
     deskOptions = options;
     if (visible && !statusItem) {
       statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-      statusItem.button.image = [NSImage imageWithSystemSymbolName:@"viewfinder" accessibilityDescription:@"Shatter"];
+      statusItem.button.image = TrayIcon();
       statusItem.button.accessibilityLabel = @"Shatter";
       statusItem.button.accessibilityIdentifier = @"tray";
       ShatterSystemTray(statusItem.button);

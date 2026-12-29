@@ -29,7 +29,26 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
             true
         })
         .on_submit(|s: &mut Window, tx| s.submit(tx));
-    let mut body = col().w_full().gap(8.).key(format!("form-{}", input.key)).panel(k, 1., 0.).child(k.label(title, k.ink, 14., 600.));
+    let mut heading = k.label(title, k.ink, 14., 600.);
+    if input.key == "out" && !e.review.places.is_empty() {
+        let count = e.review.places.len();
+        let label = if count == 1 { "Review 1 place".into() } else { format!("Review {count} places") };
+        let review = control(k, "review-places", &label, |s, tx| {
+            tx.blur();
+            if s.editor.tool != "redact" {
+                s.choose("redact", tx);
+            }
+            s.editor.input = None;
+            s.editor.show_place();
+            tx.scroll_to_instant("inspector", 0., 0.);
+            tx.instant();
+        })
+        .px(7.)
+        .fill(k.danger.alpha(0.09))
+        .child(k.label(&label, k.danger, 12., 600.).a11y_hidden());
+        heading = row().w_full().center_y().justify_between().gap(4.).flex_wrap().child(heading).child(review);
+    }
+    let mut body = col().w_full().gap(8.).key(format!("form-{}", input.key)).panel(k, 1., 0.).child(heading);
     if emoji {
         let mut choices = row().w_full().justify_between();
         for (i, text) in ["👍", "👀", "✅", "🔥", "⚠️"].into_iter().enumerate() {
@@ -407,6 +426,35 @@ pub(super) struct Review {
 }
 
 impl Review {
+    pub(super) fn read(reply: &Value) -> Self {
+        Self { places: line::items(reply, "review").to_vec(), step: 0 }
+    }
+
+    pub(super) fn at_reply(&self, reply: &Value) -> Self {
+        let mut review = Self::read(reply);
+        let Some(current) = self.places.get(self.step) else { return review };
+        review.step = self.step.min(review.places.len().saturating_sub(1));
+        let [x, y, w, h] = bounds(current).rect();
+        let mut best = 1. / 3.;
+        for (index, place) in review.places.iter().enumerate() {
+            if place["reason"] != current["reason"] {
+                continue;
+            }
+            let [l, t, width, height] = bounds(place).rect();
+            if [x, y, w, h] == [l, t, width, height] {
+                review.step = index;
+                break;
+            }
+            let overlap = ((x + w).min(l + width) - x.max(l)).max(0.) * ((y + h).min(t + height) - y.max(t)).max(0.);
+            let score = overlap / (w * h + width * height - overlap).max(1.);
+            if score > best {
+                best = score;
+                review.step = index;
+            }
+        }
+        review
+    }
+
     pub(super) fn redaction(&self, color: &str) -> Option<Value> {
         let place = self.places.get(self.step)?;
         if place["reason"] == "Incomplete reading" {
@@ -430,15 +478,21 @@ impl Review {
 
 impl Editor {
     pub(super) fn start_review(&mut self, reply: &Value, remaining: Option<Review>) {
+        let redacting = self.tool == "redact";
         self.select("");
-        self.review = remaining.unwrap_or_else(|| Review { places: line::items(reply, "review").to_vec(), step: 0 });
+        if let Some(remaining) = remaining {
+            self.review = remaining.at_reply(reply);
+        }
         if !self.review.places.is_empty() {
+            if !redacting {
+                self.color = "#000000".into();
+            }
             self.tool = "redact";
             self.show_place();
         }
     }
 
-    fn show_place(&mut self) {
+    pub(super) fn show_place(&mut self) {
         let Some(place) = self.review.places.get(self.review.step) else { return };
         let [w, h] = self.viewport;
         if w <= 32. || h <= 32. {
@@ -463,6 +517,22 @@ impl Editor {
         if count > 1 {
             self.review.step = (self.review.step + if next { 1 } else { count - 1 }) % count;
             self.show_place();
+            tx.instant();
+        }
+    }
+
+    pub(super) fn pick_place(&mut self, at: Point, frame: Frame, tx: &mut Tx) {
+        let hit = self.review.places.iter().enumerate().filter_map(|(index, place)| {
+            let b = bounds(place);
+            if place["reason"] == "Incomplete reading" || !b.contains(at, 3. / frame.scale) {
+                return None;
+            }
+            let [_, _, w, h] = b.rect();
+            Some((index, !b.contains(at, 0.), w * h))
+        });
+        if let Some((index, ..)) = hit.min_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.total_cmp(&b.2))) {
+            self.review.step = index;
+            tx.scroll_to_instant("inspector", 0., 0.);
             tx.instant();
         }
     }
@@ -507,7 +577,7 @@ fn private_places(e: &Editor, k: Look, body: El) -> El {
             |s, tx| s.editor.step_place(true, tx),
         ));
     }
-    header = header.child(glyph(k, "review-done", "Finish review", &X, |s, _| s.editor.review = Review::default()));
+    header = header.child(glyph(k, "review-done", "Finish review", &X, |s, _| s.edit(json!({"ask":"edit.finish-review"}))));
     let mut section = col()
         .key("private-review")
         .w_full()

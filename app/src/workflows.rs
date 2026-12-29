@@ -10,7 +10,7 @@ pub struct Workflows {
     list: Vec<Value>,
     directory: Directory,
     failure: Option<(String, String)>,
-    catalog: Vec<Value>,
+    catalog: Vec<Action>,
     draft: Option<Draft>,
     confirm: Option<String>,
     allow: Option<Value>,
@@ -68,6 +68,13 @@ struct Step {
     expanded: bool,
     conditional: bool,
 }
+struct Action {
+    op: String,
+    title: String,
+    purpose: String,
+    search: String,
+    fields: Vec<String>,
+}
 fn name(ask: &str) -> String {
     match ask {
         "save" => "Save file".into(),
@@ -88,21 +95,20 @@ fn name(ask: &str) -> String {
         }
     }
 }
-fn catalog() -> Reply<Vec<Value>> {
-    let mut commands = rows(&ask(json!({"ask":"describe"}))?, "commands");
-    let mut seen = BTreeSet::new();
-    commands.retain(|v| {
-        let op = field(v, "ask");
-        !op.is_empty()
-            && !op.starts_with("workflow.")
-            && !op.starts_with("watch.")
-            && !op.starts_with("install")
-            && !op.starts_with("uninstall")
-            && !matches!(op, "up" | "down" | "restart" | "serve" | "keys.press" | "tray.press" | "trash.empty" | "native")
-            && seen.insert(op.to_owned())
-    });
-    commands.push(json!({"ask":"program","command":"program --timeout SEC","purpose":"Run a local program"}));
-    commands.sort_by_key(|v| match field(v, "ask") {
+fn catalog() -> Reply<Vec<Action>> {
+    let reply = ask(json!({"ask":"describe","topic":"workflow steps"}))?;
+    let mut commands: Vec<_> = line::items(&reply, "commands")
+        .iter()
+        .map(|cmd| {
+            let op = field(cmd, "ask").to_owned();
+            let title = name(&op);
+            let purpose = field(cmd, "purpose").to_owned();
+            let search = format!("{title} {op} {purpose} {}", field(cmd, "command")).to_lowercase();
+            let fields = line::strings(cmd, "fields").map(str::to_owned).collect();
+            Action { op, title, purpose, search, fields }
+        })
+        .collect();
+    commands.sort_by_key(|v| match v.op.as_str() {
         "save" => 0,
         "clipboard.write" => 1,
         "text.read" => 2,
@@ -116,66 +122,9 @@ fn catalog() -> Reply<Vec<Value>> {
     });
     Ok(commands)
 }
-fn fields(spec: &Value, catalog: &[Value]) -> BTreeMap<String, TextEdit> {
+fn fields(spec: &Value, catalog: &[Action]) -> BTreeMap<String, TextEdit> {
     let op = field(spec, "ask");
-    let usage = catalog.iter().find(|x| x["ask"] == op).map_or("", |x| field(x, "command"));
-    let mut keys = BTreeSet::new();
-    for flag in usage.split("--").skip(1) {
-        let raw = flag.split(|c: char| !c.is_alphanumeric() && c != '-').next().unwrap_or_default();
-        let key = match raw {
-            "file" => "path",
-            "compare" => "right",
-            "input-file" => "input_path",
-            "value-file" => "value_path",
-            "field" | "workflow" | "dry-run" | "on-pattern" | "on-text" | "" => continue,
-            other => other,
-        };
-        keys.insert(key.replace('-', "_"));
-    }
-    let extra = match op {
-        "program" => "program args output_extension",
-        "capture" => "kind x y w h",
-        "history.tag" => "tag",
-        "history.search" => "query",
-        "edit.add" => "mark",
-        "edit.apply" => "edit",
-        "edit.set" => "mark_id mark",
-        "edit.remove" => "mark_id",
-        "edit.move" => "mark_id dx dy",
-        "edit.order" => "mark_id order",
-        "edit.crop" => "crop",
-        "settings.get" => "key",
-        "settings.set" => "key value",
-        "settings.apply" => "values",
-        "keys.set" => "keys",
-        "uploader.import" => "path",
-        "image.compare" => "left right",
-        "image.combine" | "image.resize" | "stitch" => "paths",
-        "codes.make" => "text",
-        "color.convert" => "color",
-        "import" | "image.split" | "image.icon" | "image.beautify" | "image.cutout" | "file.hash" | "file.metadata" | "share.folder" | "index" => {
-            "path"
-        }
-        "stickers.add" => "name path",
-        "image.view" => "path direction",
-        "file.metadata.strip" => "path",
-        "video.info" | "video.frame" | "video.trim" | "video.sheet" | "video.gif" => "path",
-        "effects.preset.show" | "effects.preset.save" => "name",
-        "window.press" | "window.type" | "window.key" | "window.wait" => "value",
-        "window.show" => "page",
-        _ if usage.contains(" ID")
-            && !matches!(op, "save" | "export" | "share" | "open" | "reveal" | "print")
-            && !op.starts_with("edit.")
-            && !op.starts_with("history.")
-            && !op.starts_with("copy.")
-            && !op.starts_with("effect") =>
-        {
-            "id"
-        }
-        _ => "",
-    };
-    keys.extend(extra.split_whitespace().map(str::to_owned));
-    keys.insert("wait".to_owned());
+    let mut keys: BTreeSet<String> = catalog.iter().find(|entry| entry.op == op).into_iter().flat_map(|entry| entry.fields.iter().cloned()).collect();
     if let Some(map) = spec.as_object() {
         keys.extend(map.keys().filter(|k| !matches!(k.as_str(), "ask" | "when")).cloned())
     }
@@ -187,7 +136,7 @@ fn fields(spec: &Value, catalog: &[Value]) -> BTreeMap<String, TextEdit> {
         .collect()
 }
 impl Step {
-    fn new(spec: Value, catalog: &[Value], expanded: bool) -> Self {
+    fn new(spec: Value, catalog: &[Action], expanded: bool) -> Self {
         let conditions = ["app", "bundle", "kind", "source", "tag", "uploaded"]
             .into_iter()
             .map(|key| (key.to_owned(), TextEdit::new(spec["when"].get(key).map(display).unwrap_or_default())))
@@ -206,10 +155,8 @@ impl Step {
                 step.as_object_mut().unwrap().remove(key);
                 continue;
             }
-            let structured = matches!(
-                key.as_str(),
-                "args" | "effects" | "mark" | "edit" | "crop" | "paths" | "keys" | "values" | "value" | "rect" | "area" | "skip"
-            );
+            let array = matches!(key.as_str(), "args" | "effects" | "paths" | "files" | "sources" | "ids");
+            let structured = array || matches!(key.as_str(), "mark" | "edit" | "crop" | "keys" | "values" | "value" | "rect" | "area" | "skip");
             let literal = matches!(
                 key.as_str(),
                 "text"
@@ -226,6 +173,10 @@ impl Step {
                     | "name"
                     | "app"
                     | "title"
+                    | "notes"
+                    | "source"
+                    | "side"
+                    | "mark_id"
                     | "path"
                     | "out"
                     | "folder"
@@ -238,7 +189,8 @@ impl Step {
                     | "key"
                     | "query"
             );
-            step[key] = if literal {
+            let plain_value = key == "value" && (self.spec["ask"] != "settings.set" || matches!(text, "%id" | "%saved" | "%path" | "%url"));
+            step[key] = if literal || plain_value {
                 json!(input.text)
             } else if structured {
                 serde_json::from_str(text).map_err(|_| format!("Check the JSON in {}.", key.replace('_', " ")))?
@@ -265,7 +217,7 @@ impl Step {
     }
 }
 impl Draft {
-    fn new(reply: Value, catalog: &[Value]) -> Self {
+    fn new(reply: Value, catalog: &[Action]) -> Self {
         let settings = reply["workflow"].clone();
         Self {
             trigger: reply["name"].as_str().map_or_else(|| "new-workflow".into(), |name| format!("edit-{name}")),
@@ -277,6 +229,17 @@ impl Draft {
             choosing: false,
             removed: None,
         }
+    }
+    fn choices(&self, commands: &[Action]) -> Vec<usize> {
+        let q = self.search.text.trim().to_lowercase();
+        if q.is_empty() {
+            return (0..commands.len()).collect();
+        }
+        let mut rows: Vec<_> = commands.iter().enumerate().filter_map(|(i, cmd)| cmd.search.contains(&q).then_some(i)).collect();
+        if let Some(exact) = rows.iter().position(|&i| commands[i].op == q || commands[i].title.eq_ignore_ascii_case(&q)) {
+            rows[..=exact].rotate_right(1);
+        }
+        rows
     }
     fn encode(&self) -> Reply<Value> {
         let mut doc = self.settings.clone();
@@ -299,7 +262,7 @@ impl Window {
             .into_iter()
             .skip(w.directory.start)
             .take(PAGE_SIZE)
-            .filter(|&i| w.list[i]["workflow"].is_null() && w.list[i]["valid"] != false)
+            .filter(|&i| w.list[i]["workflow"].is_null() && w.list[i]["failure"].is_null())
             .map(|i| (i, field(&w.list[i], "name").to_owned()))
             .collect();
         if pending.is_empty() {
@@ -366,7 +329,7 @@ impl Window {
         let name = d.name.text.trim().to_owned();
         if name.is_empty() {
             tx.focus("workflow-name", true);
-            return;
+            return self.fail("Give the workflow a name.".into());
         }
         let doc = match d.encode() {
             Ok(v) => v,
@@ -387,6 +350,10 @@ impl Window {
             },
         )
     }
+    fn workflow_failed(&mut self, name: String, reason: String) {
+        self.failed_at("run-error");
+        self.workflows.failure = Some((name, reason));
+    }
     fn run_workflow(&mut self, name: String) {
         self.workflows.confirm = None;
         let id = self.library.selected.as_ref().map_or("latest", |v| field(v, "id")).to_owned();
@@ -396,7 +363,7 @@ impl Window {
             let v = match result {
                 Ok(v) => v,
                 Err(why) => {
-                    s.workflows.failure = Some((title, why));
+                    s.workflow_failed(title, why);
                     return;
                 }
             };
@@ -435,13 +402,19 @@ impl Window {
                     && !runs.iter().any(|run| run["run"] == id)
                 {
                     s.workflows.tracking = None;
-                    if s.page == "Workflows" { s.fail("This workflow run is no longer available.".into()); }
+                    if s.page == "Workflows" {
+                        s.fail("This workflow run is no longer available.".into());
+                    }
                 }
                 s.workflows.show_runs(runs, s.cache.as_ref());
                 let Some((run, capture)) = detail else { return };
-                if s.workflows.tracking.as_deref() != run["run"].as_str() { return }
+                if s.workflows.tracking.as_deref() != run["run"].as_str() {
+                    return;
+                }
                 s.workflows.tracking = None;
-                if s.page != "Workflows" { return }
+                if s.page != "Workflows" {
+                    return;
+                }
                 if let Some(capture) = capture {
                     s.library.selected = Some(capture);
                     s.go("Editor");
@@ -465,7 +438,7 @@ impl Window {
                     _ => {
                         let message = field(result, "error");
                         let name = field(&run, "name");
-                        if name.is_empty() { s.fail(message.into()) } else { s.workflows.failure = Some((name.to_owned(), message.to_owned())) }
+                        if name.is_empty() { s.fail(message.into()) } else { s.workflow_failed(name.to_owned(), message.to_owned()) }
                     }
                 }
             },
@@ -487,7 +460,6 @@ impl Window {
             },
         )
     }
-
 }
 fn recent() -> Reply<Vec<Value>> {
     use std::os::unix::fs::MetadataExt;
@@ -501,7 +473,9 @@ fn recent() -> Reply<Vec<Value>> {
         if meta["edited"] == true && !std::path::Path::new(path).is_file() {
             let _ = ask(json!({"ask":"render","id":run["capture"]}));
         }
-        if let Ok(file) = std::fs::symlink_metadata(path) && file.is_file() {
+        if let Ok(file) = std::fs::symlink_metadata(path)
+            && file.is_file()
+        {
             run["thumb"] = json!(path);
             run["inode"] = json!(file.ino());
         }
@@ -533,8 +507,15 @@ pub(super) fn poll(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.page != "Workflows" { return false }
-    if s.capture_menu { return false; }
+    if s.page != "Workflows" {
+        return false;
+    }
+    if s.capture_menu {
+        return false;
+    }
+    if picker_key(&mut s.workflows, e, tx) {
+        return true;
+    }
     if e.key == Key::Escape {
         let w = &mut s.workflows;
         if let Some(name) = w.confirm.take() {
@@ -547,7 +528,9 @@ pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if waiting(w).is_none() {
             if let Some(d) = &mut w.draft {
-                if !d.choosing { return false; }
+                if !d.choosing {
+                    return false;
+                }
                 d.choosing = false;
                 tx.focus_when_shown("add-step", true);
             } else if w.reading.take().is_some() {
@@ -560,9 +543,7 @@ pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let Some(run) = waiting(&s.workflows) else { return false };
     let page_focus = matches!(tx.focused(), None | Some("tab-workflows"));
-    if e.mods != Default::default()
-        || !(page_focus || e.key == Key::Escape && tx.focus_within("workflow-prompt"))
-    {
+    if e.mods != Default::default() || !(page_focus || e.key == Key::Escape && tx.focus_within("workflow-prompt")) {
         return false;
     }
     let goal = run["goals"].is_array();
@@ -588,7 +569,9 @@ fn run_prompt(k: Look, run: &Value, thumbnail: Option<&rune::Image>) -> El {
         let mut choices = actions;
         for (goal, title) in [("send", "Send"), ("markup", "Mark up"), ("keep", "Keep"), ("read", "Read"), ("pin", "Pin")] {
             let mut request = json!({"ask":"workflow.choose","run":run["run"],"goal":goal,"step":run["step"],"state":run["state"]});
-            if let Some(board) = tools::offscreen_board() { request["pasteboard"] = json!(board); }
+            if let Some(board) = tools::offscreen_board() {
+                request["pasteboard"] = json!(board);
+            }
             choices = choices.child(button(k, &format!("goal-{goal}"), title, false, move |s, _| s.control_workflow(request.clone())));
         }
         let panel = ui::choice_panel(k, "workflow-prompt", "What is this capture for?", choices, stop);
@@ -627,6 +610,8 @@ fn add_step(s: &mut Window, tx: &mut Tx, op: &str) {
     let spec = match op {
         "save" => json!({"ask":op,"pattern":"Shatter-%id"}),
         "edit.add" => json!({"ask":op,"mark":{"kind":"redact","on":{"pattern":"email"}}}),
+        "edit.insert" => json!({"ask":op,"side":"below"}),
+        "text.view" | "text.copy" | "text.correct" => json!({"ask":op,"id":"%id"}),
         "program" => json!({"ask":op,"args":[]}),
         _ => json!({"ask":op}),
     };
@@ -638,45 +623,99 @@ fn add_step(s: &mut Window, tx: &mut Tx, op: &str) {
     d.search = TextEdit::new("");
     tx.focus_when_shown(format!("step-{}", d.steps.len() - 1), true)
 }
-fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
-    let search = input(&d.search, k, "step-search", "Search steps").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.search));
-    let mut list = ui::scroll("step-options").grow(0.).w_full().gap(2.);
-    let mut shown = 0;
-    let mut submit = None;
-    let q = d.search.text.trim().to_lowercase();
-    for cmd in commands {
-        let op = field(cmd, "ask").to_string();
-        let title = name(&op);
-        let purpose = field(cmd, "purpose");
-        if !format!("{title} {op} {purpose} {}", field(cmd, "command")).to_lowercase().contains(&q) {
-            continue;
+const PICKER_ROWS: usize = 6;
+
+fn picker_key(w: &mut Workflows, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(d) = w.draft.as_mut().filter(|d| d.choosing) else { return false };
+    if e.key == Key::Command('f') {
+        find_again(&mut d.search, "step-search", tx);
+        return true;
+    }
+    let search = tx.focused() == Some("step-search");
+    if e.mods != Default::default()
+        || !matches!(e.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End)
+        || (search && matches!(e.key, Key::Home | Key::End))
+        || (!search && !tx.focus_within("step-options"))
+    {
+        return false;
+    }
+    let choices = d.choices(&w.catalog);
+    let Some(last) = choices.len().checked_sub(1) else { return false };
+    let focused = tx.focused().and_then(|key| key.strip_prefix("add-"));
+    let at = choices.iter().position(|&i| Some(w.catalog[i].op.as_str()) == focused);
+    let next = match e.key {
+        Key::Up if at == Some(0) => {
+            tx.focus("step-search", true);
+            return true;
         }
-        if shown == 0 || title.eq_ignore_ascii_case(&q) || op == q {
-            submit = Some(op.clone());
-        }
-        shown += 1;
-        list = list.child(
-            control(k, &format!("add-{op}"), &title, move |s, tx| add_step(s, tx, &op))
-                .px(8.)
-                .gap(12.)
-                .w_full()
-                .justify_start()
-                .child(k.label(&title, k.ink, 13., 500.).w(175.).min_w(175.).truncate().help_when_truncated(title.clone()))
-                .description(purpose)
-                .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate().help_when_truncated(purpose.to_owned()).a11y_hidden()),
+        Key::Up => at.map_or(last, |i| i.saturating_sub(1)),
+        Key::Down => at.map_or(0, |i| (i + 1).min(last)),
+        Key::PageUp => at.unwrap_or(0).saturating_sub(PICKER_ROWS),
+        Key::PageDown => at.map_or(PICKER_ROWS - 1, |i| i + PICKER_ROWS).min(last),
+        Key::Home => 0,
+        Key::End => last,
+        _ => return false,
+    };
+    let op = &w.catalog[choices[next]].op;
+    tx.focus_when_shown(format!("add-{op}"), true);
+    tx.scroll_into_view(format!("step-rows/{op}"));
+    true
+}
+
+fn choice(cmd: &Action, k: Look) -> El {
+    let op = cmd.op.clone();
+    control(k, &format!("add-{op}"), &cmd.title, move |s, tx| add_step(s, tx, &op))
+        .focus_ring(2., -2., k.focus)
+        .px(8.)
+        .gap(12.)
+        .w_full()
+        .justify_start()
+        .child(k.label(&cmd.title, k.ink, 13., 500.).w(175.).min_w(175.).truncate().help_when_truncated(cmd.title.clone()))
+        .description(cmd.purpose.as_str())
+        .child(k.label(&cmd.purpose, k.soft, 13., 400.).min_w(0.).truncate().help_when_truncated(cmd.purpose.clone()).a11y_hidden())
+}
+
+fn picker(d: &Draft, commands: &[Action], k: Look) -> El {
+    let choices: Arc<[usize]> = d.choices(commands).into();
+    let count = choices.len();
+    let submit = choices.first().filter(|_| !d.search.text.trim().is_empty()).map(|&i| commands[i].op.clone());
+    let search = k
+        .prompted(&d.search, "step-search", "Search steps")
+        .spellcheck(false)
+        .on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.search))
+        .on_input_change(|s: &mut Window, tx| {
+            s.notice.clear();
+            tx.scroll_to_instant("step-options", 0., 0.);
+        })
+        .on_submit(move |s, tx| {
+            if let Some(op) = submit.as_deref() {
+                add_step(s, tx, op)
+            }
+        });
+    let mut header = row().w_full().center_y().gap(10.).child(field_box(k, 0., search).grow(1.));
+    if count > PICKER_ROWS {
+        header = header.child(k.label(&format!("{count} actions"), k.soft, 13., 400.));
+    }
+    let panel = col().w_full().gap(6.).child(header);
+    if count == 0 {
+        return panel.child(k.label("No matches", k.soft, 13., 400.));
+    }
+    let height = k.field_height();
+    let keys = choices.clone();
+    let rows = col()
+        .w_full()
+        .key("step-rows")
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            count,
+            height,
+            move |s: &Window, i| s.workflows.catalog[keys[i]].op.as_str().into(),
+            move |s: &Window, i| col().w_full().h(height).child(choice(&s.workflows.catalog[choices[i]], k)),
         )
-    }
-    let search = search.on_submit(move |s, tx| {
-        if !q.is_empty()
-            && let Some(op) = submit.as_deref()
-        {
-            add_step(s, tx, op)
-        }
-    });
-    if shown == 0 {
-        return col().w_full().gap(6.).child(field_box(k, w, search)).child(k.label("No matches", k.soft, 13., 400.));
-    }
-    col().w_full().gap(6.).child(field_box(k, w, search)).child(list.min_h((shown as f32 * (30_f32.max(17. * k.scale + 6.) + 2.)).min(202.)))
+        .virtual_rows_version((&d.search.text, count, height.to_bits()))
+        .virtual_overscan(0.25, 0.1);
+    let visible = (count.min(PICKER_ROWS) as f32 * height).min(202.);
+    panel.child(ui::scroll("step-options").grow(0.).w_full().h(visible).min_h(visible).child(rows))
 }
 fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
     let mut body = col().gap(6.).w_full().pl(28.);
@@ -709,6 +748,12 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
             let control_key = match (is_condition, key.as_str()) {
                 (true, _) => format!("when-{key}-{i}"),
                 (_, "remove") => format!("remove-tag-{i}"),
+                (_, "step") => format!("step-value-{i}"),
+                (_, "index") if step.spec["ask"] == "edit.order" && !edits.contains_key("order") => format!("order-{i}"),
+                (_, "files") if step.spec["ask"] == "stitch" && !edits.contains_key("paths") => format!("paths-{i}"),
+                (_, "folder") if matches!(step.spec["ask"].as_str(), Some("index" | "share.folder")) && !edits.contains_key("path") => {
+                    format!("path-{i}")
+                }
                 _ => format!("{key}-{i}"),
             };
             let field = key.clone();
@@ -720,6 +765,9 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                 key.as_str(),
                 "uploaded"
                     | "remove"
+                    | "restore"
+                    | "favorite"
+                    | "favorites"
                     | "hidden"
                     | "click_through"
                     | "front"
@@ -772,7 +820,8 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
             }
             let hint = match key.as_str() {
                 "uploaded" => "true or false",
-                "args" | "effects" => "JSON array",
+                "args" | "effects" | "paths" | "files" | "sources" | "ids" => "JSON array",
+                "side" => "below or right",
                 "mark" | "crop" | "edit" | "values" => "JSON object",
                 "pattern" => "Filename pattern",
                 "output_extension" => "For example, png",
@@ -792,12 +841,13 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
     }
     body
 }
-fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
+fn edit(d: &Draft, commands: &[Action], k: Look, width: f32) -> El {
     let w = width;
     let title = input(&d.name, k, "workflow-name", "Name").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.name));
     let shortcut =
         input(&d.shortcut, k, "workflow-hotkey", "Shortcut").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.shortcut));
-    let mut body = col().w_full().gap(12.).child(row().gap(12.).child(field_box(k, w - column(w) - 12., title)).child(field_box(k, column(w), shortcut)));
+    let mut body =
+        col().w_full().gap(12.).child(row().gap(12.).child(field_box(k, w - column(w) - 12., title)).child(field_box(k, column(w), shortcut)));
     body = body.child(row().w_full().center_y().justify_between().child(k.label("Steps", k.ink, 16., 600.)).child(button(
         k,
         "add-step",
@@ -807,13 +857,13 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
             if let Some(d) = &mut s.workflows.draft {
                 d.choosing = !d.choosing;
                 if d.choosing {
-                    tx.focus_when_shown("step-search", true)
+                    find_again(&mut d.search, "step-search", tx)
                 }
             }
         },
     )));
     if d.choosing {
-        body = body.child(picker(d, commands, k, w).key("step-picker").panel(k, 1., 0.))
+        body = body.child(picker(d, commands, k).key("step-picker").panel(k, 1., 0.))
     }
     if d.removed.is_some() {
         body = body.child(ui::undo(k, "undo-remove-step", |s, tx| {
@@ -852,18 +902,21 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
             ("remove", "Remove step", &icons::X, Some(i)),
         ] {
             if let Some(target) = target {
-                header = header.child(glyph(k, &format!("{key}-{i}"), label, art, move |s, tx| {
-                    s.notice.clear();
-                    if let Some(d) = &mut s.workflows.draft {
-                        if target == i {
-                            d.removed = Some((i, d.steps.remove(i)));
-                            tx.focus_when_shown("undo-remove-step", true);
-                        } else {
-                            d.steps.swap(i, target);
-                            tx.focus_when_shown(format!("step-{target}"), true)
+                header = header.child(
+                    glyph(k, &format!("{key}-{i}"), label, art, move |s, tx| {
+                        s.notice.clear();
+                        if let Some(d) = &mut s.workflows.draft {
+                            if target == i {
+                                d.removed = Some((i, d.steps.remove(i)));
+                                tx.focus_when_shown("undo-remove-step", true);
+                            } else {
+                                d.steps.swap(i, target);
+                                tx.focus_when_shown(format!("step-{target}"), true)
+                            }
                         }
-                    }
-                }).label(format!("{label}, {} {title}", i + 1)))
+                    })
+                    .label(format!("{label}, {} {title}", i + 1)),
+                )
             }
         }
         body = body.child(header);
@@ -885,7 +938,9 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
 }
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let w = &s.workflows;
-    if let Some(d) = &w.draft && waiting(w).is_none() {
+    if let Some(d) = &w.draft
+        && waiting(w).is_none()
+    {
         return edit(d, &w.catalog, k, width);
     }
     let header = button(k, "new-workflow", "New workflow", true, |s, tx| {
@@ -932,10 +987,10 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         let run = title.to_owned();
         let doc = &entry["workflow"];
         let steps = doc["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let summary = if doc.is_object() {
-            steps.iter().map(|v| name(field(v, "ask"))).collect::<Vec<_>>().join("  →  ")
-        } else if entry["valid"] == false {
+        let summary = if entry["failure"].is_string() {
             library_text(field(entry, "failure"))
+        } else if doc.is_object() {
+            steps.iter().map(|v| name(field(v, "ask"))).collect::<Vec<_>>().join("  →  ")
         } else {
             "Loading steps…".to_owned()
         };
@@ -952,7 +1007,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         if !field(doc, "hotkey").is_empty() {
             item = item.child(k.label(&symbols(field(doc, "hotkey")), k.soft, 13., 500.))
         }
-        if program {
+        if program && entry["valid"] != false {
             item = item.child(k.label(if allowed { "Program allowed" } else { "Needs your OK" }, k.soft, 12., 500.))
         }
         if !doc.is_object() {
@@ -961,15 +1016,17 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             }
         } else if w.confirm.as_deref() == Some(title) {
             let target = s.library.selected.as_ref().map_or("latest", library::name);
-            item = item.child(button(k, "cancel-run", "Cancel", false, |s, tx| {
-                if let Some(name) = s.workflows.confirm.take() {
-                    tx.focus_when_shown(format!("run-{name}"), true);
-                }
-            })).child(
-                control(k, "confirm-run", &format!("Run on {}, {title}", library_text(target)), move |s, tx| {
-                    tx.focus_when_shown(format!("run-{run}"), true);
-                    s.run_workflow(run.clone())
-                })
+            item = item
+                .child(button(k, "cancel-run", "Cancel", false, |s, tx| {
+                    if let Some(name) = s.workflows.confirm.take() {
+                        tx.focus_when_shown(format!("run-{name}"), true);
+                    }
+                }))
+                .child(
+                    control(k, "confirm-run", &format!("Run on {}, {title}", library_text(target)), move |s, tx| {
+                        tx.focus_when_shown(format!("run-{run}"), true);
+                        s.run_workflow(run.clone())
+                    })
                     .max_w(200.)
                     .px(12.)
                     .fill(k.ink)
@@ -979,32 +1036,43 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                             .truncate_middle()
                             .help_when_truncated(library_text(target)),
                     ),
-            );
+                );
         } else {
             let edit = title.to_owned();
-            item = item.child(button(k, &format!("edit-{title}"), "Edit", false, move |s, tx| {
-                if let Some(entry) = s.workflows.list.iter().find(|v| v["name"] == edit && v["workflow"].is_object()) {
-                    s.workflows.draft = Some(Draft::new(entry.clone(), &s.workflows.catalog));
-                    tx.focus_when_shown("workflow-name", true);
-                }
-            }).label(format!("Edit {title}")));
-            if allowed {
-                item = item.child(button(k, &format!("run-{title}"), "Run…", false, move |s, tx| {
-                    s.workflows.confirm = Some(run.clone());
-                    tx.focus_when_shown("cancel-run", true);
-                }).label(format!("Run… {title}")))
+            item = item.child(
+                button(k, &format!("edit-{title}"), "Edit", false, move |s, tx| {
+                    if let Some(entry) = s.workflows.list.iter().find(|v| v["name"] == edit && v["workflow"].is_object()) {
+                        s.workflows.draft = Some(Draft::new(entry.clone(), &s.workflows.catalog));
+                        tx.focus_when_shown("workflow-name", true);
+                    }
+                })
+                .label(format!("Edit {title}")),
+            );
+            if entry["valid"] == false {
+                item = item.child(k.label("Needs changes", k.danger, 13., 500.))
+            } else if allowed {
+                item = item.child(
+                    button(k, &format!("run-{title}"), "Run…", false, move |s, tx| {
+                        s.workflows.confirm = Some(run.clone());
+                        tx.focus_when_shown("cancel-run", true);
+                    })
+                    .label(format!("Run… {title}")),
+                )
             } else {
                 let grant = entry.clone();
-                item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, tx| {
-                    s.workflows.allow = Some(grant.clone());
-                    tx.focus_when_shown("cancel-allow", true);
-                }).label(format!("Allow… {title}")))
+                item = item.child(
+                    button(k, &format!("allow-{title}"), "Allow…", false, move |s, tx| {
+                        s.workflows.allow = Some(grant.clone());
+                        tx.focus_when_shown("cancel-allow", true);
+                    })
+                    .label(format!("Allow… {title}")),
+                )
             }
         }
         list = list.child(item);
         if let Some((_, error)) = w.failure.as_ref().filter(|(name, _)| name == title) {
             list = list.child(
-                row().w_full().center_y().gap(8.).child(k.failure(&library_text(error)).grow(1.).min_w(0.).wrap_anywhere()).child(button(
+                row().w_full().center_y().gap(8.).child(k.failure(&library_text(error)).key("run-error").grow(1.).min_w(0.).wrap_anywhere()).child(button(
                     k,
                     "dismiss-run-error",
                     "Dismiss",
@@ -1028,19 +1096,18 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             for step in reviewed {
                 review = review.child(k.label(&step.to_string(), k.ink, 13., 400.).wrap_anywhere())
             }
-            list = list.child(review.child(
-                row().gap(6.).child(button(k, "cancel-allow", "Cancel", false, |s, tx| {
-                    if let Some(entry) = s.workflows.allow.take() {
-                        tx.focus_when_shown(format!("allow-{}", field(&entry, "name")), true);
-                    }
-                })).child(button(
-                    k,
-                    "confirm-allow",
-                    "Allow this version",
-                    true,
-                    move |s, _| s.allow_workflow(grant.clone()),
-                )),
-            ))
+            list = list.child(
+                review.child(
+                    row()
+                        .gap(6.)
+                        .child(button(k, "cancel-allow", "Cancel", false, |s, tx| {
+                            if let Some(entry) = s.workflows.allow.take() {
+                                tx.focus_when_shown(format!("allow-{}", field(&entry, "name")), true);
+                            }
+                        }))
+                        .child(button(k, "confirm-allow", "Allow this version", true, move |s, _| s.allow_workflow(grant.clone()))),
+                ),
+            )
         }
     }
     page(k, "Workflows", header, list)

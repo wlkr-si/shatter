@@ -494,6 +494,21 @@ priv fn words_line(page: str, row: u64) -> str {
     ((shatter.field(page,"lines").at(row - 1) ?? .Null).get("text") ?? .Null).as_str() ?? ""
 }
 
+priv fn picked_codes(page: str, picks: std.json.Value) -> Option<str> {
+    let codes = shatter.field(page, "codes")
+    if !picks.is_array() || picks.len() == 0 || picks.len() > codes.len() { return .None }
+    let values: Vec<str> = []
+    let previous: u64 = 0
+    for i in 0..picks.len() {
+        let number = (picks.at(i) ?? .Null).as_u64() ?? 0
+        if number <= previous || number > codes.len() { return .None }
+        let code = codes.at(number - 1) ?? .Null
+        values.push((code.get("text") ?? .Null).as_str() ?? "")
+        previous = number
+    }
+    .Some(std.text.join(values, "\n"))
+}
+
 priv fn review_saved(revision: SourceRevision, page: str, shape: str, client: i32) -> shatter.CopyCheck needs { World } {
     let timer = std.time.Timer.start()
     let input = picture_request("{\"id\":${shatter.quote(revision.id)}}")
@@ -528,6 +543,14 @@ priv fn words_change(request: str, client: i32) -> str needs { World } fails { s
         let start = shatter.field(request, "first")
         let end = shatter.field(request, "last")
         let picks = shatter.field(request, "lines")
+        let words = shatter.field(request, "words")
+        let codes = shatter.field(request, "codes")
+        if !codes.is_null() && (!words.is_null() || !picks.is_null() || !start.is_null() || !end.is_null() || shape != "original") {
+            return shatter.refuse("usage", "Choose codes on their own, without lines, words or a format.")
+        }
+        if !words.is_null() && (!picks.is_null() || !start.is_null() || !end.is_null() || shape != "original") {
+            return shatter.refuse("usage", "Choose words on their own, without a line range or format.")
+        }
         let selected: Vec<u64> = []
         if !picks.is_null() {
             if !start.is_null() || !end.is_null() || !picks.is_array() || picks.len() == 0 || picks.len() > count {
@@ -546,7 +569,11 @@ priv fn words_change(request: str, client: i32) -> str needs { World } fails { s
             if first < 1 || last < first || last > count { return shatter.refuse("usage", "Choose a line or a range from text view.") }
             for row in first..last + 1 { selected.push(row) }
         }
-        let text = if shape != "original" {
+        let text = if !codes.is_null() {
+            picked_codes(page, codes) ?? return shatter.refuse("usage", "Give increasing code numbers from text view.")
+        } else if !words.is_null() {
+            shatter.picked_words(page, words) ?? return shatter.refuse("usage", "Give increasing word numbers from text view.")
+        } else if shape != "original" {
             let check = if dry { shatter.CopyCheck {} } else { review_saved(revision, page, shape, client) }
             if !check.error.is_empty() { return check.error.clone() }
             let copy = shatter.word_copy(page, shape, selected, check) ?? return words_conflict()

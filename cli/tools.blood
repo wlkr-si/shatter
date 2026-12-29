@@ -28,6 +28,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
         match key {
             "--compare" | "--out" | "--folder" | "--path" | "--css" => { request = shatter.put_text(request, field, absolute(value)) }
+            "--if-unchanged" => { request = shatter.put(request, field, std.json.encode(value.split(","))) }
             "--sizes" => {
                 let sizes: Vec<u64> = []
                 for part in value.split(",") {
@@ -187,7 +188,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let i: u64 = 1
             let paths = path_arguments(args, mut i, true)
             req = shatter.put(req, "paths", std.json.encode(paths))
-            if verb == "resize" { return tool_flags(args, i, req, ["--max", "--folder", "--pattern", "--width", "--height", "--mode", "--fill", "--format", "--quality"]) }
+            if verb == "resize" { return tool_flags(args, i, req, ["--max", "--folder", "--pattern", "--width", "--height", "--mode", "--fill", "--format", "--quality", "--if-unchanged"]) }
             tool_flags(args, i, req, ["--out", "--direction", "--gap", "--wrap", "--align", "--fill"])
         }
         _ => usage("Check the arguments for $verb in describe."),

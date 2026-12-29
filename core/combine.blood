@@ -1,6 +1,6 @@
 namespace shatter
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct PictureSize {
     w: u64,
     h: u64,
@@ -66,6 +66,11 @@ pub fn resize_plan(request: str, path: str, w: u64, h: u64, max: u64) -> str {
     let mode = field(request, "mode")
     let fill = field(request, "fill")
     if width.is_null() && height.is_null() && mode.is_null() && fill.is_null() {
+        let side = std.num.max(w, h)
+        let limit = std.num.min(max, side)
+        let tw = std.num.max(1u64, (w * limit + side / 2) / side)
+        let th = std.num.max(1u64, (h * limit + side / 2) / side)
+        options = put(put(options, "w", "$tw"), "h", "$th")
         options = put_text(options, "path", path)
         return put_text(put(options, "max", "$max"), "ask", "image.thumb")
     }

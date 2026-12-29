@@ -29,31 +29,49 @@ priv fn with_private_ink(path: str, page: str, client: i32 = -1) -> str needs { 
         let saved = read_json("$dir/edit.json") ?? ""
         let .Ok(doc) = try shatter.edit_decode(saved) else { return shatter.put(page, "incomplete", "true") }
         let original_meta = read_json("$dir/meta.json") ?? ""
-        if !shatter.same_review_geometry(doc) || option_count(page, "w", 0) != option_count(original_meta, "w", 0) ||
-            option_count(page, "h", 0) != option_count(original_meta, "h", 0) {
+        let frame = shatter.review_frame(doc, option_count(original_meta, "w", 0), option_count(original_meta, "h", 0))
+        if !shatter.review_maps_to_original(doc) || option_count(page, "w", 0) != frame.w.to_u64() || option_count(page, "h", 0) != frame.h.to_u64() {
             return shatter.put(page, "incomplete", "true")
         }
-        source = shatter.put(page, "review_covers", std.json.encode(shatter.review_covers(doc)))
+        source = shatter.put(page, "review_covers", std.json.encode(shatter.view_covers(shatter.review_covers(doc), frame)))
     }
-    let scan = unread_ink(path, page, client)
+    let scan = unread_ink(path, source, client)
     let boxes = shatter.field(scan, "boxes")
     let result = if boxes.len() > 0 { shatter.put(source, "unread", boxes.encode()) } else { source }
     if !boxes.is_array() || shatter.flag(scan, "limited") { shatter.put(result, "incomplete", "true") } else { result }
 }
 
-priv fn review_render(mut report: shatter.EditPlacement, item: shatter.Capture, prior: shatter.EditDocument, client: i32) needs { World } {
-    report.incomplete = true
-    report.review = [shatter.parse_json("{\"x\":0,\"y\":0,\"w\":${item.w},\"h\":${item.h},\"reason\":\"Incomplete reading\"}")]
-    if !shatter.same_review_geometry(prior) { return }
-    let path = "${home()}/captures/${item.id}/render.png"
+priv fn visible_reading(item: shatter.Capture, prior: shatter.EditDocument, private_words: bool, client: i32) -> shatter.VisibleReading needs { World } fails { shatter.EditError } {
+    let frame = shatter.review_frame(prior, item.w, item.h)
+    let mapped = shatter.review_maps_to_original(prior)
+    let painted = prior.clone()
+    if !mapped {
+        painted.backdrop = .None
+        painted.effects.clear()
+        painted.marks.retain({ mark => shatter.mark_text(mark, "kind") != "cut" })
+        for mark in mut painted.marks { let _ = mark.remove("note") }
+        if painted.crop is .Some(crop) && crop.contains("points") { painted.crop = .None }
+    }
+    let path = "${home()}/run/outbox/transfer-reading-${std.sys.Clock.now()}.png"
+    let image = edit_render(item.original, painted, path, "png", 1.0, true, "{}", client)
+    if !shatter.reply_text(image, "code").is_empty() {
+        fail shatter.EditError { code: shatter.text(image, "code"), message: shatter.text(image, "error") }
+    }
+    defer { std.sys.Fs.remove(path) ?? () }
     let query = redaction_preferences("{\"path\":${shatter.quote(path)},\"accurate\":true,\"client\":$client}")
     let raw = shatter.native.call("text.read-bounded", query)
-    if !shatter.reply_text(raw, "code").is_empty() || option_count(raw, "w", 0) != item.w || option_count(raw, "h", 0) != item.h { return }
-    let reading = with_private_ink(path, shatter.reading_order(raw), client)
-    let scan = shatter.text_boxes(reading, r#"{"pattern":"private"}"#)
-    if !shatter.reply_text(scan, "code").is_empty() { return }
-    report.review = std.json.decode<Vec<std.json.Value>>(shatter.field(scan, "review").encode()) ?? []
-    report.incomplete = shatter.flag(scan, "incomplete")
+    if !shatter.reply_text(raw, "code").is_empty() || option_count(raw, "w", 0) != frame.w.to_u64() || option_count(raw, "h", 0) != frame.h.to_u64() {
+        fail shatter.EditError { code: "failed", message: "Could not check the edited picture. Try reading it again." }
+    }
+    let covers = shatter.review_covers(prior)
+    let reading = shatter.reading_order(raw)
+    if private_words {
+        let masked = shatter.put(reading, "review_covers", std.json.encode(shatter.view_covers(covers, frame)))
+        reading = with_private_ink(path, masked, client)
+    }
+    let .Ok(page) = try std.json.decode<shatter.Reading>(reading) else { fail shatter.EditError { code: "failed", message: "Could not read the edited picture." } }
+    if !mapped { page.incomplete = true }
+    shatter.VisibleReading { frame, page, covers }
 }
 
 priv fn label_sizes(doc: shatter.EditDocument) -> str needs { World } {
@@ -75,11 +93,12 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
             fail shatter.EditError { code: shatter.text(raw, "code"), message: shatter.text(raw, "error") }
         }
         let review = doc.marks.any { mark => std.text.lower(((mark.get("on") ?? .Null).get("pattern") ?? .Null).as_str() ?? "").trim() == "private" }
-        let prior = if review && !saved.is_empty() { shatter.edit_decode(saved)? } else { shatter.EditDocument {} }
+        let prior = if pattern && adding && !saved.is_empty() { shatter.edit_decode(saved)? } else { shatter.EditDocument {} }
         let edited = !prior.marks.is_empty() || prior.crop.is_some() || prior.outset.is_some() || prior.backdrop.is_some() || !prior.effects.is_empty()
         if review && !edited { raw = with_private_ink(item.original, raw, client) }
-        report = shatter.edit_place(mut doc, raw)?
-        if edited { review_render(mut report, item, prior, client) }
+        let visible: Option<shatter.VisibleReading> = if edited { .Some(visible_reading(item, prior, review, client)?) } else { .None }
+        report = shatter.edit_place(mut doc, raw, visible)?
+        if review { shatter.remember_review(mut doc, report, shatter.review_frame(prior, item.w, item.h)) }
     }
     let first = history.next
     let automatic_tip = false
@@ -162,7 +181,7 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
         std.sys.Fs.write_atomic("$stage/edit.json", saved)?
         std.sys.Fs.rename(render, "$stage/render.png")?
         let reply = shatter.put(shatter.put_text("{}", "render", "$dir/render.png"), "edit", saved)
-        shatter.filter_advice(reply, doc, item.w, item.h, [])
+        shatter.filter_advice(shatter.put(reply, "revision", "${history.revision}"), doc, item.w, item.h, [])
     } catch {
         std.sys.IoError { kind, .. } => file_error(kind),
         shatter.EditError { code, message } => shatter.refuse(code, message),
@@ -210,6 +229,9 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
         shatter.native.call("image.convert", picture_encoding("{$paths,\"quality\":$quality,\"exclusive\":true,\"client\":$client}", request))
     } else { edit_render(item.original, doc, stage, format, quality, true, request, client) }
     if !shatter.text(result, "error").is_empty() { return result }
+    let previous = if !external && format == "png" && current_render(dir) { reading_identity(out) } else { "" }
+    let same = !previous.is_empty() && (same_picture(stage, out) ?? false)
+    let changed = true
     {
         let lock = state_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
@@ -227,13 +249,15 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
             let code = shatter.text(published, "code")
             if code == "conflict" { return shatter.refuse(code, "Choose a new output file.") }
             if !code.is_empty() { return shatter.refuse(code, "Could not publish the rendered picture.") }
+        } else if same && reading_identity(out) == previous {
+            changed = false
         } else {
             std.sys.Fs.rename(stage, out)?
             size_change(["captures/${item.id}"])
         }
     }
     result = shatter.put_text(shatter.put_text(result, "path", out), "out", out)
-    shatter.put(shatter.put_text(result, "id", item.id), "changed", "true")
+    shatter.put(shatter.put_text(result, "id", item.id), "changed", "$changed")
 }
 
 priv fn publish_edit(id: str, sources: Vec<SourceRevision>, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str, picture: bool = true, assets: str = "") -> str needs { World } fails { std.sys.IoError } {
@@ -359,6 +383,7 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
             return "{\"id\":${shatter.quote(item.id)},\"revision\":$revision,\"unchanged\":true,\"changed\":false}"
         }
         if (render || action != "show") && revision != history.revision {
+            if render { return shatter.refuse("conflict", "This picture changed. Check it again before exporting.") }
             return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
         }
     }
@@ -386,7 +411,8 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         let answer = shatter.put(result, "edited", "$edited")
         if shatter.edit_redacted(doc) { answer = shatter.put(answer, "redacted", "true") }
         if clipboard || shatter.text(request, "out").is_empty() { return answer }
-        return shatter.filter_advice(shatter.put(answer, "revision", "${history.revision}"), doc, item.w, item.h, words)
+        let checked = shatter.placement_reply(answer, shatter.remaining_review(doc, item.w, item.h))
+        return shatter.filter_advice(shatter.put(checked, "revision", "${history.revision}"), doc, item.w, item.h, words)
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     let before = std.json.encode(doc)
@@ -449,6 +475,11 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
     let sizes = label_sizes(doc)
     if sizes != "{}" && shatter.reply_text(sizes, "error").is_empty() { reply = shatter.put(reply, "label_sizes", sizes) }
     if shatter.edit_redacted(doc) { reply = shatter.put(reply, "redacted", "true") }
+    if !doc.review.is_empty() {
+        let pending = shatter.remaining_review(doc, item.w, item.h)
+        report.review = pending.review
+        report.incomplete = pending.incomplete
+    }
     shatter.filter_advice(shatter.placement_reply(reply, report), doc, item.w, item.h, words)
 }
 

@@ -97,21 +97,22 @@ priv fn words_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--shape" if action == "copy" => { req = shatter.put_text(req, "shape", value) }
             "--reading" => { req = shatter.put_text(req, "reading", value) }
             "--pasteboard" if action == "copy" => { req = shatter.put_text(req, "pasteboard", value) }
-            "--lines" if action == "copy" => {
-                let lines: Vec<u64> = []
+            "--lines" | "--words" | "--codes" if action == "copy" => {
+                if !shatter.field(req, args[i][2..]).is_null() { return usage("Give each selection once, separated by commas.") }
+                let numbers: Vec<u64> = []
                 for item in value.split(",") {
-                    let line = std.num.parse_u64(item) ?? 0
-                    if line == 0 { return usage("Give positive line numbers separated by commas.") }
-                    lines.push(line)
+                    let number = std.num.parse_u64(item) ?? 0
+                    if number == 0 { return usage("Give positive numbers separated by commas.") }
+                    numbers.push(number)
                 }
-                req = shatter.put(req, "lines", std.json.encode(lines))
+                req = shatter.put(req, args[i][2..], std.json.encode(numbers))
             }
             "--first" | "--last" if action == "copy" => {
                 let line = std.num.parse_u64(value) ?? 0
                 if line == 0 { return usage("Give a positive line number.") }
                 req = shatter.put(req, args[i][2..], "$line")
             }
-            _ => return usage("Use --reading, or --shape, --first, --last, --lines and --pasteboard with text copy."),
+            _ => return usage("Use --reading, or --shape, --first, --last, --lines, --words, --codes and --pasteboard with text copy."),
         }
         i += 2
     }

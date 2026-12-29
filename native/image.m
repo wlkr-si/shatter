@@ -896,7 +896,7 @@ static NSData *AtSize(CGImageRef image, size_t side, NSDictionary *options, doub
   return data;
 }
 
-static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError error);
+static NSData *StripPNG(NSData *source, NSUInteger orientation, double dpi, ShatterError error);
 
 static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictionary *options, ShatterError error) {
   if (!image) return ShatterFail(error, @"failed", @"Could not read the picture pixels.");
@@ -979,7 +979,7 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   }
   NSString *out = options[@"path"];
   if ([input[@"strip_metadata"] boolValue] && [format isEqual:@"png"]) {
-    bytes = StripPNG(bytes, 1, error);
+    bytes = StripPNG(bytes, 1, 0, error);
     if (!bytes) return nil;
   }
   NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
@@ -1239,6 +1239,20 @@ static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, 
     return @{@"dry": @YES, @"changed": @NO, @"format": format, @"path": options[@"path"]};
   CGImageRef pixels = Decode(source, [options[@"max"] integerValue], error);
   if (!pixels) return nil;
+  if (thumb && input[@"w"] && input[@"h"]) {
+    size_t w = [input[@"w"] isKindOfClass:NSNumber.class] ? [input[@"w"] unsignedIntegerValue] : 0;
+    size_t h = [input[@"h"] isKindOfClass:NSNumber.class] ? [input[@"h"] unsignedIntegerValue] : 0;
+    if (!w || !h || MAX(w, h) > [options[@"max"] unsignedIntegerValue] || w * h > 67108864) {
+      CGImageRelease(pixels);
+      return ShatterFail(error, @"usage", @"Choose a size within the thumbnail limit.");
+    }
+    if (w != CGImageGetWidth(pixels) || h != CGImageGetHeight(pixels)) {
+      CGImageRef scaled = Normalize(pixels, w, h, NO, YES, error);
+      CGImageRelease(pixels);
+      if (!scaled) return nil;
+      pixels = scaled;
+    }
+  }
   NSDictionary *result = WritePixels(pixels, input, options, error);
   CGImageRelease(pixels);
   return result;
@@ -1382,7 +1396,7 @@ static BOOL AppendProfile(NSMutableData *output, const uint8_t *bytes, NSUIntege
   return AppendPNGProfile(output, profile);
 }
 
-static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError error) {
+static NSData *StripPNG(NSData *source, NSUInteger orientation, double dpi, ShatterError error) {
   const uint8_t *bytes = source.bytes;
   const char *keep[] = {"IHDR", "PLTE", "IDAT", "IEND", "tRNS", "sBIT", "sRGB", "gAMA", "cHRM",
     "iCCP", "bKGD", "cICP", "mDCv", "cLLi", "sTER", "acTL", "fcTL", "fdAT"};
@@ -1403,6 +1417,13 @@ static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError err
     if (!copy && !(tag[0] & 0x20)) return ShatterFail(error, @"refused", @"The PNG has an unknown critical chunk.");
     if (!imageData && !memcmp(tag, "IDAT", 4)) {
       if (orientation > 1 && orientation <= 8) AppendChunk(output, "eXIf", OrientationTag((uint8_t)orientation));
+      if (dpi > 0) {
+        uint32_t unit = (uint32_t)llround(dpi / 0.0254);
+        uint8_t payload[9] = {[8] = 1};
+        OSWriteBigInt32(payload, 0, unit);
+        OSWriteBigInt32(payload, 4, unit);
+        AppendChunk(output, "pHYs", [NSData dataWithBytes:payload length:sizeof(payload)]);
+      }
       imageData = YES;
     }
     if (copy) {
@@ -1426,6 +1447,17 @@ static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError err
   }
   return ShatterFail(error, @"failed", @"The PNG did not end with a complete picture.");
 }
+
+static ShatterOp const FreshPNG = ^NSDictionary *(NSDictionary *input, ShatterError error) {
+  NSError *problem = nil;
+  NSData *source = ShatterReadMedia(InputPath(input), 128, &problem);
+  double dpi = input[@"scale"] ? ClipboardDPI([input[@"scale"] doubleValue], NULL).doubleValue : 0;
+  NSData *bytes = source ? StripPNG(source, 1, dpi, &problem) : nil;
+  if (!bytes) return @{@"render": @YES};
+  NSString *out = input[@"out"];
+  if (!ShatterWriteImageForRequest(bytes, out, NSDataWritingWithoutOverwriting, input, error)) return nil;
+  return @{@"changed": @YES, @"format": @"png", @"path": out, @"out": out, @"bytes": @(bytes.length), @"lossless": @YES};
+};
 
 static NSData *StripJPEG(NSData *source, NSUInteger orientation, ShatterError error) {
   const uint8_t *bytes = source.bytes;
@@ -1510,7 +1542,7 @@ static ShatterOp const StripMetadata = ^NSDictionary *(NSDictionary *input, Shat
   } else {
     NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
     NSUInteger orientation = [props[(__bridge NSString *)kCGImagePropertyOrientation] unsignedIntegerValue];
-    output = png ? StripPNG(inputData, orientation, error) : StripJPEG(inputData, orientation, error);
+    output = png ? StripPNG(inputData, orientation, 0, error) : StripJPEG(inputData, orientation, error);
   }
   CFRelease(source);
   if (!output) return nil;
@@ -1783,4 +1815,5 @@ void ShatterOpenImage(void) {
     return answer;
   });
   ShatterRegister(@"clipboard.picture", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardPicture(input, error); });
+  ShatterRegister(@"image.fresh-png", FreshPNG);
 }

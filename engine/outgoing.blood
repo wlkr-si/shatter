@@ -60,6 +60,37 @@ pub fn picture_request(request: str) -> str needs { World } {
     shatter.put(input, "redacted", "${shatter.flag(file, "redacted")}")
 }
 
+priv fn image_version(dir: str, original: str) -> str needs { std.sys.Fs } {
+    if (std.path.parent(original) ?? "") != dir { return "" }
+    let .Ok(info) = try std.sys.Fs.lstat(dir) else { return "" }
+    let file = reading_identity(original)
+    if file.is_empty() || !(info.kind is .Dir) { return "" }
+    let edit = reading_identity("$dir/edit.json")
+    let bytes = std.bytes.of_str("$file:$edit")
+    "${watch_key(info)}:${std.enc.hex_32(std.hash.blake3(bytes))}"
+}
+
+priv fn image_matches(expected: std.json.Value, id: str, original: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let token = expected.as_str() ?? ""
+    if token.is_empty() || !shatter.capture_id(id) { return shatter.refuse("usage", "Give the image_version from history for each capture.") }
+    if token != image_version("${home()}/captures/$id", original) {
+        return shatter.refuse("conflict", "This picture changed. Check the current version in the Library and try again.")
+    }
+    ""
+}
+
+priv fn image_condition(request: str) -> Option<std.json.Value> {
+    let doc = std.json.Doc.parse(request) ?? return .None
+    let .Some(field) = doc.root().get("if_unchanged") else { return .None }
+    .Some(std.json.Value.parse_bytes(field.raw_bytes()) ?? .Null)
+}
+
+priv fn check_image_at(condition: Option<std.json.Value>, index: u64, total: u64, source: SourceRevision) -> str needs { std.sys.Fs, std.sys.Env } {
+    let .Some(versions) = condition else { return "" }
+    if !versions.is_array() || versions.len() != total { return shatter.refuse("usage", "Give one image_version per capture, in order.") }
+    image_matches(versions.at(index) ?? .Null, source.id, source.original)
+}
+
 priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
     let id = shatter.text(meta, "id")
     let dir = "$folder/$id"

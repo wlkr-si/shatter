@@ -131,6 +131,7 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
             shatter.field(if dry { shortcuts } else { proposed }, def.key[7..def.key.len()])
         } else { effective_setting(def, current) }
         let row = shatter.put(std.json.encode(def), "value", std.json.encode(value))
+        if def.key == "overlay_shortcuts" { row = shatter.put(row, "builtins", shatter.pick_shortcuts().encode()) }
         if name != "settings.list" && !shatter.cue_setting(def.key).is_empty() {
             row = shatter.put(row, "sound_actions", cue_actions(current).encode())
         }

@@ -76,7 +76,7 @@ pub fn capture_issue(request: str, kind: str) -> str {
                 "rect" => kind == "region" && v.is_object(),
                 "delay" => (v.as_f64() ?? -1.0) >= 0.0 && (v.as_f64() ?? -1.0) <= 30.0,
                 "around" => !(v.as_str() ?? "").trim().is_empty(),
-                "pasteboard" => !(v.as_str() ?? "").is_empty(),
+                "pasteboard" => !(v.as_str() ?? "").trim().is_empty(),
                 "out" => (v.as_str() ?? "").starts_with("/"),
                 "from" => (kind == "region" || kind == "last") && (v.as_str() ?? "").starts_with("/"),
                 _ => return "Unknown capture option $key.",
@@ -125,34 +125,46 @@ pub fn selected_window(request: str) -> str needs { World } {
 }
 
 priv fn capture_area(request: str, kind: str) -> str needs { World } {
-    let rect = if kind == "last" { std.sys.Fs.read_text("${home()}/run/overlay-last.json") ?? "" }
-        else if shatter.field(request, "rect").is_object() { std.json.encode(shatter.field(request, "rect")) }
+    if kind == "last" { return last_input(request) }
+    let rect = if shatter.field(request, "rect").is_object() { std.json.encode(shatter.field(request, "rect")) }
         else { request.clone() }
-    if kind == "last" && rect.is_empty() { return shatter.refuse("not-found", "Capture an area first.") }
     for key in ["x", "y", "w", "h"] {
         if shatter.field(rect, key).as_i64().is_none() { return shatter.refuse("usage", "Give x, y, w and h in global points.") }
     }
     let box = std.json.decode<shatter.PickBox>(rect) ?? shatter.PickBox {}
     if !box.valid() { return shatter.refuse("usage", "Give a positive area width and height.") }
-    let input = shatter.put(shatter.put_text(request, "kind", "region"), "rect", std.json.encode(box))
-    if kind == "last" && !shatter.text(request, "from").is_empty() && !shatter.field(rect, "file_pixels").is_null() {
-        let pixels = std.json.decode<shatter.PickBox>(shatter.field(rect, "file_pixels").encode()) ?? shatter.PickBox {}
-        let scale = shatter.field(rect, "file_scale").as_i64() ?? 0
-        if !pixels.valid() || pixels.x < 0 || pixels.y < 0 || scale < 1 || scale > 8 ||
-            pixels.w % scale != 0 || pixels.h % scale != 0 || pixels.w / scale != box.w || pixels.h / scale != box.h {
-            return shatter.refuse("not-found", "Select the area again.")
-        }
-        input = shatter.put(shatter.put(input, "file_pixels", std.json.encode(pixels)), "file_scale", "$scale")
-    }
-    input
+    shatter.put(request, "rect", std.json.encode(box))
 }
 
-priv fn take_picture(request: str, path: str) -> str needs { World } {
+priv fn take_picture(request: str, path: str, keep_edit: bool = false) -> str needs { World } {
+    let previous = shatter.field(request, "previous")
+    if previous.is_array() {
+        let .Ok(sources) = try std.json.decode<Vec<SourceRevision>>(previous.encode()) else { return shatter.refuse("refused", "Select the area again.") }
+        let issue = check_sources(sources)
+        if !issue.is_empty() { return issue }
+    }
+    let frame = raw_picture(request, path)
+    if keep_edit || !shatter.text(frame, "error").is_empty() || !shatter.field(request, "areas").is_array() { return frame }
+    let doc = last_edit(request, frame)
+    if !shatter.text(doc, "error").is_empty() { return doc }
+    if shatter.field(doc, "marks").encode() == "[]" { return frame }
+    let out = "$path-covered.png"
+    defer { std.sys.Fs.remove(out) ?? () }
+    let painted = shatter.native.call("render", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"edit\":$doc}")
+    if !shatter.text(painted, "error").is_empty() { return painted }
+    try { std.sys.Fs.rename(out, path)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+    frame
+}
+
+priv fn raw_picture(request: str, path: str) -> str needs { World } {
     let kind = shatter.text(request, "kind")
     let from = shatter.text(request, "from")
     let input = if kind == "window" && shatter.field(request, "pid").is_null() { selected_window(request) } else { request.clone() }
     if !shatter.text(input, "error").is_empty() { return input }
     if from.is_empty() { return shatter.native.call("screen.capture", shatter.put_text(input, "out", path)) }
+    let issue = check_file_area(input, from)
+    if !issue.is_empty() { return issue }
+    if shatter.field(input, "areas").is_array() { return shatter.native.call("image.selection", shatter.put_text(input, "out", path)) }
     let rect = std.json.encode(shatter.field(request, "rect"))
     let crop = if shatter.field(request, "file_pixels").is_object() { shatter.field(request, "file_pixels").encode() } else { rect.clone() }
     let result = shatter.native.call("render", "{\"path\":${shatter.quote(from)},\"out\":${shatter.quote(path)},\"edit\":{\"crop\":$crop}}")
@@ -176,7 +188,12 @@ pub fn capture_destination(folder: str, id: str) -> str needs { std.sys.Fs } fai
     std.path.join(folder, "Shatter-$id.png")
 }
 
-priv fn guarded_save(folder: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+pub fn is_capture_folder(path: str) -> bool needs { std.sys.Fs, std.sys.Env, shatter.native.Apple } fails { std.sys.IoError } {
+    let folder = capture_folder()
+    path == folder || std.sys.Fs.resolve(path)? == std.sys.Fs.resolve(folder)?
+}
+
+pub fn guarded_save(folder: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     if folder == "${std.sys.Env.var("HOME") ?? ""}/Pictures/Shatter" { return false }
     shatter.guarded_path(folder) || shatter.guarded_path(std.sys.Fs.resolve(folder) ?? folder)
 }
@@ -194,14 +211,14 @@ pub fn published_still(reply: str) -> str needs { World } {
     shatter.put_text(reply, "saved", out)
 }
 
-priv fn finish_still(record: str, request: str, front: bool = false) -> str needs { World } fails { std.sys.IoError } {
+priv fn finish_still(record: str, request: str, front: bool = false, fresh: str = "") -> str needs { World } fails { std.sys.IoError } {
     let id = shatter.text(record, "id")
     let out = shatter.text(request, "out")
     if ask_capture_goal(request) { return workflow_queue("", "{}", record, true, front) }
     let policy = still_policy(request)
     let name = shatter.text(policy, "workflow")
     if !name.is_empty() {
-        let doc = ready_workflow(name)?
+        let doc = runnable_workflow(name)?
         if !shatter.text(doc, "error").is_empty() { return doc }
         return after_ingest(name, doc, record, WorkflowExecution { front })
     }
@@ -210,17 +227,13 @@ priv fn finish_still(record: str, request: str, front: bool = false) -> str need
     let copy = shatter.field(policy, "copy").as_bool() ?? defaults
     let result = record.clone()
     if !copy && !save && out.is_empty() { return shatter.put(result, "copied", "false") }
-    let revision = source_revision(id)
-    let rendered = outgoing(id, "{}")
-    if !shatter.text(rendered, "error").is_empty() { return rendered }
-    let visible = shatter.field(rendered, "path").encode()
     if !out.is_empty() || save {
-        let written = try { save_still(id, out, visible, revision, mut result)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        let written = try { save_still(id, out, mut result, fresh)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if !shatter.text(written, "error").is_empty() { return shatter.put(written, "save_failed", "true") }
     }
     if copy {
         let board = shatter.quote(shatter.text(request, "pasteboard"))
-        let receipt = write_clipboard("{\"path\":$visible,\"id\":${shatter.quote(id)},\"pasteboard\":$board}")
+        let receipt = write_clipboard("{\"id\":${shatter.quote(id)},\"pasteboard\":$board}", -1, "", [], fresh)
         if !shatter.text(receipt, "error").is_empty() {
             result = shatter.put_text(result, "error", shatter.text(receipt, "error"))
             result = shatter.put_text(result, "code", shatter.text(receipt, "code"))
@@ -233,17 +246,36 @@ priv fn finish_still(record: str, request: str, front: bool = false) -> str need
     shatter.put(result, "copied", "$copy")
 }
 
-priv fn save_still(id: str, destination: str, visible: str, revision: SourceRevision, mut result: str) -> str needs { World } fails { std.sys.IoError } {
-    let out = if destination.is_empty() {
-        let folder = capture_folder()
-        if guarded_save(folder) { return save_refusal() }
-        capture_destination(folder, id)?
-    } else { destination.clone() }
-    let export = write_picture("image.convert", "{\"path\":$visible,\"out\":${shatter.quote(out)},\"exclusive\":true}", [revision.clone()])?
+priv fn fresh_capture_matches(revision: SourceRevision, fresh: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    !fresh.is_empty() && !revision.identity.is_empty() && !has_edit("${home()}/captures/${revision.id}") &&
+        (same_picture(fresh, revision.original) ?? false)
+}
+
+priv fn save_capture_file(id: str, fresh: str, out: str) -> str needs { World } fails { std.sys.IoError } {
+    if !fresh.is_empty() && out.starts_with("/") && output_extension(out) == "png" && !shatter.guarded_path(out) &&
+       !shatter.guarded_path(std.sys.Fs.resolve(out)?) && !(setting_value("optimize_png").as_bool() ?? false) {
+        let revision = source_revision(id)
+        if fresh_capture_matches(revision, fresh) {
+            let plan = shatter.put_text(shatter.put_text("{}", "path", revision.original), "out", out)
+            let written = write_picture("image.fresh-png", plan, [revision])?
+            if !shatter.flag(written, "render") { return written }
+        }
+    }
+    outgoing(id, "{\"out\":${shatter.quote(out)},\"quality\":0.9}")
+}
+
+priv fn save_still(id: str, destination: str, mut result: str, fresh: str) -> str needs { World } fails { std.sys.IoError } {
+    if destination.is_empty() {
+        let stored = save_file(r#"{"ask":"save","quality":90}"#, capture(id), fresh)?
+        if !shatter.text(stored, "error").is_empty() { return stored }
+        result = shatter.put_text(result, "saved", shatter.text(stored, "path"))
+        return ""
+    }
+    let out = destination.clone()
+    let export = save_capture_file(id, fresh, out)?
     if !shatter.text(export, "error").is_empty() { return export }
     if out.starts_with("${home()}/run/outbox/transfer-") {
-        result = shatter.put_text(result, "out", out)
-        result = shatter.put(result, "format", shatter.field(export, "format").encode())
+        result = shatter.copy_fields(shatter.put_text(result, "out", out), export, ["format", "revision"])
     } else {
         let issue = record_saved(id, out, 0.9, export)
         if !issue.is_empty() { return issue }
@@ -273,7 +305,11 @@ priv fn capture_client(request: str, front: bool, disconnected: || -> bool) -> s
     if !from.is_empty() && !(std.sys.Fs.exists(from) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
     let timed = !shatter.field(input, "every").is_null()
     if timed && shatter.flag(input, "save") && guarded_save(capture_folder()) { return save_refusal() }
-    if shatter.flag(input, "dry") { return shatter.put(input, "changed", "false") }
+    if shatter.flag(input, "dry") {
+        let issue = check_file_area(input, from)
+        if !issue.is_empty() { return issue }
+        return shatter.put(shatter.without_fields(input, ["previous"]), "changed", "false")
+    }
     let access = if from.is_empty() { shatter.native.call("screen.permission", "{}") } else { "{}" }
     let restriction = shatter.text(access, "restriction")
     if !restriction.is_empty() { return shatter.refuse("refused", restriction) }
@@ -305,11 +341,13 @@ priv fn capture_frame(input: str, previous: str, front: bool = false) -> str nee
     let source_read = source_revision(from)
     let sources: Vec<SourceRevision> = if source_read.id.is_empty() { [] } else { [source_read] }
     let path = "${home()}/run/outbox/transfer-still-${std.sys.Clock.now()}.png"
-    let frame = take_picture(input, path)
-    if !shatter.text(frame, "error").is_empty() { return frame }
     defer { std.sys.Fs.remove(path) ?? () }
-    let target = shatter.repeat_target(input, frame)
     let around = shatter.text(input, "around")
+    let frame = take_picture(input, path, around.is_empty())
+    if !shatter.text(frame, "error").is_empty() { return frame }
+    let target = shatter.repeat_target(input, frame)
+    let document = if around.is_empty() && shatter.field(input, "areas").is_array() { last_edit(input, frame) } else { "" }
+    if !shatter.text(document, "error").is_empty() { return document }
     if !around.is_empty() {
         let crop = around_picture(path, around)
         if !shatter.text(crop, "error").is_empty() { return crop }
@@ -321,16 +359,19 @@ priv fn capture_frame(input: str, previous: str, front: bool = false) -> str nee
     }
     let source = if !from.is_empty() { "file-region" } else if is_area { "region" } else { kind.clone() }
     let meta = shatter.put_text(shatter.put_text(frame, "source", source), "name", "$source.png")
-    let record = ingest_target(path, meta, target, sources)
+    if shatter.field(input, "previous").is_array() {
+        let earlier = std.json.decode<Vec<SourceRevision>>(shatter.field(input, "previous").encode()) ?? []
+        for revision in earlier { sources.push(revision.clone()) }
+    }
+    let record = ingest_target(path, meta, target, sources, document)
     if !shatter.text(record, "error").is_empty() { return record }
     if is_area {
         let rect = std.json.encode(shatter.field(input, "rect"))
-        let last = shatter.copy_fields(rect, input, ["file_pixels", "file_scale"])
-        std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", last) ?? ()
+        remember_frame(input, shatter.text(record, "id"))
         record = shatter.put(record, "rect", rect)
     }
     record = shatter.copy_fields(record, frame, ["window", "pointer", "shadow"])
-    let result = try { finish_still(record, input, front)? } catch { std.sys.IoError { kind: reason, .. } => file_error(reason) }
+    let result = try { finish_still(record, input, front, if document.is_empty() { path } else { "" })? } catch { std.sys.IoError { kind: reason, .. } => file_error(reason) }
     if !shatter.text(result, "error").is_empty() {
         return shatter.put_text(shatter.put(result, "changed", "true"), "id", shatter.text(record, "id"))
     }
@@ -338,10 +379,22 @@ priv fn capture_frame(input: str, previous: str, front: bool = false) -> str nee
 }
 
 priv fn same_picture(path: str, last: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if std.sys.Fs.lstat(path)?.len != std.sys.Fs.lstat(last)?.len { return false }
-    let a = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912)?
-    let b = std.sys.Fs.read_regular_bounded_nofollow(last, 536870912)?
-    std.bytes.eq(a.view_of(), b.view_of())
+    let size = std.sys.Fs.lstat(path)?.len
+    if size > 536870912 || size != std.sys.Fs.lstat(last)?.len { return false }
+    let a = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move a) ?? () }
+    let b = std.sys.Fs.open(last, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move b) ?? () }
+    if !(std.sys.Fs.stat_fd(a)?.kind is .File) || !(std.sys.Fs.stat_fd(b)?.kind is .File) { return false }
+    let offset: u64 = 0
+    while offset < size {
+        let n = std.num.min(262144u64, size - offset)
+        let left = std.sys.Fs.read_exact_at(a, offset, n)?
+        let right = std.sys.Fs.read_exact_at(b, offset, n)?
+        if !std.bytes.eq(left.view_of(), right.view_of()) { return false }
+        offset += n
+    }
+    true
 }
 
 @derive(std.Json)

@@ -16,6 +16,10 @@ pub fn file_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let value = args[i+1]
         match args[i] {
             "--folder" => { request = shatter.put_text(request, "folder", absolute(value)) }
+            "--if-unchanged" if !preview => {
+                if !shatter.field(request, "if_unchanged").is_null() { return usage("Give --if-unchanged once.") }
+                request = shatter.put_text(request, "if_unchanged", value)
+            }
             "--quality" => { request = shatter.put(request, "quality", std.json.encode(std.num.parse_f64(value) ?? -1.0)) }
             "--max-kb" | "--max-bytes" |
             "--png-colors" | "--png-level" | "--png-filter" | "--jpeg-chroma" | "--bmp-depth" | "--jpeg-above-kb" => {

@@ -66,9 +66,10 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "workflow.run" => "{\"id\":$id,\"name\":\"Rough\"}",
         "trash.empty" => r#"{"older":1}"#,
         "history.search" => r#"{"query":"rough"}"#,
+        "history.join" => "{\"ids\":[$id,$id],\"mode\":\"vertical\"}",
         "history.tag" => "{\"id\":$id,\"tag\":\"rough\"}",
         "edit.flush" | "history.show" | "restore" | "history.remove" | "edit.show" | "edit.redo" | "edit.undo" |
-        "edit.reset" | "system.share" => "{\"id\":$id}",
+        "edit.reset" | "edit.finish-review" | "system.share" => "{\"id\":$id}",
         "edit.add" => "{\"id\":$id,\"mark\":{\"kind\":\"step\",\"x\":16,\"y\":20,\"n\":2}}",
         "edit.move" | "edit.set" | "edit.order" | "edit.remove" => "{\"id\":$id,\"mark_id\":\"m1\",\"dx\":1,\"dy\":2,\"index\":0,\"mark\":{\"x\":42}}",
         "edit.crop" => "{\"id\":$id,\"crop\":{\"x\":0,\"y\":0,\"w\":80,\"h\":80}}",

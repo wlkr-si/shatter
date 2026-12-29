@@ -8,6 +8,14 @@ Press **Command–Shift–2**, let go of the keys and drag around what you need.
 
 Hold **Command** as you release to adjust the selection or mark it up. Press **Return** when it’s ready. To keep selections open by default, set **When I let go** to **Let me adjust it** in Settings.
 
+For an irregular shape, press **F** before dragging. Trace the outline and let go to close it. Use **O** for an ellipse or **D** for a rectangle. PNG keeps the space outside the outline transparent.
+
+![Freehand selection around three bars in the example chart](pictures/freehand.png)
+
+To capture two parts of the screen, hold **Command** as you finish the first. Press **+** and draw the second. Press **J** to keep the areas together with transparent gaps, or **K** to make separate pictures. Press **Return** to finish.
+
+Press **L** in the next selection to bring the areas back for adjustment. **Capture Last Area** repeats a single or joined selection, including its solid covers and pixelation. Use **L** for separate pictures. Check the covers before sharing if the content moved.
+
 ![Grouped selection buttons under a selected part of the example chat](pictures/overlay.png)
 
 For a long page, choose **Capture Scrolling Area**, select the area, scroll and stop. Check the join in the resulting picture. With ordered files, run `shatter stitch first.png second.png --dry-run --json` to inspect frame states, then use `--out page.png` in place of `--dry-run` to save the join.
@@ -20,19 +28,31 @@ Drag a picture or video onto the **Library** to import a copy. Drop a local fold
 
 Use the **Library** search to find names, apps, tags, words or codes. Try `tag:work yesterday` or `kind:video last week`. Press **Space** to preview a capture or **Return** to open it. Switch to **List** to choose and resize columns.
 
-![List view in a Library seeded with 5,000 example captures](pictures/library-list.png)
+![List view in a Library seeded with 5,000 example captures](pictures/library-list.webp)
 
-![Searching the same Library for the two dashboard pictures](pictures/library-search.png)
+![Searching the same Library for the two dashboard pictures](pictures/library-search.webp)
 
 In a picture preview, open **Words**. Select lines to copy them, or correct a line and press **Return**. Check copied code against the picture, especially punctuation and indentation. All six programming pictures in the [unseen set](../wiki/words.md) needed corrections. Set **Word search address** or **Word translation address** under **Advanced** in Settings to show Search or Translate. Words shows the address before you open it.
 
-![Words with a line selected on a sample receipt](pictures/words.png)
+![Words with a line selected on a sample receipt](pictures/words.webp)
+
+Choose **Make QR code** to turn the text into a code. If you change the text, choose **Make code** to refresh the preview before **Copy QR**. You can also copy the contents of a detected code directly.
 
 Select two pictures and choose **Compare**. Drag the divider to see more of either picture. Choose **Changes** to read what moved or what words changed. Use the arrow keys to step through the changes. **Compare cutout** compares one picture with its extracted foreground.
 
 ![Divider across the old and new versions of a sample dashboard](pictures/compare.png)
 
-![Changes lists the changed dashboard heading alongside both pictures](pictures/changes.png)
+![Changes lists the changed dashboard heading alongside both pictures](pictures/changes.webp)
+
+With one picture selected, open **Compare cutout** and choose **Keep cutout** to save the subject as a new transparent picture. The original stays in the Library.
+
+### Join or resize pictures
+
+Select pictures in the order you want. Choose **Join**, then **Top to bottom**, **Side by side** or **Stitch overlaps**. Use the last option for overlapping views of a scrolling page. Check the preview and choose **Join** to add the result to the Library.
+
+Choose **Resize** to save smaller copies. Enter the longest side in pixels, choose PNG, JPEG or WebP and check the proposed folder. A small picture keeps its size. Shatter writes the copies to a new folder and leaves the originals alone. If a selected picture changes, reopen Resize to review it again.
+
+For an exact canvas, use `shatter resize first.png second.png --width 800 --height 600 --mode fit --folder output --dry-run --json`. Use `fill` to crop to the center or `stretch` to change proportions. Remove `--dry-run` to write the files.
 
 To check a page against a named reference, use `shatter compare approved.png current.png --check --skip 1100 0 100 80 --area chart 400 200 400 200 --out diff.png --json`. This ignores a clock in the top right. The result gives `pass:true` when at least one pixel was compared and none differed beyond the tolerance. Read `pass` even when the command succeeds. The optional output marks the differences. Omit `--check` for a preview, boxes and word changes. These options also work with `since ID`.
 
@@ -42,7 +62,7 @@ Repeat `--area NAME X Y W H` to count changes in up to 32 rectangles, in pixels 
 
 Open a capture in the editor and choose a tool. Hover to see its shortcut. **Shapes** includes rectangles, ellipses, triangles, polygons, stars and freeform shapes. Select a mark in **Layers** to change its color, size or order. **Command–D** duplicates it and **Command–Z** undoes the last edit.
 
-![Editor with an arrow, step and highlighter on the example chat](pictures/editor.png)
+![Editor with an arrow, step and highlighter on the example chat](pictures/editor.webp)
 
 ![Shapes menu open beside the example chat](pictures/shapes.png)
 
@@ -50,7 +70,7 @@ Use **Redact** to cover private details. **Export** makes a separate file with t
 
 In the editor choose **Redact** and **Redact private words**. One Undo removes the automatic covers together. Use the arrows to step through the outlines. **Redact this place** adds one solid cover with its own Undo. Shatter covered 57 to 87 in 100 private values by itself on [pictures it had not seen](../wiki/private-words.md). On the latest two sets, it outlined 108 of 119 misses and partial covers for you to check and gave no warning for the other 11. A value can still be missed without a warning. Before sharing, check every outline and the whole export, including both ends of each cover and any visible text. See the [pattern list](edit.md#private-words).
 
-![Redact private words applied solid covers and flagged places to check](pictures/redaction.png)
+![Redact private words applied solid covers and flagged places to check](pictures/redaction.webp)
 
 In Terminal, use `shatter prepare batch incoming --redact private --folder checked --dry-run` to check a folder. Remove `--dry-run` to write 1.png, 2.png and so on in filename order. The command reads up to 32 visible PNG, JPEG, WebP, HEIC, TIFF and GIF files directly inside the folder. To set the order, list files in place of `incoming`. Use a new folder outside the Library and protected locations. Batch output is flattened. It adds nothing to the Library. Redaction reads at full size or larger. A missing match, unreadable picture or changed input stops the whole batch and reports the picture number.
 
@@ -78,13 +98,13 @@ Use `shatter video render latest --for sharing --out review.mp4` or `shatter vid
 
 For a cut without re-encoding, use `shatter video trim input.mp4 --from 1 --to 3 --lossless --out part.mp4`. Check the reported start because it moves back to a keyframe. Use `shatter video join first.mp4 second.mp4 --lossless --out both.mp4` to keep matching video and audio tracks in order. Use MOV for ProRes. To keep exact cuts from the editor, use `shatter video render latest --lossless --out cuts.mov`. Every kept section must start on a keyframe. Omit `--lossless` if the edit needs drawing.
 
-![Muted sample clip in the expanded player](pictures/player.png)
+![Muted sample clip in the expanded player](pictures/player.webp)
 
 ## Repeat a task or send a file
 
 Under **Workflows**, save steps such as reading, redacting and exporting a capture. A step set to ask before it runs can be continued, skipped or stopped. Choose a default workflow for new captures in Settings.
 
-![A workflow waiting before its next step](pictures/workflow.png)
+![A workflow waiting before its next step](pictures/workflow.webp)
 
 Under **Uploaders**, choose an existing folder or add a server profile. You can import a ShareX `.sxcu` file. Check its destination before sending a sample. Use **Browse** on a storage profile to list, preview and download files. Rename checks whether the new name is already in use.
 
@@ -143,7 +163,7 @@ Open **Tools** for Network watch, Clipboard, Test patterns, Folder report and Me
 
 ![Tools showing a monitor test pattern](pictures/tools.png)
 
-![Settings filtered to Library](pictures/settings.png)
+![Settings filtered to Library](pictures/settings.webp)
 
 ## Work from a command
 
@@ -157,6 +177,36 @@ shatter export latest --out finished.png
 ```
 
 Use `shatter backup make FILE --captures --originals` to keep captures and edits, or `--flattened` for rendered copies. Check the archive with `shatter backup check FILE`. For removal, `shatter uninstall --dry-run` previews what will move to Trash. It keeps the Library unless you add `--library`. See the [README](../README.md) for checkout commands.
+
+## Try Shatter offscreen
+
+In a checkout, you can open the Library, type, click and inspect the result without creating a Mac window. The session keeps its own state between commands.
+
+```sh
+tools/dev up --no-keys
+tools/dev import examples/dashboard.png --json
+tools/dev window show library --json
+tools/dev window press search
+tools/dev window type dashboard
+tools/dev window shot result.png
+tools/dev window close
+tools/dev down
+```
+
+Check for `"offscreen":true` in `window show` or `window status`. For a single picture, use `shot result.png --page library` with either build. The installed app's `window show` opens a desktop window. Use `--front` only when you want to bring it forward.
+
+To try the selection tool without capturing your screen, use the sample dashboard. This traces a loop around the three tall bars near the right edge. The release creates the picture in the private Library.
+
+```sh
+tools/dev up --no-keys
+tools/dev overlay open examples/dashboard.png --after-select capture --json
+tools/dev overlay key f --json
+tools/dev overlay trace '[[846,537],[851,511],[898,486],[927,486],[978,534],[978,718],[954,730],[855,730],[844,709],[846,537]]' --json
+tools/dev export latest --out bars.png --json
+tools/dev down
+```
+
+Use `--after-select adjust` to pause on release. Run `tools/dev overlay shot selection.png` to see the selection, then `tools/dev overlay press return` to finish. With a file open, `overlay close` cancels without keeping a picture.
 
 ## macOS screen access
 

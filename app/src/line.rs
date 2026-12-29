@@ -127,6 +127,9 @@ pub fn ask(mut request: Value) -> Reply<Value> {
 }
 
 pub fn ask_on(mut socket: UnixStream, request: Value, timeout: Duration) -> Reply<Value> {
+    if rune::is_headless() && request["front"] == true {
+        return Err("This action needs a desktop window.".into());
+    }
     let timeout = Some(timeout);
     let failed = |_: std::io::Error| "Shatter did not answer.".to_owned();
     socket.set_read_timeout(timeout).map_err(failed)?;

@@ -158,9 +158,10 @@ priv fn refresh_entry(mut cache: Catalog, folder: str, id: str) needs { std.sys.
     let reading = changed_at("$dir/text.json")
     let stamp = if reading == 0 { "" } else { index_stamp(dir) ?? "" }
     let render = if edit != 0 { changed_at("$dir/render.png") } else { 0 }
+    let version = image_version(dir, original.original)
     let meta = visible_record(folder, raw)
     let item = if meta == raw { move original } else { std.json.decode<shatter.Capture>(meta) ?? { return } }
-    let .Ok(object) = try std.json.Value.parse(meta) else { return }
+    let .Ok(object) = try std.json.Value.parse(shatter.put_text(meta, "image_version", version)) else { return }
     if !object.is_object() { return }
     let page = if stamp.is_empty() || reading == 0 { shatter.FindPage {} } else { index_page(dir, stamp) }
     let date = std.time.parse_rfc3339(item.at) ?? std.time.Timestamp { ns: 0 }
@@ -238,16 +239,30 @@ priv fn in_range(entry: shatter.SearchEntry, query: shatter.FindQuery) -> bool n
     day >= query.first && day <= query.last
 }
 
-priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64, prefix: str, field: str, folder: str) -> str needs { std.sys.Clock, std.sys.Fs, Search } {
+priv fn ranked(cache: Catalog, folder: str, query: shatter.FindQuery, raw: str, limit: u64, view_kind: HistoryView) -> str needs { std.sys.Clock, std.sys.Fs, Search } {
     let hits: Vec<RankedCapture> = []
     let entries = cache.entries.values_view()
     let filters = query.terms.is_empty()
-    for pos in 0..entries.len() {
+    let before = if view_kind is .Search(id) { id.clone() } else { "" }
+    let start: u64 = 0
+    let score = std.u64.MAX
+    if !before.is_empty() {
+        if filters {
+            start = cache.newest.view_of().partition_point { i => !(std.Ord.cmp(entries[i].item.id, before) is .Less) }
+        } else if cache.entries.get_view(before) is .Some(cursor) && in_range(cursor.item, query) && shatter.find_hit(cursor.item, query) is .Some(hit) {
+            check_entry(folder, cursor, true)
+            score = hit.score
+        } else {
+            return shatter.refuse("conflict", "The search results changed. Start the search again.")
+        }
+    }
+    for pos in start..entries.len() {
         let i = if filters { cache.newest[pos] } else { pos }
         if !in_range(entries[i].item, query) { continue }
         if shatter.find_hit(entries[i].item, query) is .Some(hit) {
+            if hit.score > score || (hit.score == score && !(std.Ord.cmp(entries[i].item.id, before) is .Less)) { continue }
             hits.push(RankedCapture { index: i, hit })
-            if filters && hits.len() == limit { break }
+            if filters && hits.len() > limit { break }
         }
     }
     if !filters {
@@ -256,11 +271,11 @@ priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64, prefix: str
             else { std.Ord.cmp(b.hit.score, a.hit.score) }
         }
     }
-    if !prefix.is_empty() {
+    if view_kind is .Complete(field) {
         let suggestions: Vec<str> = []
         for i in 0..std.num.min(limit, hits.len()) {
             let count = suggestions.len()
-            shatter.history_suggestions(entries[hits[i].index].item, mut suggestions, field, prefix)
+            shatter.history_suggestions(entries[hits[i].index].item, mut suggestions, field, raw)
             if count != suggestions.len() { check_entry(folder, entries[hits[i].index], true) }
             if suggestions.len() == 6 { break }
         }
@@ -280,17 +295,18 @@ priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64, prefix: str
     let unreadable = cache.unreadable.items()
     unreadable.sort()
     unreadable.reverse()
-    history_rows(rows, unreadable)
+    let next = if hits.len() > limit { entries[hits[limit - 1].index].item.id.clone() } else { "" }
+    history_rows(rows, unreadable, next)
 }
 
 priv enum HistoryView {
     List(str)
-    Search
+    Search(str)
     Complete(str)
     Stats
 }
 
-priv fn search_records(folder: str, raw: str, limit: u64, view_kind: HistoryView = .Search) -> str needs { World } {
+priv fn search_records(folder: str, raw: str, limit: u64, view_kind: HistoryView) -> str needs { World } {
     if raw.len() > 1024 { return shatter.refuse("usage", "Use a shorter search.") }
     let now = std.sys.Clock.wall()
     let query = shatter.find_query(raw, std.time.days_from_civil((std.time.local(now) ?? std.time.utc(now)).date))
@@ -306,9 +322,8 @@ priv fn search_records(folder: str, raw: str, limit: u64, view_kind: HistoryView
             if limit == 0 { return "" }
             let answer = match view_kind {
                 .List(before) => history_page(cache, folder, limit, before),
-                .Search => ranked(cache, query, limit, "", "", folder),
-                .Complete(field) => ranked(cache, query, limit, raw, field, folder),
                 .Stats => history_stats(cache, query, folder),
+                _ => ranked(cache, folder, query, raw, limit, view_kind),
             }
             let lock = try { state_lock()? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
             defer { std.sys.Fs.close(move lock) ?? () }
@@ -458,7 +473,7 @@ pub fn index_setting(enabled: bool) needs { World } {
 
 pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool>) needs { World } {
     let folder = "${home()}/captures"
-    let _ = search_records(folder, "", 0)
+    let _ = search_records(folder, "", 0, .List(""))
     let reader = IndexReader { child: .None }
     defer {
         let IndexReader { child, .. } = move reader

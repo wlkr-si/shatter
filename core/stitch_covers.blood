@@ -1,0 +1,59 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct FrameCover {
+    pub frame: u64
+    pub box: PickBox
+    pub offset: i64
+    pub color: str
+}
+
+priv fn unplaced_cover() -> str {
+    refuse("refused", "A cover cannot be placed safely on this page. Stack the pictures or use a rectangular crop and a straight redaction.")
+}
+
+pub fn project_covers(doc: EditDocument, w: u64, h: u64, index: u64, plan: str, mut covers: Vec<FrameCover>) -> str {
+    let marks = doc.marks.filter { mark =>
+        let kind = mark_text(mark, "kind")
+        (kind == "redact" || kind == "blur" || kind == "pixelate") && !((mark.get("hidden") ?? .Null).as_bool() ?? false)
+    }
+    if marks.is_empty() { return "" }
+    let offsets = std.json.decode<Vec<i64>>(field(plan, "offsets").encode()) ?? []
+    let states = std.json.decode<Vec<str>>(field(plan, "frame_states").encode()) ?? []
+    let frame = review_frame(doc, w, h)
+    if !review_maps_to_original(doc) || frame.w != (field(plan, "w").as_i64() ?? 0) || frame.h != (field(plan, "h").as_i64() ?? 0) ||
+        !text(plan, "partial").is_empty() || index >= offsets.len() || (states.get(index) ?? "") != "joined" { return unplaced_cover() }
+    let low: i64 = 0
+    let high: i64 = 0
+    for i in 0..offsets.len() {
+        if (states.get(i) ?? "") == "skipped" { continue }
+        low = std.num.min(low, offsets[i])
+        high = std.num.max(high, offsets[i])
+    }
+    let width = field(plan, "width").as_i64() ?? 0
+    let top = field(plan, "top").as_i64() ?? 0
+    let bottom = field(plan, "bottom").as_i64() ?? 0
+    let ignored = field(plan, "ignored").as_i64() ?? 0
+    let left = field(plan, "left_sidebar").as_i64() ?? 0
+    let right = field(plan, "right_sidebar").as_i64() ?? 0
+    let body = frame.h - top - bottom
+    let regions = [
+        (PickBox { w: width, h: top }, 0i64),
+        (PickBox { y: frame.h - bottom, w: width, h: bottom - ignored }, high - low),
+        (PickBox { y: top, w: left, h: body }, 0i64),
+        (PickBox { x: width - right, y: top, w: right, h: body }, 0i64),
+        (PickBox { x: left, y: top, w: width - left - right, h: body }, offsets[index] - low),
+    ]
+    for mark in marks {
+        if number(mark, "rotate") != 0.0 { return unplaced_cover() }
+        let box = translated_area(cover_pixels(mark), -frame.x, -frame.y)
+        let color = if mark_text(mark, "kind") == "redact" { mark_text(mark, "color") } else { "" }
+        if mark_text(mark, "kind") == "redact" && (color.len() != 7 || !hex_color(color)) { return unplaced_cover() }
+        for (area, offset) in regions {
+            let .Some(part) = overlap_area(box, area) else { continue }
+            if covers.len() >= 4096 { return refuse("refused", "Join fewer pictures with covers.") }
+            covers.push(FrameCover { frame: index, box: part, offset, color: color.clone() })
+        }
+    }
+    ""
+}

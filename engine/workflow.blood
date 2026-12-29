@@ -79,11 +79,16 @@ priv fn check_subfolder(plan: str, source: str, guard: str = "{}") -> str needs 
     shatter.native.call("name.folder", shatter.put(native, "source_guard", guard))
 }
 
-priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn save_file(request: str, meta: str, fresh: str = "") -> str needs { World } fails { std.sys.IoError } {
+    if !shatter.text(meta, "error").is_empty() { return meta.clone() }
     let id = shatter.text(meta, "id")
     let dry = shatter.flag(request, "dry")
     let guard = if shatter.capture_id(id) { capture_snapshot(id)? } else { "{}" }
     if !shatter.text(guard, "error").is_empty() { return guard }
+    if image_condition(request) is .Some(version) {
+        let conflict = image_matches(version, id, shatter.text(meta, "original"))
+        if !conflict.is_empty() { return conflict }
+    }
     let pattern = "${shatter.field(request, "pattern").as_str() ?? "Shatter-%id"}/${shatter.text(request, "subfolder")}"
     let labels = "{}"
     for (token, field) in [("%t", "title"), ("%pn", "app")] {
@@ -109,7 +114,8 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     defer { if !dry { std.sys.Fs.remove(out) ?? () } }
     let target = "\"out\":${shatter.quote(out)},\"dry\":$dry"
     let quality = (shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0
-    let result = outgoing(id, picture_encoding("{\"quality\":$quality,$target}", request))
+    let result = if !fresh.is_empty() && !dry { save_capture_file(id, fresh, out)? }
+        else { outgoing(id, picture_encoding("{\"quality\":$quality,$target}", request)) }
     if !shatter.text(result, "error").is_empty() { return result }
     if !dry {
         let actual = shatter.text(result, "format")
@@ -124,7 +130,7 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
         if !issue.is_empty() { return issue }
     }
     let reply = shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
-    shatter.copy_fields(reply, result, ["quality", "lossless", "bytes", "max_bytes", "w", "h", "png_colors", "png_filter", "png_level", "dither", "jpeg_chroma", "bmp_depth"])
+    shatter.copy_fields(reply, result, ["quality", "lossless", "bytes", "max_bytes", "w", "h", "png_colors", "png_filter", "png_level", "dither", "jpeg_chroma", "bmp_depth", "review", "warning", "incomplete", "redacted"])
 }
 
 pub fn file_action(request: str) -> str needs { World } {
@@ -401,7 +407,15 @@ priv fn workflow_update(request: str, name: str, op: str) -> str needs { World }
     }
     if !remove {
         let issue = shatter.workflow_issue(doc)
-        if !issue.is_empty() { return shatter.refuse("usage", issue) }
+        if !issue.is_empty() {
+            if op == "workflow.show" {
+                let steps = shatter.workflow_steps(doc)
+                if !steps.is_empty() && steps.len() <= 64 && steps.all({ step => step.is_object() }) {
+                    return "{\"name\":${shatter.quote(name)},\"workflow\":$doc,\"valid\":false,\"allowed\":false,\"failure\":${shatter.quote(issue)}}"
+                }
+            }
+            return shatter.refuse("usage", issue)
+        }
     }
     if allow && !shatter.flag(request, "yes") { return permission_refusal(doc) }
     let reviewed = shatter.field(request, "reviewed")
@@ -436,7 +450,7 @@ priv fn workflow_update(request: str, name: str, op: str) -> str needs { World }
     shatter.put(shatter.put(shatter.put(reply, "workflow", doc), "valid", "true"), "allowed", "${permitted(name, doc)}")
 }
 
-priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } {
+priv fn workflow_request(step: str, meta: str, url: str, preview: bool = false, pending_save: bool = false) -> str needs { World } {
     let op = shatter.text(step, "ask")
     let id = shatter.text(meta, "id")
     let obj = std.json.object()
@@ -453,12 +467,15 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
                 if url.is_empty() { return shatter.refuse("refused", "Run share before using %url.") }
                 obj.push(key, .Str { value: url.clone() })
             } else if value == "%path" {
+                if preview { return "" }
                 let file = workflow_file(meta)
                 if !shatter.text(file, "error").is_empty() { return file }
                 obj.push(key, shatter.field(file, "path"))
             } else if value == "%saved" {
+                if preview && pending_save { return "" }
                 if shatter.text(meta, "saved").is_empty() { return shatter.refuse("refused", "Save the capture before using %saved.") }
                 if has_edit("${home()}/captures/$id") {
+                    if preview { return "" }
                     let file = workflow_file(meta)
                     if !shatter.text(file, "error").is_empty() { return file }
                     obj.push(key, shatter.field(file, "path"))
@@ -483,6 +500,7 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
         obj.push("id", .Str { value: id.clone() })
     }
     let request = std.json.encode(obj.finish())
+    if preview { return shatter.put(request, "dry", "true") }
     match op {
         "video.info" | "video.gif" | "video.webp" | "video.apng" => movie_input(request, -1),
         _ => request,
@@ -601,11 +619,22 @@ priv fn workflow_edit_source(reply: str) -> str needs { World } {
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
+priv fn workflow_edits(op: str, step: str) -> bool {
+    if op == "edit" {
+        let action = shatter.text(step, "action")
+        return !action.is_empty() && action != "show"
+    }
+    if op == "edit.show" || op == "edit.kinds" || op == "edit.flush" { return false }
+    op.starts_with("edit.") || op == "effect.add" || op == "video.edit"
+}
+
 priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecution = WorkflowExecution {}) -> str needs { World } {
     let run = execution.run
     let front = execution.front
     let steps = shatter.workflow_steps(doc)
     if run.is_empty() {
+        let issue = workflow_plan(steps, initial)
+        if !issue.is_empty() { return issue }
         for item in steps {
             let step = item.encode()
             if shatter.flag(step, "wait") || shatter.text(step, "ask") == "program" {
@@ -661,7 +690,7 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
         workflow_step_sources(item, mut sources)
         let request = if op == "program" || interrupted || paused == "timeout" { "" } else { workflow_request(item, meta, url) }
         workflow_step_sources(request, mut sources)
-        let edits = op == "edit" || op.starts_with("edit.") && op != "edit.flush" || op == "effect.add" || op == "video.edit"
+        let edits = workflow_edits(op, item)
         let edit_id = if edits { shatter.text(request, "id") } else { "" }
         if edit_id == "latest" { edit_id = shatter.text(capture(edit_id), "id") }
         let guard = workflow_gate(sources, edit_id)
@@ -781,13 +810,21 @@ priv fn workflow_do(request: str, front: bool, client: i32) -> str needs { World
     let name = shatter.text(request, "name")
     if !shatter.workflow_name(name) { return shatter.refuse("usage", "Use a workflow name without path separators, up to 80 bytes.") }
     if op == "workflow.run" {
-        let doc = ready_workflow(name)?
+        let path = shatter.text(request, "path")
+        let doc = if path.is_empty() && shatter.text(request, "id").is_empty() { runnable_workflow(name)? } else { ready_workflow(name)? }
         if !shatter.text(doc, "error").is_empty() { return doc }
+        if shatter.flag(request, "dry") || !path.is_empty() {
+            let preview = workflow_source(shatter.put(request, "dry", "true"), doc, client)
+            if !shatter.text(preview, "error").is_empty() { return preview }
+            let steps = shatter.workflow_steps(doc)
+            let issue = workflow_plan(steps, preview)
+            if !issue.is_empty() { return issue }
+            if shatter.flag(request, "dry") {
+                return "{\"workflow_name\":${shatter.quote(name)},\"steps\":${steps.len()},\"dry\":true,\"changed\":false}"
+            }
+        }
         let initial = workflow_source(request, doc, client)
         if !shatter.text(initial, "error").is_empty() { return initial }
-        if shatter.flag(request, "dry") {
-            return "{\"workflow_name\":${shatter.quote(name)},\"steps\":${shatter.workflow_steps(doc).len()},\"dry\":true,\"changed\":false}"
-        }
         return after_ingest(name, doc, initial, WorkflowExecution { front, client })
     }
     match op {
@@ -827,6 +864,128 @@ priv fn ready_workflow(name: str) -> str needs { World } fails { std.sys.IoError
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     if !permitted(name, doc) { return permission_refusal(doc) }
     doc
+}
+
+priv fn runnable_workflow(name: str) -> str needs { World } fails { std.sys.IoError } {
+    let doc = ready_workflow(name)?
+    if !shatter.text(doc, "error").is_empty() { return doc }
+    let issue = workflow_plan(shatter.workflow_steps(doc), "")
+    if issue.is_empty() { doc } else { issue }
+}
+
+priv fn workflow_problem(initial: str, step: u64, issue: str) -> str {
+    let failure = shatter.refuse(shatter.text(issue, "code"), "Step $step. ${shatter.text(issue, "error")}")
+    let changed = shatter.flag(initial, "changed")
+    let result = shatter.put(shatter.put(failure, "step", "$step"), "changed", "$changed")
+    if changed { shatter.put_text(result, "id", shatter.text(initial, "id")) } else { result }
+}
+
+priv fn workflow_output(op: str) -> bool {
+    match op {
+        "export" | "render" | "record.export" | "effects.apply" | "effects.preview" | "effects.sheet" | "effects.preset.pack" |
+        "image.convert" | "image.thumb" | "file.archive" | "text.read" | "codes.make" | "stitch" | "index" |
+        "video.render" | "video.trim" | "video.frame" | "video.sheet" | "video.gif" | "video.webp" | "video.apng" | "video.convert" => true,
+        _ => false,
+    }
+}
+
+priv fn workflow_output_key(path: str) -> str needs { std.sys.Fs } {
+    let dir = std.path.parent(path) ?? ""
+    while !dir.is_empty() && dir != "/" {
+        let parent = std.path.parent(dir) ?? "/"
+        let name = std.path.file_name(dir) ?? ""
+        let other = if name == std.text.lower(name) { std.text.upper(name) } else { std.text.lower(name) }
+        if name != other && (try std.sys.Fs.lstat(dir)) is .Ok(info) {
+            let .Ok(alias) = try std.sys.Fs.lstat(std.path.join(parent, other)) else { break }
+            if watch_key(info) == watch_key(alias) { return std.text.lower(path) }
+            break
+        }
+        dir = parent
+    }
+    path.clone()
+}
+
+priv fn reserve_output(mut outputs: Set<str>, out: str) -> str needs { std.sys.Fs } {
+    if !out.starts_with("/") || shatter.guarded_path(out) { return "" }
+    let target = try { std.sys.Fs.resolve(out)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+    if shatter.guarded_path(target) { return "" }
+    if !outputs.insert(workflow_output_key(target)) || (try std.sys.Fs.lstat(out)).is_ok() {
+        return shatter.refuse("conflict", "Choose a new output path before running this workflow.")
+    }
+    ""
+}
+
+priv fn workflow_plan(steps: Vec<std.json.Value>, initial: str) -> str needs { World } {
+    let meta = initial.clone()
+    let id = shatter.text(initial, "id")
+    let known = !id.is_empty()
+    let existing = known && !shatter.flag(initial, "dry")
+    let edited = false
+    let pending_save = false
+    let saved_path = ""
+    let outputs: Set<str> = Set.new()
+    for i in 0..steps.len() {
+        let step = steps[i]
+        let op = (step.get("ask") ?? .Null).as_str() ?? ""
+        let item = step.encode()
+        if (step.get("when") ?? .Null).len() > 0 && (!known || !shatter.workflow_match(item, meta, "")) { continue }
+        if op == "program" || op == "share" || op == "history.edit" || op == "history.rename" { known = false }
+        if workflow_edits(op, item) { edited = true }
+        if shatter.flag(item, "wait") {
+            if op == "history.tag" { known = false }
+            if op == "save" { pending_save = true; saved_path = "" }
+            continue
+        }
+        if workflow_output(op) {
+            let out = shatter.text(item, "out")
+            if out == "%path" { return workflow_problem(initial, i+1, shatter.refuse("conflict", "Choose a new output path instead of %path.")) }
+            let problem = reserve_output(mut outputs, if known && out == "%saved" { saved_path } else { out })
+            if !problem.is_empty() { return workflow_problem(initial, i+1, problem) }
+        }
+        if !known { continue }
+        let request = workflow_request(item, meta, "", true, pending_save)
+        if !shatter.text(request, "error").is_empty() { return workflow_problem(initial, i+1, request) }
+        if op == "history.tag" {
+            if request.is_empty() { known = false; continue }
+            let target = shatter.text(request, "id")
+            if target == id || target == "latest" && (!existing || shatter.text(capture("latest"), "id") == id) {
+                let tags = std.json.decode<Vec<str>>(shatter.field(meta, "tags").encode()) ?? []
+                if change_tag(mut tags, shatter.text(request, "tag").trim(), shatter.flag(request, "remove")) {
+                    meta = shatter.put(meta, "tags", std.json.encode(tags))
+                }
+            }
+            continue
+        }
+        if op == "save" {
+            pending_save = true
+            saved_path = ""
+            if request.is_empty() || shatter.text(request, "id") != id || !shatter.field(request, "jpeg_above_bytes").is_null() { continue }
+            let pattern = shatter.field(request, "pattern").as_str() ?? "Shatter-%id"
+            let tokens = "$pattern/${shatter.text(request, "subfolder")}".replace("%%", "").replace("%id", "")
+            if tokens.contains("%") { continue }
+            let plan = if existing && !edited { answer(request) } else {
+                try { save_plan(request, meta)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+            }
+            if !shatter.text(plan, "error").is_empty() { return workflow_problem(initial, i+1, plan) }
+            saved_path = shatter.text(plan, "path")
+            let problem = reserve_output(mut outputs, saved_path)
+            if !problem.is_empty() { return workflow_problem(initial, i+1, problem) }
+            continue
+        }
+        if !existing || edited || request.is_empty() { continue }
+        let preview = match op {
+            "export" | "render" | "image.convert" | "image.thumb" => true,
+            "copy.path" | "copy.folder" | "reveal" | "open" => !pending_save,
+            "image.info" | "text.read" | "codes.read" => shatter.text(item, "path") == "%saved",
+            _ => false,
+        }
+        if !preview { continue }
+        let path = shatter.text(request, "path")
+        if path.starts_with("/") && !shatter.guarded_path(path) && outputs.contains(workflow_output_key(std.sys.Fs.resolve(path) ?? path)) { continue }
+        let reply = if op == "text.read" || op == "codes.read" { picture_request(request) } else { answer(request) }
+        if !shatter.text(reply, "error").is_empty() { return workflow_problem(initial, i+1, reply) }
+    }
+    ""
 }
 
 @derive(std.Json)

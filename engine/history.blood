@@ -35,13 +35,12 @@ priv fn records(folder: str, request: str) -> str needs { World } fails { std.sy
     let query = shatter.text(request, "query").trim()
     let limit = shatter.field(request, "limit").as_u64() ?? (setting_value("history_limit").as_u64() ?? 100)
     if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a limit from 1 to 1000.") }
-    if !query.is_empty() {
-        if !before.is_empty() { return shatter.refuse("usage", "The cursor is for history list.") }
-        if trash { return shatter.refuse("usage", "Restore a capture before searching its contents.") }
-        return search_records(folder, query, limit)
-    }
     if !before.is_empty() && (!shatter.capture_id(before) || trash) {
-        return shatter.refuse("usage", "Use a capture ID as the history list cursor.")
+        return shatter.refuse("usage", "Use a capture ID to continue a list or search.")
+    }
+    if !query.is_empty() {
+        if trash { return shatter.refuse("usage", "Restore a capture before searching its contents.") }
+        return search_records(folder, query, limit, .Search(before))
     }
     if !trash { return search_records(folder, "", limit, .List(before)) }
     history_page(Catalog { order: capture_ids(folder)? }, folder, limit, "")
@@ -102,6 +101,12 @@ priv fn move_capture(folder: str, target: str, id: str, dry: bool) -> str needs 
     "{\"id\":\"$id\",\"changed\":${!dry},\"dry\":$dry}"
 }
 
+priv fn change_tag(mut tags: Vec<str>, tag: str, remove: bool) -> bool {
+    if tags.contains(tag) != remove { return false }
+    if remove { tags.retain({ t => t != tag }) } else { tags.push(tag.clone()) }
+    true
+}
+
 priv fn tag_capture(folder: str, id: str, request: str) -> str needs { World } fails { std.sys.IoError } {
     let meta = capture_record(folder, id)?
     if !shatter.text(meta, "error").is_empty() { return meta }
@@ -111,13 +116,12 @@ priv fn tag_capture(folder: str, id: str, request: str) -> str needs { World } f
     let tags = item.tags.clone()
     let remove = shatter.flag(request, "remove")
     let dry = shatter.flag(request, "dry")
-    let changed = tags.contains(tag) == remove
-    if changed && !dry {
-        if remove { tags.retain({ t => t != tag }) } else { tags.push(tag) }
+    let changed = !dry && change_tag(mut tags, tag, remove)
+    if changed {
         std.sys.Fs.write_atomic("$folder/$id/meta.json", shatter.put(meta, "tags", std.json.encode(tags)))?
         size_change(["captures/$id"])
     }
-    "{\"id\":\"$id\",\"tags\":${std.json.encode(tags)},\"changed\":${changed && !dry},\"dry\":$dry}"
+    "{\"id\":\"$id\",\"tags\":${std.json.encode(tags)},\"changed\":$changed,\"dry\":$dry}"
 }
 
 priv fn increment_history(mut counts: Map<str, u64>, name: str) {
@@ -216,7 +220,9 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
     match name {
         "history.show" => {
             let record = capture_record(folder, id)?
-            if shatter.flag(request, "original") { record } else { visible_record(folder, record) }
+            let version = image_version("$folder/$id", shatter.text(record, "original"))
+            let shown = if shatter.flag(request, "original") { record.clone() } else { visible_record(folder, record) }
+            shatter.put_text(shown, "image_version", version)
         }
         "history.edit" => change_details(folder, id, request)?,
         "history.tag" => tag_capture(folder, id, request)?,

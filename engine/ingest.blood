@@ -151,13 +151,9 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
     Search.schedule(capture.id)
     if !selection_edit.is_empty() {
         let receipt = visible_record("${home()}/captures", meta)
-        return shatter.copy_fields(shatter.put(receipt, "changed", "true"), initial, ["render", "edit", "weak_filters", "warning"])
+        return shatter.copy_fields(shatter.put(receipt, "changed", "true"), initial, ["render", "edit", "revision", "weak_filters", "warning"])
     }
     shatter.put(meta, "changed", "true")
-}
-
-priv fn ingest_selection(path: str, request: str, document: str) -> str needs { World } {
-    try { store_capture(path, request, "", false, document)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn discard_take(path: str, request: str) -> str needs { World } {
@@ -168,15 +164,20 @@ pub fn ingest(path: str, request: str, sources: Vec<SourceRevision> = []) -> str
     ingest_target(path, request, "", sources)
 }
 
-priv fn ingest_target(path: str, request: str, target: str, sources: Vec<SourceRevision> = []) -> str needs { World } {
+priv fn ingest_target(path: str, request: str, target: str, sources: Vec<SourceRevision> = [], document: str = "") -> str needs { World } {
     let name = shatter.text(request, "workflow")
     try {
         let doc = ""
         if !name.is_empty() {
             doc = ready_workflow(name)?
             if !shatter.text(doc, "error").is_empty() { return doc }
+            let preview = store_capture(path, shatter.put(request, "dry", "true"), target, false, document, sources)?
+            if !shatter.text(preview, "error").is_empty() { return preview }
+            let issue = workflow_plan(shatter.workflow_steps(doc), preview)
+            if !issue.is_empty() { return issue }
+            if shatter.flag(request, "dry") { return preview }
         }
-        let result = store_capture(path, request, target, false, "", sources)?
+        let result = store_capture(path, request, target, false, document, sources)?
         if name.is_empty() || shatter.flag(request, "dry") || !shatter.text(result, "error").is_empty() { return result }
         after_ingest(name, doc, result)
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }

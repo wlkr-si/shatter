@@ -138,8 +138,10 @@ priv fn stale_look(reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
 
 priv fn checked_look(revision: SourceRevision, input: str, reply: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if shatter.text(input, "kind").is_empty() && shatter.text(input, "id") != revision.id { return stale_look(reply) }
-    if !revision.id.is_empty() {
-        let issue = finish_read([revision.clone()])
+    let sources = std.json.decode<Vec<SourceRevision>>(shatter.field(input, "previous").encode()) ?? []
+    if !revision.id.is_empty() { sources.push(revision.clone()) }
+    if !sources.is_empty() {
+        let issue = finish_read(sources)
         if !issue.is_empty() {
             discard_preview(reply)
             return issue
@@ -785,7 +787,7 @@ pub fn since_picture(request: str) -> str needs { World } {
     let fresh = from.clone()
     if shatter.field(meta, "target").is_object() {
         if file { input = shatter.put_text(input, "from", from) }
-        let frame = take_picture(input, temp)
+        let frame = take_picture(input, temp, !shatter.field(input, "crop").is_object())
         if !shatter.text(frame, "error").is_empty() { return frame }
         let layout = shatter.field(input, "display_layout")
         if !layout.is_null() && layout.encode() != shatter.field(frame, "display_layout").encode() { return display_moved() }

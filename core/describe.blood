@@ -18,7 +18,7 @@ pub fn commands() -> Vec<Command> {
         entry("watch remove DIR", "watch.remove", "Stop watching this folder", true),
         entry("workflow list", "workflow.list", "List named workflows and shortcuts", false),
         entry("workflow show NAME", "workflow.show", "Read steps and which ones need approval", false),
-        entry("workflow check NAME [JSON|FILE|-]", "workflow.check", "Validate steps and shortcut without running", false),
+        entry("workflow check NAME [JSON|FILE|-]", "workflow.check", "Validate steps and shortcut without running. List supported actions with describe workflow steps.", false),
         entry("workflow set NAME JSON|FILE|-", "workflow.set", "Save requests as workflow steps", true),
         entry("workflow run NAME [ID|FILE] | -workflow NAME | FILE -task NAME", "workflow.run", "Use a capture, file or configured capture source", true),
         entry("workflow runs [RUN]", "workflow.runs", "List recent runs or read one run and its result", false),
@@ -35,7 +35,7 @@ pub fn commands() -> Vec<Command> {
         entry("reveal ID|FILE --front", "reveal", "Select a saved file in Finder", true),
         entry("print ID|FILE --yes", "print", "Send a saved file to the default printer", true),
         entry("name preview PATTERN [--id ID] [--app NAME] [--title TITLE] [--format FORMAT] [--folder DIR] [--time-zone ZONE] [--subfolder PATTERN]", "name.preview", "Preview the save path with an optional IANA time zone and relative subfolder", false),
-        entry("save ID [--pattern PATTERN] [--folder DIR] [--time-zone ZONE] [--subfolder PATTERN] [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png] [--png-colors N] [--dither] [--png-level 0-9] [--png-filter FILTER] [--jpeg-chroma CHROMA] [--bmp-depth BITS] [--jpeg-above-kb N]", "save", "Save a flattened capture under a new name", true),
+        entry("save ID [--if-unchanged TOKEN] [--pattern PATTERN] [--folder DIR] [--time-zone ZONE] [--subfolder PATTERN] [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png] [--png-colors N] [--dither] [--png-level 0-9] [--png-filter FILTER] [--jpeg-chroma CHROMA] [--bmp-depth BITS] [--jpeg-above-kb N]", "save", "Save a flattened capture under a new name. Pass image_version from history to refuse changes", true),
         entry("import FILE [--name NAME] [--tag TAG] [--workflow NAME]", "import", "Keep an original and thumbnail in the library", true),
         entry("stickers list", "stickers.list", "List reusable pictures in the sticker folder", false),
         entry("stickers add NAME PATH|ID", "stickers.add", "Keep a picture as a sticker up to 512 pixels per side", true),
@@ -79,18 +79,21 @@ pub fn commands() -> Vec<Command> {
         entry("edit ID redo", "edit.redo", "Repeat an undone change", true),
         entry("edit ID flush", "edit.flush", "Finish updating the saved picture and report an earlier copy", true),
         entry("edit ID reset", "edit.reset", "Return to the untouched original", true),
-        entry("render ID [--edit JSON|FILE [--original]] [--out PATH] [--format png|bgra]", "render", "Render current pixels. Replacing a saved edit in a preview requires --original", true),
-        entry("export ID --out PATH [--edit JSON] [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png] [--png-colors N] [--dither] [--png-level 0-9] [--png-filter FILTER] [--jpeg-chroma CHROMA] [--bmp-depth BITS]", "export", "Write a flattened picture or clip without original metadata", true),
+        entry("edit ID finish-review [--if-revision N]", "edit.finish-review", "Dismiss the remaining private word checks without changing the picture", true),
+        entry("render ID [--edit JSON|FILE [--original]] [--out PATH] [--format png|bgra] [--if-revision N]", "render", "Render current pixels. Replacing a saved edit in a preview requires --original", true),
+        entry("export ID --out PATH [--if-revision N] [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png] [--png-colors N] [--dither] [--png-level 0-9] [--png-filter FILTER] [--jpeg-chroma CHROMA] [--bmp-depth BITS]", "export", "Write a flattened picture or clip without original metadata. Use the revision from edit to refuse changes", true),
         entry("history list [--limit N] [--before ID]", "history.list", "List captures newest first. Pass next_before to continue", false),
-        entry("history search QUERY [--limit N]", "history.search", "Search names, apps, titles, tags, IDs, sources and indexed words and codes. New edits need time to index. Check status.indexing or read the capture with text ID --plain. Use * or ? in name:, title: and app:. Filter by kind:, tag:, today, yesterday, last week or YYYY-MM-DD", false),
+        entry("history search QUERY [--limit N] [--before ID]", "history.search", "Search names, apps, titles, tags, IDs, sources and indexed words and codes. Pass next_before with the same query to continue in relevance order. New edits need time to index. Check status.indexing or read the capture with text ID --plain. Use * or ? in name:, title: and app:. Filter by kind:, tag:, today, yesterday, last week or YYYY-MM-DD", false),
         entry("history stats [QUERY] [--out FILE.png]", "history.stats", "Count visible history by kind, source, app and tag, excluding trash. Optionally save a PNG with the top eight in each group", true),
-        entry("history show ID [--original]", "history.show", "Read the capture record. Request --original for private source metadata", false),
+        entry("history show ID [--original]", "history.show", "Read the capture record with image_version for --if-unchanged. Request --original for private source metadata", false),
         entry("history complete PREFIX", "history.complete", "Suggest visible tags, apps and names as search filters", false),
         entry("history folder DIR", "history.folder", "Import visible pictures in one local folder. Skip unchanged files previously imported from this folder, even individually. Use --dry-run for the count and file names in eligible. Failed positions start at one.", true),
         entry("history progress", "history.progress", "Read the active folder import count and total", false),
         entry("history edit ID [--title TEXT] [--source TEXT] [--notes TEXT]", "history.edit", "Change library metadata. Original titles stay private after an edit", true),
         entry("history rename ID FILENAME", "history.rename", "Rename an unchanged saved picture in place, keeping its extension", true),
         entry("history links ID... [--pasteboard NAME]", "history.links", "Copy confirmed web links for current capture revisions in selection order, one per line", true),
+        entry("history join ID ID... [--mode vertical|horizontal|stitch] [--if-unchanged TOKEN,...]", "history.join", "Join the current pictures in order as one new capture. Stack by default, place side by side or match overlapping scroll frames. Pass one image_version per capture to refuse changes. Dry run returns the size.", true),
+        entry("history cutout ID [--if-unchanged TOKEN]", "history.cutout", "Keep the foreground of the current picture as a new transparent PNG in the Library. Pass image_version to refuse changes. Dry run returns the size and subject count.", true),
         entry("history tag ID TAG [--remove]", "history.tag", "Add or remove a tag", true),
         entry("history remove ID", "history.remove", "Move a capture to the trash", true),
         entry("trash [--limit N]", "trash", "List recoverable captures", false),
@@ -111,13 +114,13 @@ pub fn commands() -> Vec<Command> {
         entry("since ID [--from FILE] [--check] [--explain] [--area NAME X Y W H] [--skip X Y W H] [--tolerance 0-255] [--view changes|mask|overlay|reveal|side] [--divider 0-100] [--out PNG] [--max PIXELS]", "since", "Repeat a capture, applying saved edits to both pictures. Use --from for files. Use --check and named areas as in compare.", true),
         entry("wait SOURCE (--until WORDS | --gone WORDS | --change | --still SECONDS) [--timeout SECONDS] [--max PIXELS] [--text-only] [--languages LIST] [--area NAME X Y W H] [--skip X Y W H]", "wait", "Use a look source. Read words only when the frame changes. For change or still, watch up to 32 named areas together and ignore skip boxes. Change reports pixel counts by area. Default timeout 10 seconds, maximum 300.", false),
         entry("look window [ID|--app APP|--title TEXT] | region X Y W H [--from FILE] | screen [--display ID|--all] | FILE | ID [--find WORDS] [--max PIXELS] [--text-only] [--languages LIST]", "look", "Read estimated text, codes and private fields with a small preview, or find boxes. Positions use original pixels. MCP window IDs use a numeric window field.", false),
-        entry("capture screen [--display ID|--all] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture the main display, one display or the full desktop", true),
-        entry("capture window [ID|--id ID|--app APP|--title TEXT] [--shadow] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture the first matching window even when covered. Use --app Shatter for its own window.", true),
-        entry("capture region X Y W H [--from FILE] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture global points across displays or pixels in a file", true),
+        entry("capture screen [--display ID|--all] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--pasteboard NAME] [--save|--no-save] [--out FILE]", "capture", "Capture the main display, one display or the full desktop", true),
+        entry("capture window [ID|--id ID|--app APP|--title TEXT] [--shadow] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--pasteboard NAME] [--save|--no-save] [--out FILE]", "capture", "Capture the first matching window even when covered. Use --app Shatter for its own window.", true),
+        entry("capture region X Y W H [--from FILE] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--pasteboard NAME] [--save|--no-save] [--out FILE]", "capture", "Capture global points across displays or pixels in a file", true),
         entry("capture KIND [OPTIONS] --every SECONDS --limit COUNT [--skip-unchanged]", "capture", "Repeat in the resident and count attempts, including skipped pictures", true),
         entry("capture status", "capture.status", "Read the timed capture state, counts and latest ID", false),
         entry("capture stop", "capture.stop", "Stop timed capture after any current frame", true),
-        entry("capture last [--from FILE] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Repeat the last area", true),
+        entry("capture last [--from FILE] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--pasteboard NAME] [--save|--no-save] [--out FILE]", "capture", "Repeat the last area with its outline, gaps and covers. Use --from for a file. Press L in the overlay to restore separate pictures", true),
         entry("displays", "displays", "List display IDs, point bounds, pixel sizes and scale", false),
         entry("windows", "windows", "List windows front to back, with offscreen windows last", false),
         entry("screen permission", "screen.permission", "Check screen recording access without a prompt", false),
@@ -152,25 +155,25 @@ pub fn commands() -> Vec<Command> {
         entry("icon FILE --out FILE.icns|FILE.ico [--sizes PX,PX,...] [--depth 8]", "image.icon", "Fit a picture into square icon frames. ICO accepts up to 16 distinct sizes from 1 to 256 pixels", true),
         entry("cutout FILE --out PNG", "image.cutout", "Keep the foreground subjects found by Vision on transparency", true),
         entry("combine FILE|ID FILE|ID... --out PNG [--direction horizontal|vertical] [--gap PX] [--wrap COUNT] [--align left|center|right|top|bottom] [--fill HEX]", "image.combine", "Join in columns (left, center, right) or horizontal rows (top, center, bottom). Wrap 0 keeps one strip. Omit fill for transparency.", true),
-        entry("compare LEFT RIGHT [--check] [--explain] [--area NAME X Y W H] [--tolerance 0-255] [--skip X Y W H] [--view changes|mask|overlay|reveal|side] [--divider 0-100] [--out PNG] [--max PIXELS]", "image.compare", "Compare files or IDs by pixels, areas and words. Mask shows changes in white. Reveal takes a divider percentage, default 50. Repeat --skip to ignore boxes. Name up to 32 areas to count changed pixels in each. Check returns pass and totals without OCR or preview. Explain adds aligned changes with a box on each picture. Pass still uses the original pixels. Use --out with --explain for a numbered pair instead of --view.", true),
+        entry("compare LEFT RIGHT [--if-unchanged TOKEN,TOKEN] [--check] [--explain] [--area NAME X Y W H] [--tolerance 0-255] [--skip X Y W H] [--view changes|mask|overlay|reveal|side] [--divider 0-100] [--out PNG] [--max PIXELS]", "image.compare", "Compare files or IDs by pixels, areas and words. Mask shows changes in white. Reveal takes a divider percentage, default 50. Repeat --skip to ignore boxes. Name up to 32 areas to count changed pixels in each. Check returns pass and totals without OCR or preview. Explain adds aligned changes with a box on each picture. Pass still uses the original pixels. Use --out with --explain for a numbered pair instead of --view.", true),
         entry("sprite make SOURCE_DIR --folder NEW_DIR [--columns N]", "sprite.make", "Pack a folder of picture frames into sheet.png and map.json", true),
         entry("sprite split SHEET MAP --folder NEW_DIR", "sprite.split", "Use a sprite map to recover PNG frames", true),
         entry("archive PATH [PATH ...] --out NEW.zip|NEW.7z", "file.archive", "Pack files or folders without following links. Use sources or a capture id in a workflow", true),
         entry("split FILE|ID --folder NEW_DIR [--columns N] [--rows N]", "image.split", "Split into PNG tiles, two by two by default", true),
-        entry("resize FILE|ID... --folder NEW_DIR [--pattern NAME] [--max PX | --width W --height H [--mode fit|fill|stretch] [--fill HEX]] [--format png|jpeg|webp] [--quality 0-100]", "image.resize", "Shrink to a maximum side or fit, center-crop or stretch to exact dimensions. JPEG defaults to white.", true),
+        entry("resize FILE|ID... --folder NEW_DIR [--pattern NAME] [--max PX | --width W --height H [--mode fit|fill|stretch] [--fill HEX]] [--format png|jpeg|webp] [--quality 0-100] [--if-unchanged TOKEN,...]", "image.resize", "Shrink, fit, center-crop or stretch. Dry run returns destinations and dimensions, and suggests a new folder if omitted. Use one image_version per capture in order. JPEG defaults to white.", true),
         entry("view FILE [--next|--previous] [--out PNG]", "image.view", "Browse pictures in filename order and optionally write a fitted PNG preview", true),
         entry("image formats", "image.formats", "List the picture formats this Mac can write", false),
         entry("image info PATH|ID", "image.info", "Read the oriented size, format and color profile", false),
         entry("image convert PATH|ID --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png] [--png-colors N] [--dither] [--png-level 0-9] [--png-filter FILTER] [--jpeg-chroma CHROMA] [--bmp-depth BITS]", "image.convert", "Write fresh pixels without source metadata. Read the actual format and size in the reply.", true),
         entry("image thumb PATH|ID --out FILE [--max PIXELS] [--quality 0-100] [--max-kb N]", "image.thumb", "Make a thumbnail without enlarging the picture", true),
         entry("clipboard read [--out FILE] [--pasteboard NAME]", "clipboard.read", "Read text or picture information or save a clipboard picture", true),
-        entry("clipboard write PATH|ID...|--text TEXT [--pasteboard NAME] [--sound]", "clipboard.write", "Copy text or up to 128 pictures, GIFs and videos in order", true),
-        entry("clipboard drag PATH|ID... [--pasteboard NAME]", "clipboard.drag", "Prepare temporary files for a drop or put their URLs on a named pasteboard", true),
+        entry("clipboard write PATH|ID...|--text TEXT [--if-unchanged TOKEN,...] [--pasteboard NAME] [--sound]", "clipboard.write", "Copy text or up to 128 pictures, GIFs and videos in order. For Library IDs pass one image_version per capture to refuse changes", true),
+        entry("clipboard drag PATH|ID... [--if-unchanged TOKEN,...] [--pasteboard NAME]", "clipboard.drag", "Prepare temporary files for a drop or put their URLs on a named pasteboard", true),
         entry("keys list", "keys.list", "List shortcuts and how many are registered", false),
         entry("keys set JSON", "keys.set", "Replace the whole table of shortcuts together", true),
         entry("keys press NAME [FILE] [--front]", "keys.press", "Run a shortcut, optionally over a file. Area and text use the saved release setting.", true),
         entry("tray state", "tray.state", "Read the menu and its shortcuts", false),
-        entry("tray shot FILE [--menu screen|tools]", "tray.shot", "Picture the menu offscreen", true),
+        entry("tray shot FILE [--menu screen|tools|icon]", "tray.shot", "Picture the menu, a submenu or its menu bar icon offscreen", true),
         entry("tray press NAME [FILE] [--front]", "tray.press", "Run a menu action. Area and text use the saved release setting, including over a file.", true),
         entry("overlay film FILE|ID --out PNG|MP4 [--area X Y W H] [--moment capture|freeze|drag|release|pin|record] [--theme light|dark] [--fps 60|120] [--reduce-motion]", "overlay.film", "Draw every frame of a capture, pin or recording control offscreen. Use theme with the recording moment.", true),
         entry("toast film FILE|ID --out PNG|MP4 [--moment settle|hover|press|drag|edit|close|ignore] [--fps 60|120] [--reduce-motion]", "toast.film", "Draw the preview or its handoff to the editor offscreen", true),
@@ -185,12 +188,13 @@ pub fn commands() -> Vec<Command> {
         entry("overlay open [FILE] [--scale N] [--windows JSON] [--displays JSON] [--after-select capture|adjust|setting] [--front]", "overlay.open", "Freeze the displays or open an image offscreen with optional simulated displays [{x,y,w,h}] in points", true),
         entry("overlay [act] move|down|up X Y [--shift|--control|--option] [--command] [--button NAME] [--pasteboard NAME]", "overlay.act", "Point, snap, move or resize. On up, use --pasteboard for a toolbar copy.", true),
         entry("overlay drag X Y X2 Y2 [--shift|--control|--option] [--command] [--button NAME]", "overlay.act", "Shift draws a square, Control locks the aspect, Option snaps to a saved size and Command switches the release action.", true),
+        entry("overlay trace '[[X,Y],[X,Y],…]' [--shift|--control|--option] [--command]", "overlay.act", "Draw a continuous path through the Mac view on a background file overlay. The first point presses, the last releases. Use 2 to 4096 whole points.", true),
         entry("overlay tool select|arrow|box|ellipse|line|pen|step|cursor|text|callout|emoji|highlight|blur|pixelate|cover|erase|spotlight|magnify|clone", "overlay.act", "Choose what to draw on the selected area. Click for a step or cursor. Drag for lines, ellipses and blur. Use down, move and up for pen. Drag from source to destination for magnify or clone.", true),
         entry("overlay click X Y [--command] [--button left|right|middle|back|forward] [--pasteboard NAME]", "overlay.act", "Click a toolbar button at its bounds from overlay state. Right removes a mark, middle or Tab switches tools. Set overlay_buttons to remap.", true),
         entry("overlay stamp FILE|ID X Y W H", "overlay.act", "Place a copy of the visible picture inside the selected area in overlay points", true),
         entry("overlay type TEXT [--replace]", "overlay.act", "Append to or replace the active text, callout or emoji. For a callout, drag from the label to the tip before adding text.", true),
         entry("overlay undo", "overlay.act", "Remove the last overlay mark", true),
-        entry("overlay press copy|save|pin|share|edit [--pasteboard NAME]", "overlay.act", "Keep an editable capture and perform one action", true),
+        entry("overlay press return|copy|save|pin|share|edit [--pasteboard NAME]", "overlay.act", "Take the picture with Return, or keep an editable capture and perform one action", true),
         entry("overlay press geometry [--pasteboard NAME]", "overlay.act", "Copy X Y W H in points without closing. Command-C during selection or Shift-Command-C after selection", true),
         entry("overlay key KEY [--shift] [--control|--option]", "overlay.act", "Arrows move the area, Control adjusts the lower right, Option the upper left, Shift steps ten. Delete cancels a drag. Also square, aspect, last, space, space-up, tab during an opted-in drag, escape or return", true),
         entry("overlay key space|1..9|tilde", "overlay.act", "Capture all displays, a numbered display or the pointer display. Space moves a selection during a drag.", true),
@@ -216,7 +220,7 @@ pub fn commands() -> Vec<Command> {
         entry("overlay shot FILE", "overlay.shot", "Picture the overlay without capturing the screen", true),
         entry("overlay close", "overlay.close", "Cancel the selection", true),
         entry("settings list", "settings.list", "Read every setting and its meaning", false),
-        entry("settings get KEY", "settings.get", "Read one setting. editor_shortcuts lists default keys under initial and overrides under value. editor_groups lists tools by button", false),
+        entry("settings get KEY", "settings.get", "Read one setting. overlay_shortcuts lists built-in keys under builtins and extra keys under value. editor_shortcuts lists default keys under initial and overrides under value. editor_groups lists tools by button", false),
         entry("settings set KEY VALUE", "settings.set", "Change one setting. For example, settings set record_format gif", true),
         entry("settings apply JSON", "settings.apply", "Validate and apply values together", true),
         entry("uploader presets", "uploader.presets", "List documented upload settings and verification status", false),
@@ -300,7 +304,7 @@ pub fn commands() -> Vec<Command> {
         entry("codes read PATH|ID", "codes.read", "Read barcodes with their pixel boxes", false),
         entry("codes make (TEXT | --clipboard [--pasteboard NAME]) --out PNG [--kind qr|code128|aztec|pdf417] [--scale 1-16 | --size 64-2048]", "codes.make", "Make a barcode as a new PNG. Size sets an exact QR canvas with whole pixels per module.", true),
         entry("text view PATH|ID [--shape auto|text|code|table]", "text.view", "Read lines and codes with positions. With --shape, copy.text holds the proposed copy, copy.shape the chosen layout and copy.suggested the automatic choice. copy.lines gives the original line number and any doubtful word numbers. copy.unread lists ink rectangles to check. copy.limited reports a review limit and copy.extra_reads counts additional Vision requests. Count the lines array from one for copy and correction. A capture returns its ID and a reading token for those calls.", true),
-        entry("text copy ID [--shape auto|text|code|table] [--first LINE --last LINE | --lines N,N] [--reading TOKEN] [--pasteboard NAME]", "text.copy", "Copy all words, a line range or specific one-based line numbers from the current reading. Add --shape auto to use the suggested copy. Table uses tabs between cells.", true),
+        entry("text copy ID [--shape auto|text|code|table] [--first LINE --last LINE | --lines N,N | --words N,N | --codes N,N] [--reading TOKEN] [--pasteboard NAME]", "text.copy", "Copy a reading or select lines, words or decoded codes. Count from one in text view order. Use --words or --codes alone without --shape. Separate code numbers with commas to copy their exact values joined by newlines. Pass the reading token to reject stale selections. Use --shape auto for a suggested layout or table for tab-separated cells.", true),
         entry("text correct ID LINE TEXT|--restore [--reading TOKEN]", "text.correct", "Save a corrected line for this picture revision or restore the recognized words. An empty string removes the line's words.", true),
         entry("text link search|translate|code TEXT [--front --url ADDRESS]", "text.link", "Preview the full address. Confirm that address with --front to open it. MCP can preview addresses.", true),
         entry("text PATH|ID [--out FILE.txt] [--plain] [--single-line | --paragraphs | --shape auto|text|code|table] [--accurate] [--languages en-US,fr-FR] [--scale 50-200] [--on-text WORDS | --on-pattern KIND[,KIND]|private]", "text.read", "Read text and boxes, or omit word geometry with --plain. Use --shape auto for paragraphs, indented code or tab-separated cells. doubtful maps line numbers to word numbers to check, both from one. unread lists ink rectangles to check. limited reports a review limit and extra_reads counts additional Vision requests. Save visible text to a new UTF-8 file with --out. Join rows with --single-line or group prose by vertical gaps with --paragraphs. Edited IDs return visible text and redacted:true when covered. Pattern replies give counts per kind, review boxes for uncertain readings and incomplete when the reading could not finish. Private patterns add review boxes with reasons and short messages to the requested text. Incomplete reading calls for checking the whole picture. Use private for all kinds or combine email, phone, card, iban, ssn, id, address, ip, mac, key, token, password, pem, cookie and url with commas.", true),
@@ -317,13 +321,13 @@ pub fn commands() -> Vec<Command> {
         entry("shot [PNG] [--page PAGE] [--theme light|dark] [--size WxH] [--scale N] [--pasteboard NAME] [--do STEP] [--tree] [--replace]", "shot", "Picture or read a page offscreen after ordered steps, including click X Y [left|middle|right], drag X Y X2 Y2 [left|middle|right], drop TARGET PATH and key CHORD", true),
         entry("window permission --front", "window.permission", "Open Screen Recording in System Settings", true),
         entry("window shared", "window.shared", "List capture IDs with active upload receipts without opening links", false),
-        entry("window status", "window.status", "Read the window page, size and state", false),
-        entry("window show [PAGE] [--front]", "window.show", "Open library, editor, settings, workflows, uploaders or tools behind other windows", true),
+        entry("window status", "window.status", "Read the page, size and whether the window runs offscreen", false),
+        entry("window show [PAGE] [--front]", "window.show", "Open library, editor, settings, workflows, uploaders or tools. Development builds run offscreen unless you pass --front.", true),
         entry("window hide", "window.hide", "Close the window", true),
         entry("window tree", "window.tree", "Read visible text, control keys and bounds", false),
         entry("window film ID --duration SEC", "window.film", "Record Shatter’s own window into history for 1 to 30 seconds, even when covered. Silent, without a pointer, at up to 10 snapshots per second", true),
         entry("window shot PNG [--replace]", "window.shot", "Picture the live window", true),
-        entry("window press TARGET", "window.press", "Click the visible center of a control by key or label, including during animation", true),
+        entry("window press TARGET", "window.press", "Click by key or label. Disabled controls and new alerts return refused. Use window shot for a settled picture.", true),
         entry("window type TEXT", "window.type", "Insert text in a focused field", true),
         entry("window key CHORD", "window.key", "Send a shortcut inside Shatter, including pageup or pagedown", true),
         entry("window click X Y [left|middle|right]", "window.click", "Select in window points", true),
@@ -409,17 +413,20 @@ pub fn command_hint(args: Vec<str>) -> str {
 }
 
 pub fn describe_topic(topic: str) -> str {
-    let items = commands().filter { item => matches_command(item, topic) }
-    if items.is_empty() {
-        let hint = command_hint(topic.split(" "))
-        if !hint.is_empty() { return refuse("not-found", "Did you mean $hint?") }
-        return refuse("not-found", "No command or request matches. Run shatter --help or shatter describe.")
+    let items = if topic == "workflow steps" { std.json.encode(workflow_commands()) } else {
+        let matches = commands().filter { item => matches_command(item, topic) }
+        if matches.is_empty() {
+            let hint = command_hint(topic.split(" "))
+            if !hint.is_empty() { return refuse("not-found", "Did you mean $hint?") }
+            return refuse("not-found", "No command or request matches. Run shatter --help or shatter describe.")
+        }
+        std.json.encode(matches)
     }
     let codes: Map<str, u8> = Map.new()
     for code in ["failed", "usage", "not-found", "permission", "busy", "conflict", "refused", "not-running", "timeout"] {
         codes.insert(code.clone(), exit_code(code))
     }
-    let result = "{\"version\":\"$VERSION\",\"commands\":${std.json.encode(items)},\"codes\":${std.json.encode(codes)}}"
+    let result = "{\"version\":\"$VERSION\",\"commands\":$items,\"codes\":${std.json.encode(codes)}}"
     let example = match topic {
         "workflow" | "workflow set" | "workflow.set" => r#"{"ask":"workflow.set","name":"read","workflow":{"steps":[{"ask":"text.read","id":"%id","plain":true}]}}"#,
         "prepare" => r#"{"ask":"prepare","path":"/absolute/sample.png","redact":"email","arrow":"Title","step":"Review","out":"/absolute/finished.png"}"#,

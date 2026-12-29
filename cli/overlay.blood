@@ -44,7 +44,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if shatter.pick_button(button,.Null).is_empty() { return usage("Choose left, right, middle, back or forward.") }
                 flags.push(",\"button\":${shatter.quote(button)}")
             }
-            "--command" if action == "move" || action == "down" || action == "up" || action == "drag" || action == "click" => flags.push(",\"command\":true"),
+            "--command" if action == "move" || action == "down" || action == "up" || action == "drag" || action == "trace" || action == "click" => flags.push(",\"command\":true"),
             "--after-select" if action == "open" => {
                 i += 1
                 let mode = args.get(i) ?? ""
@@ -119,6 +119,10 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "sliders" | "toolbar" | "ruler" | "size" | "shape" | "area" | "combine" | "mode" | "format" | "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"$action\":${shatter.quote(values[0])},$flags}"),
         "type" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"type\",\"text\":${shatter.quote(values[0])},$flags}"),
         "undo" if values.is_empty() => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":\"undo\",$flags}"),
+        "trace" if values.len() == 1 => {
+            let points = std.json.decode<Vec<Vec<i64>>>(values[0]) ?? { return usage("Give a path of [x,y] pairs in whole points.") }
+            ask("{\"ask\":\"overlay.act\",\"action\":\"trace\",\"points\":${std.json.encode(points)},$flags}")
+        }
         "key" | "press" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":${shatter.quote(values[0])},$flags}"),
         "click" if values.len() == 2 => {
             let down = point_pick("down", values, 0, flags)
@@ -133,7 +137,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if !shatter.text(down, "error").is_empty() { return down }
             point_pick("up", values, 2, flags)
         }
-        _ => usage("Use overlay open [FILE], move|down|up X Y, drag X Y X2 Y2, tool TOOL, type TEXT, press KEY, shot FILE, state or close."),
+        _ => usage("Use overlay open [FILE], move|down|up X Y, drag X Y X2 Y2, trace POINTS, tool TOOL, type TEXT, press KEY, shot FILE, state or close."),
     }
 }
 

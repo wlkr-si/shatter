@@ -55,6 +55,239 @@ priv fn program_issue(step: str) -> str {
     ""
 }
 
+priv fn workflow_action_issue(op: str) -> str {
+    if op == "trash.empty" || op == "keep.apply" || op == "down" || op == "up" || op == "restart" || op == "serve" || op.starts_with("backup.") || op.starts_with("install") || op.starts_with("uninstall") {
+        return "Workflows cannot manage the app or empty trash."
+    }
+    if op.starts_with("connect.") { return "Manage agent connections in a terminal." }
+    if op.is_empty() || op.starts_with("workflow.") || op.starts_with("watch.") || op == "keys.press" || op == "tray.press" || op == "native" {
+        return "Give each step a non-recursive engine request."
+    }
+    ""
+}
+
+priv fn workflow_arguments(op: str) -> str {
+    match op {
+        "program" => "program args output_extension",
+        "name.preview" => "pattern",
+        "capture" => "kind x y w h from app title",
+        "history.tag" => "tag",
+        "history.search" | "history.complete" | "history.stats" => "query",
+        "history.folder" | "index" | "share.folder" => "folder",
+        "history.links" => "ids",
+        "history.rename" | "effects.preset.show" | "effects.preset.save" | "toast.press" => "name",
+        "edit.add" => "mark",
+        "edit.apply" => "edit",
+        "edit.set" => "mark_id mark",
+        "edit.remove" | "edit.duplicate" => "mark_id",
+        "edit.move" => "mark_id dx dy",
+        "edit.order" => "mark_id index",
+        "edit.insert" => "side path",
+        "edit.pad" => "pad",
+        "edit.crop" => "crop",
+        "effects.preset.random" => "seed",
+        "effects.preset.rename" => "name to",
+        "effects.preset.favorite" => "name favorite",
+        "effects.preset.pack" => "name out",
+        "effects.preset.unpack" | "stickers.add" => "name path",
+        "settings.get" | "scroll.key" | "record.press" => "key",
+        "settings.set" => "key value",
+        "settings.apply" => "values",
+        "keys.set" => "keys",
+        "image.compare" => "left right",
+        "image.combine" | "image.resize" | "effects.batch" | "video.join" => "paths",
+        "image.clone" => "path x y w h x2 y2",
+        "image.view" => "path direction",
+        "stitch" => "files",
+        "file.archive" => "sources",
+        "sprite.make" => "source_folder",
+        "sprite.split" => "path file",
+        "scroll.drag" => "pixels",
+        "scroll.pan" => "points",
+        "codes.make" => "text",
+        "color.convert" => "color",
+        "ruler" => "x y x2 y2",
+        "record.move" => "x y",
+        "import" | "image.split" | "image.icon" | "image.beautify" | "image.cutout" | "file.hash" | "file.metadata" |
+        "file.metadata.strip" | "file.metadata.links" | "file.metadata.open" | "uploader.import" | "toast.open" | "overlay.open" |
+        "video.info" | "video.frame" | "video.trim" | "video.sheet" | "video.gif" | "video.webp" | "video.apng" |
+        "video.convert" | "video.keyframes" | "video.render" => "path",
+        "video.edit" => "id action",
+        "video.convert.status" | "video.convert.cancel" => "job",
+        "text.view" | "text.copy" | "system.share" | "restore" | "file.hash.status" | "file.hash.cancel" | "record.export" |
+        "pin.close" | "pin.set" | "pin.copy" | "pin.shot" | "window.inspect" | "share.finish" | "share.browse" | "share.delete" |
+        "share.status" | "share.cancel" | "uploader.inputs" | "uploader.export" | "uploader.show" | "uploader.set" |
+        "uploader.test" | "uploader.remove" | "uploader.restore" | "since" => "id",
+        "text.correct" => "id line text",
+        "text.link" => "action text",
+        "system.link" => "url",
+        "system.open" | "sound.import" => "action path",
+        "uploader.format" => "source",
+        "share.fetch" => "input_path",
+        "share.link" => "id action",
+        "remote.list" | "remote.download" | "remote.preview" | "remote.mkdir" => "uploader key",
+        "remote.rename" => "uploader key target",
+        "window.press" | "window.type" | "window.key" | "window.click" | "window.double-click" | "window.drag" |
+        "window.drop" | "window.scroll" | "window.wait" => "value",
+        "window.show" => "page",
+        "window.film" => "window",
+        "window.shot" | "record.shot" | "overlay.shot" | "scroll.shot" | "tray.shot" | "toast.shot" | "shot" => "out",
+        "overlay.act" => "action x y",
+        "overlay.film" | "toast.film" | "toast.show" => "path",
+        "monitor" | "highlight" => "action",
+        "describe" => "topic",
+        _ => "",
+    }
+}
+
+priv fn workflow_fields(cmd: Command) -> Vec<str> {
+    let fields: Vec<str> = ["wait"]
+    for key in workflow_arguments(cmd.ask).split(" ") {
+        if !key.is_empty() { fields.push(key.clone()) }
+    }
+    let parts = cmd.command.split("--")
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let end: u64 = 0
+        while end < part.len() {
+            let c = part.byte(end)
+            if !(c >= 'a' && c <= 'z') && !is_digit(c) && c != '-' { break }
+            end += 1
+        }
+        let raw = part[0..end].clone()
+        let key = match raw {
+            "file" => "path",
+            "compare" => "right",
+            "input-file" => "input_path",
+            "value-file" => "value_path",
+            "random" if cmd.ask.starts_with("effect") => "seed",
+            "match" if cmd.ask == "edit.add" => continue,
+            "field" | "workflow" | "dry-run" | "on-pattern" | "on-text" | "answers-stdin" | "" => continue,
+            _ => raw.replace("-", "_"),
+        }
+        if !fields.contains(key) { fields.push(key) }
+    }
+    fields
+}
+
+@derive(std.Json)
+pub struct WorkflowCommand { pub command: str, pub ask: str, pub purpose: str, pub changes: bool, pub fields: Vec<str> }
+
+pub fn workflow_commands() -> Vec<WorkflowCommand> {
+    let seen: Set<str> = Set.new()
+    let choices = commands().filter { cmd => workflow_action_issue(cmd.ask).is_empty() && seen.insert(cmd.ask.clone()) }
+    choices.push(entry("program --timeout SEC", "program", "Run a local program", true))
+    choices.map { cmd => WorkflowCommand {
+        command: cmd.command.clone(), ask: cmd.ask.clone(), purpose: cmd.purpose.clone(), changes: cmd.changes, fields: workflow_fields(cmd),
+    } }
+}
+
+priv fn workflow_missing(item: std.json.Value, key: str) -> bool {
+    ((item.get(key) ?? .Null).as_str() ?? "").trim().is_empty()
+}
+
+priv fn workflow_path_input(item: std.json.Value, key: str) -> bool {
+    let path = (item.get(key) ?? .Null).as_str() ?? ""
+    (path.starts_with("/") && !path.contains("\0")) || path == "%path" || path == "%saved"
+}
+
+priv fn workflow_correction_issue(item: std.json.Value) -> str {
+    if ((item.get("line") ?? .Null).as_u64() ?? 0) == 0 { return "Give a positive line number from Words." }
+    let restore = item.get("restore") ?? .Null
+    let value = item.get("text") ?? .Null
+    if !restore.is_null() && !restore.is_bool() { return "Use true or false for restore." }
+    if restore.as_bool() ?? false {
+        if !value.is_null() { return "Choose a correction or restore the original line." }
+    } else {
+        let .Some(text) = value.as_str() else { return "Give the corrected text or turn on Restore." }
+        if text.len() > 8192 || text.contains("\r") || text.contains("\n") || text.contains("\0") { return "Enter one line of up to 8192 bytes." }
+    }
+    ""
+}
+
+priv fn workflow_input_issue(op: str, item: std.json.Value) -> str {
+    match op {
+        "history.tag" => {
+            if workflow_missing(item, "tag") { return "Give a tag to add or remove." }
+            let remove = item.get("remove") ?? .Null
+            if !remove.is_null() && !remove.is_bool() { return "Use true or false for remove." }
+        }
+        "history.search" if workflow_missing(item, "query") => return "Give a word or tag to search for.",
+        "history.rename" if workflow_missing(item, "name") => return "Give a filename for the saved picture.",
+        "history.folder" | "index" | "share.folder" if !workflow_path_input(item, "folder") => return "Give an absolute folder path.",
+        "history.edit" => {
+            if ["title", "source", "notes"].all({ key => (item.get(key) ?? .Null).is_null() }) { return "Give a title, source or notes." }
+        }
+        "history.links" => {
+            let ids = item.get("ids") ?? .Null
+            if !ids.is_array() || ids.len() == 0 { return "Give a list of capture IDs." }
+        }
+        "text.correct" | "text.copy" | "text.view" => {
+            if workflow_missing(item, "id") && workflow_missing(item, "path") { return "Give a capture ID or use %id for the current capture." }
+            if op == "text.correct" { return workflow_correction_issue(item) }
+        }
+        "import" if workflow_missing(item, "path") => return "Give a file path to import.",
+        "edit.add" => {
+            let mark = item.get("mark") ?? .Null
+            if workflow_missing(mark, "kind") { return "Give a mark with a kind." }
+        }
+        "edit.apply" => {
+            if !((item.get("edit") ?? .Null).get("marks") ?? .Null).is_array() { return "Give an edit document with marks." }
+        }
+        "edit.insert" => {
+            if !workflow_path_input(item, "path") { return "Give the picture’s absolute path or use %path." }
+            let side = (item.get("side") ?? .Null).as_str() ?? ""
+            if side != "below" && side != "right" { return "Insert below or right." }
+        }
+        "edit.set" | "edit.remove" | "edit.move" | "edit.order" | "edit.duplicate" => {
+            if workflow_missing(item, "mark_id") { return "Choose a mark by its ID." }
+            if op == "edit.set" && !(item.get("mark") ?? .Null).is_object() { return "Give the changes to the mark as an object." }
+            if op == "edit.move" && (!coordinate(item.get("dx") ?? .Null) || !coordinate(item.get("dy") ?? .Null)) { return "Give both horizontal and vertical offsets." }
+            if op == "edit.order" {
+                let index = item.get("index") ?? .Null
+                let direction = index.as_str() ?? ""
+                if index.as_u64().is_none() && !["front", "back", "top", "bottom", "up", "down"].any({ word => word == direction }) {
+                    return "Give a layer index or choose front, back, up or down."
+                }
+            }
+        }
+        "export" | "record.export" | "effects.apply" | "effects.preview" | "effects.sheet" | "image.convert" | "image.thumb" if !workflow_path_input(item, "out") => return "Give an absolute output path.",
+        "effects.batch" => {
+            let paths = item.get("paths") ?? .Null
+            if !paths.is_array() || paths.len() == 0 { return "Give a list of pictures." }
+            if !workflow_path_input(item, "folder") { return "Give an absolute folder path." }
+        }
+        "effects.preset.random" => {
+            if ((item.get("seed") ?? .Null).as_u64() ?? 2_147_483_648) > 2_147_483_647 { return "Give a seed from 0 to 2147483647." }
+        }
+        "effects.preset.rename" | "effects.preset.favorite" | "effects.preset.show" | "effects.preset.save" | "effects.preset.pack" | "effects.preset.unpack" => {
+            if workflow_missing(item, "name") { return "Give a preset name." }
+            if op == "effects.preset.rename" && workflow_missing(item, "to") { return "Give a new preset name." }
+            if op == "effects.preset.favorite" && !(item.get("favorite") ?? .Null).is_bool() { return "Use true or false for favorite." }
+            if op == "effects.preset.pack" && !workflow_path_input(item, "out") { return "Give an absolute output path." }
+            if op == "effects.preset.unpack" && !workflow_path_input(item, "path") { return "Give the preset file’s absolute path." }
+        }
+        "stitch" => {
+            let files = item.get("files") ?? .Null
+            if !files.is_array() || files.len() < 2 { return "Give at least two pictures in scroll order." }
+        }
+        _ => {}
+    }
+    if op == "effect.add" || op == "effects.apply" || op == "effects.preview" || op == "effects.batch" || op == "effects.preset.save" {
+        let effects = item.get("effects") ?? .Null
+        let preset = item.get("preset") ?? .Null
+        let seed = item.get("seed") ?? .Null
+        if !effects.is_null() {
+            if !effects.is_array() { return "Give effects as a JSON array." }
+            if !preset.is_null() || !seed.is_null() { return "Choose only one of effects, a preset or a random seed." }
+        } else if !seed.is_null() {
+            if !preset.is_null() { return "Choose a preset or a random seed." }
+            if (seed.as_u64() ?? 2_147_483_648) > 2_147_483_647 { return "Give a seed from 0 to 2147483647." }
+        } else if (preset.as_str() ?? "").trim().is_empty() { return "Give effects, a preset or a random seed." }
+    }
+    ""
+}
+
 pub fn workflow_issue(doc: str) -> str {
     if doc.len() > 262144 { return "Keep workflows below 256 KiB." }
     let .Object { keys, values } = std.json.decode<std.json.Value>(doc) ?? .Null else { return "Give a workflow object." }
@@ -78,7 +311,8 @@ pub fn workflow_issue(doc: str) -> str {
     let steps = workflow_steps(doc)
     if steps.is_empty() || steps.len() > 64 { return "Give a list of 1 to 64 steps." }
     let commands = commands()
-    for item in steps {
+    for pos in 0..steps.len() {
+        let item = steps[pos]
         let step = std.json.encode(item)
         let op = text(step, "ask")
         let .Object { keys: fields, .. } = item else { return "Give each step as a request object." }
@@ -90,17 +324,14 @@ pub fn workflow_issue(doc: str) -> str {
         }
         if !field(step, "wait").is_null() && !field(step, "wait").is_bool() { return "Use true or false for wait." }
         if op != "program" && !field(step, "output_extension").is_null() { return "Use output_extension on a program step." }
-        if op == "trash.empty" || op == "keep.apply" || op == "down" || op == "up" || op == "restart" || op == "serve" || op.starts_with("backup.") || op.starts_with("install") || op.starts_with("uninstall") { return "Workflows cannot manage the app or empty trash." }
-        if op.is_empty() || op.starts_with("workflow.") || op.starts_with("watch.") || op == "keys.press" || op == "tray.press" || op == "native" {
-            return "Give each step a non-recursive engine request."
-        }
-        if op == "program" {
-            let issue = program_issue(step)
-            if !issue.is_empty() { return issue }
-        } else {
+        let action_issue = workflow_action_issue(op)
+        if !action_issue.is_empty() { return "Step ${pos + 1}. $action_issue" }
+        if op != "program" {
             let known = for cmd in commands { if op == cmd.ask { break true } } else { false }
-            if !known { return "Unknown workflow step $op. Check describe." }
+            if !known { return "Step ${pos + 1}. Unknown action $op. Check describe workflow steps." }
         }
+        let issue = if op == "program" { program_issue(step) } else { workflow_input_issue(op, item) }
+        if !issue.is_empty() { return "Step ${pos + 1}. $issue" }
         let condition = field(step, "when")
         if condition.is_null() { continue }
         let .Object { keys: tests, values: expected } = condition else { return "Give when an object of fields to match." }

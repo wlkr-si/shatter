@@ -34,7 +34,14 @@ struct Qr {
     value: String,
     side: u32,
     pixels: Option<Pixels>,
+    copied: bool,
     serial: u64,
+}
+
+impl Qr {
+    fn preview(&self) -> Option<&Pixels> {
+        self.pixels.as_ref().filter(|_| self.value == self.edit.text)
+    }
 }
 
 pub struct Words {
@@ -72,9 +79,16 @@ impl Words {
             && field(page, "reading") == format!("{}-{}:{}:{modified}:{changed}", info.dev(), info.ino(), info.len())
     }
 
+    fn codes_only(&self, page: &Value) -> bool {
+        self.picked.is_empty() && field(&page["copy"], "text").trim().is_empty() && !items(page, "codes").is_empty()
+    }
+
     fn selection(&self) -> String {
         let Some(page) = self.read() else { return String::new() };
         let copy = &page["copy"];
+        if self.codes_only(page) {
+            return items(page, "codes").iter().map(|code| field(code, "text")).collect::<Vec<_>>().join("\n");
+        }
         if self.picked.is_empty() {
             return field(copy, "text").into();
         }
@@ -231,13 +245,14 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
                 close(s, tx);
             }
         }
+        Key::Command('c') if !tx.text_focused() && w.qr.is_some() => qr_copy(s),
         Key::Command('c') if !tx.text_focused() => copy(s),
         _ => return false,
     }
     true
 }
 
-fn private_board(request: &mut Value) {
+pub(super) fn private_board(request: &mut Value) {
     if rune::is_headless() {
         request["pasteboard"] = json!(tools::shot_board().as_deref().unwrap_or(OFFSCREEN_BOARD));
     } else if line::development() {
@@ -246,15 +261,27 @@ fn private_board(request: &mut Value) {
 }
 
 fn copy(s: &mut Window) {
+    copy_part(s, None)
+}
+
+fn copy_part(s: &mut Window, code: Option<usize>) {
     let Some(w) = &s.words else { return };
     let Some(page) = w.read().filter(|_| w.current() && !w.pending) else { return };
-    let selection = w.selection();
+    let selection = if let Some(i) = code {
+        let Some(value) = items(page, "codes").get(i) else { return };
+        field(value, "text").to_owned()
+    } else {
+        w.selection()
+    };
     if selection.trim().is_empty() {
         return;
     }
     let id = field(page, "id");
     let mut ask_copy = if id.is_empty() {
         json!({"ask":"clipboard.write","text":selection})
+    } else if code.is_some() || w.codes_only(page) {
+        let codes = code.map_or_else(|| (1..=items(page, "codes").len()).collect::<Vec<_>>(), |i| vec![i + 1]);
+        json!({"ask":"text.copy","id":id,"reading":page["reading"],"codes":codes})
     } else {
         let mut req = json!({"ask":"text.copy","id":id,"reading":page["reading"],"shape":page["copy"]["shape"]});
         if !w.picked.is_empty() {
@@ -269,7 +296,7 @@ fn copy(s: &mut Window) {
     s.run(
         move || ask(ask_copy),
         move |s, _| {
-            if s.words.as_ref().is_some_and(|w| w.ticket == ticket) {
+            if s.words.as_ref().is_some_and(|w| w.ticket == ticket && w.current()) {
                 s.notice = "Copied".into();
             }
         },
@@ -364,6 +391,7 @@ fn change_line(s: &mut Window, tx: &mut Tx, line: usize, text: Option<String>) {
                     for key in ["reading", "lines", "text", "copy"] {
                         page[key] = reply[key].clone();
                     }
+                    s.editor.read_words(page);
                     w.picked = items(&page["copy"], "lines").iter().position(|p| source_index(p) == line).into_iter().collect();
                 }
                 w.correction = None;
@@ -459,6 +487,7 @@ fn qr_preview(s: &mut Window, side: u32) {
         q.value = q.edit.text.clone();
         q.pixels = None;
     }
+    q.copied = false;
     q.serial = NEXT.fetch_add(1, Ordering::Relaxed);
     if q.value.trim().is_empty() || q.side == 0 {
         return;
@@ -483,12 +512,23 @@ fn qr_preview(s: &mut Window, side: u32) {
 
 fn qr_copy(s: &mut Window) {
     let Some(w) = s.words.as_ref().filter(|w| w.current()) else { return };
-    let Some(q) = w.qr.as_ref().filter(|q| q.pixels.is_some() && q.value == q.edit.text) else { return };
-    let (value, side) = (q.value.clone(), q.side);
-    s.run(move || make_qr(&value, side, true), |s, _| s.notice = "Copied".into());
+    let Some(q) = w.qr.as_ref().filter(|q| q.preview().is_some()) else { return };
+    let (value, side, serial) = (q.value.clone(), q.side, q.serial);
+    s.run(
+        move || make_qr(&value, side, true),
+        move |s, _| {
+            if let Some(q) = s.words.as_mut().and_then(|w| w.qr.as_mut())
+                && q.serial == serial
+                && q.preview().is_some()
+            {
+                q.copied = true;
+            }
+        },
+    );
 }
 
 fn qr_view(q: &Qr, k: Look) -> El {
+    let current = q.preview();
     let input = rune::text_input(&q.edit, k.text(14., 400.))
         .color(k.ink)
         .min_h(50.)
@@ -499,7 +539,11 @@ fn qr_view(q: &Qr, k: Look) -> El {
         .placeholder("QR code text", k.soft)
         .w_full()
         .spellcheck(false)
-        .on_edit_opt(|s: &mut Window| s.words.as_mut()?.qr.as_mut().map(|q| &mut q.edit))
+        .on_edit_opt(|s: &mut Window| {
+            let q = s.words.as_mut()?.qr.as_mut()?;
+            q.copied = false;
+            Some(&mut q.edit)
+        })
         .on_key_preview(|s: &mut Window, event, tx| {
             if event.key != Key::Enter || event.mods.shift {
                 return false;
@@ -514,7 +558,7 @@ fn qr_view(q: &Qr, k: Look) -> El {
         });
     let mut preview = el()
         .key("words-qr-preview")
-        .label(if q.pixels.is_some() { format!("QR code, {} × {}", q.side, q.side) } else { "QR preview".into() })
+        .label(if current.is_some() { format!("QR code, {} × {}", q.side, q.side) } else { "QR preview".into() })
         .w_full()
         .grow(1.)
         .min_h(0.)
@@ -523,7 +567,7 @@ fn qr_view(q: &Qr, k: Look) -> El {
         .border(1., k.line)
         .radius(6.)
         .on_layout(|s: &mut Window, [_, _, w, h]| qr_preview(s, (w.min(h) - 24.).floor().clamp(64., 2048.) as u32));
-    if let Some(pixels) = &q.pixels {
+    if let Some(pixels) = current {
         let side = q.side as f32;
         preview = preview.child(el().size(side, side).pixels_fit(pixels, SurfaceFit::Fit).a11y_hidden());
     }
@@ -550,9 +594,10 @@ fn qr_view(q: &Qr, k: Look) -> El {
                 )
                 .child(button(k, "words-qr-make", "Make code", true, |s, _| qr_preview(s, 0)).disabled(q.edit.text.trim().is_empty()))
                 .child(
-                    button(k, "words-qr-copy", "Copy QR", false, |s, _| qr_copy(s))
-                        .disabled(q.pixels.is_none() || q.value != q.edit.text)
-                        .opacity(if q.pixels.is_none() || q.value != q.edit.text { 0.45 } else { 1. }),
+                    button(k, "words-qr-copy", if q.copied { "Copied" } else { "Copy QR" }, false, |s, _| qr_copy(s))
+                        .help("Copy QR")
+                        .disabled(current.is_none())
+                        .opacity(if current.is_none() { 0.45 } else { 1. }),
                 ),
         )
         .child(preview)
@@ -748,22 +793,31 @@ fn transcript_row(w: &Words, page: &Value, k: Look, i: usize) -> El {
     if let Some(code) = items(page, "codes").get(i) {
         let url = field(code, "url").to_owned();
         let text = if url.is_empty() { field(code, "text") } else { &url };
-        if url.is_empty() {
+        let content = if url.is_empty() {
             let display = if text.len() > 8192 { text.get(..text.floor_char_boundary(8192)).unwrap_or_default() } else { text };
             let label = k.label(display, k.ink, 13., 400.).px(8.).py(4.);
-            return if text.len() > 8192 || readings.len() + items(page, "codes").len() >= 128 { label.truncate() } else { label.wrap() };
+            if text.len() > 8192 || readings.len() + items(page, "codes").len() >= 128 { label.truncate() } else { label.wrap() }
         } else {
-            return control(k, &format!("words-code-{}", i + 1), text, {
+            control(k, &format!("words-code-{}", i + 1), text, {
                 let url = url.clone();
                 move |s, _| address(s, "code", Some(&url))
             })
-            .w_full()
             .min_h(k.field_height())
             .justify_start()
             .px(8.)
             .help(text.to_owned())
-            .child(k.label(text, k.focus, 13., 500.).truncate().min_w(0.));
+            .child(k.label(text, k.focus, 13., 500.).truncate().min_w(0.))
+        };
+        let ticket = w.ticket;
+        let action = glyph(k, &format!("words-copy-code-{}", i + 1), &format!("Copy code {}", i + 1), &icons::COPY, move |s, _| {
+            if s.words.as_ref().is_some_and(|w| w.ticket == ticket) {
+                copy_part(s, Some(i));
+            }
+        });
+        if !field(code, "text").trim().is_empty() {
+            return row().gap(2.).w_full().center_y().child(content.grow(1.).min_w(0.)).child(action);
         }
+        return content;
     }
     el()
 }
@@ -845,7 +899,8 @@ pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
                 w.address = None;
                 w.correction = None;
                 let value = w.selection();
-                w.qr = Some(Qr { edit: TextEdit::new(value), ..Qr::default() });
+                let generate = w.read().is_some_and(|page| w.codes_only(page));
+                w.qr = Some(Qr { edit: TextEdit::new(value.clone()), value: if generate { value } else { String::new() }, ..Qr::default() });
                 tx.focus_when_shown("words-qr-text", true);
             }
         }));

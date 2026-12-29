@@ -3,15 +3,23 @@ use rune::Drag;
 
 pub(super) struct Compare {
     ids: [String; 2],
-    cutout: Option<(rune::Pixels, Option<u64>)>,
+    cutout: Option<Cutout>,
     split: f32,
     size: [f32; 2],
     review: Option<Review>,
-    directories: [Option<u64>; 2],
 }
+
+struct Cutout {
+    pixels: rune::Pixels,
+    version: String,
+    keeping: bool,
+}
+
+const CHANGED: &str = "Picture changed. Open the comparison again.";
 
 #[derive(Default)]
 struct Review {
+    versions: [String; 2],
     reply: Value,
     step: usize,
     path: Option<TextEdit>,
@@ -20,7 +28,7 @@ struct Review {
 
 impl Compare {
     pub(super) fn pair(ids: [String; 2]) -> Self {
-        Self { ids, cutout: None, split: 0.5, size: [0.; 2], review: None, directories: [None; 2] }
+        Self { ids, cutout: None, split: 0.5, size: [0.; 2], review: None }
     }
 }
 
@@ -28,18 +36,21 @@ fn review(s: &mut Window, tx: &mut Tx) {
     let l = &mut s.library;
     let Some(c) = &l.compare else { return };
     let ids = [c.ids[1].clone(), c.ids[0].clone()];
-    let directories = ids.each_ref().map(|id| l.index(id).and_then(|i| l.items[i].directory));
+    let [Some(left), Some(right)] = ids.each_ref().map(|id| l.image_version(id).map(str::to_owned)) else {
+        return s.fail(SELECTION_CHANGED.into());
+    };
+    let versions = [left, right];
     let Some(c) = &mut l.compare else { return };
     c.ids.swap(0, 1);
-    c.review = Some(Review::default());
-    c.directories = directories;
+    c.review = Some(Review { versions: versions.clone(), ..Review::default() });
     tx.focus_when_shown("compare-divider-view", true);
-    s.request(json!({"ask":"image.compare","explain":true,"left":ids[0],"right":ids[1]}), move |s, result| {
+    let request = json!({"ask":"image.compare","explain":true,"left":ids[0],"right":ids[1],"if_unchanged":versions});
+    s.request(request, move |s, result| {
         let Some(c) = &mut s.library.compare else { return };
-        if c.ids != ids || c.directories != directories {
+        if c.ids != ids {
             return;
         }
-        let Some(review) = &mut c.review else { return };
+        let Some(review) = c.review.as_mut().filter(|r| r.versions == versions) else { return };
         match result {
             Ok(reply) => review.reply = reply,
             Err(why) => {
@@ -75,21 +86,30 @@ fn cancel_export(s: &mut Window, tx: &mut Tx) {
 }
 
 fn export(s: &mut Window, tx: &mut Tx) {
-    let Some(c) = &mut s.library.compare else { return };
-    let Some(review) = &mut c.review else { return };
+    let Some(c) = &s.library.compare else { return };
+    let Some(review) = &c.review else { return };
     let Some(path) = &review.path else { return };
     let path = path.text.trim().to_owned();
     if path.is_empty() || review.exporting {
         return;
     }
+    if c.ids.iter().zip(&review.versions).any(|(id, version)| s.library.image_version(id) != Some(version.as_str())) {
+        return s.fail(CHANGED.into());
+    }
     let ids = c.ids.clone();
     let target = ids.clone();
+    let versions = review.versions.clone();
+    let guard = versions.join(",");
+    let Some(review) = s.library.compare.as_mut().and_then(|c| c.review.as_mut()) else { return };
     review.exporting = true;
     tx.blur();
     s.dispatch(
-        move || line::file_command(&["compare", &ids[0], &ids[1], "--explain", "--out", &path]),
+        move || line::file_command(&["compare", &ids[0], &ids[1], "--explain", "--out", &path, "--if-unchanged", &guard]),
         move |s, result| {
             let Some(review) = s.library.compare.as_mut().filter(|c| c.ids == target).and_then(|c| c.review.as_mut()) else { return };
+            if review.versions != versions {
+                return;
+            }
             review.exporting = false;
             match result {
                 Ok(answer) => {
@@ -164,11 +184,8 @@ fn picture(k: Look, l: &Library, image: &Image, r: &Review, side: usize, size: [
     let value = |key: &str| target[key].as_f64().unwrap_or_default() as f32;
     let (x, y, bw, bh) = (value("x"), value("y"), value("w"), value("h"));
     let present = &r.reply["changes"][r.step][if side == 0 { "right" } else { "left" }];
-    let detail_size = if bh == 0. {
-        [present["w"].as_f64().unwrap_or_default() as f32, present["h"].as_f64().unwrap_or_default() as f32]
-    } else {
-        [bw, bh]
-    };
+    let detail_size =
+        if bh == 0. { [present["w"].as_f64().unwrap_or_default() as f32, present["h"].as_f64().unwrap_or_default() as f32] } else { [bw, bh] };
     let [detail_width, detail_height] = detail_size;
     let detail = bw > 0. && detail_width < iw * 0.45 && detail_height < ih * 0.35 && h > 260.;
     let strip = if detail { (h * 0.27).min(152.) } else { 0. };
@@ -179,8 +196,12 @@ fn picture(k: Look, l: &Library, image: &Image, r: &Review, side: usize, size: [
     let frame = el().absolute(px, py).size(iw * scale, ih * scale).role("image").label(if side == 0 { "Before" } else { "After" });
     let mut panel = panel.child(l.paint(frame, image, k));
     if bw > 0. && bh == 0. {
-        let gap = el().absolute(px + x * scale - 5., py + y * scale - 2.).size(bw * scale + 10., 4.).fill(k.page)
-            .child(el().absolute(0., 1.).size(bw * scale + 10., 2.).fill(k.focus)).inert();
+        let gap = el()
+            .absolute(px + x * scale - 5., py + y * scale - 2.)
+            .size(bw * scale + 10., 4.)
+            .fill(k.page)
+            .child(el().absolute(0., 1.).size(bw * scale + 10., 2.).fill(k.focus))
+            .inert();
         panel = panel.child(gap);
     } else if bw > 0. {
         let border = el()
@@ -205,6 +226,9 @@ fn picture(k: Look, l: &Library, image: &Image, r: &Review, side: usize, size: [
 
 pub(super) fn close(s: &mut Window, tx: &mut Tx) {
     let l = &mut s.library;
+    if l.compare.as_ref().and_then(|c| c.cutout.as_ref()).is_some_and(|cutout| cutout.keeping) {
+        return;
+    }
     let cutout = l.compare.take().is_some_and(|compare| compare.cutout.is_some());
     l.restore_scroll(tx);
     if cutout && l.details {
@@ -216,9 +240,9 @@ pub(super) fn close(s: &mut Window, tx: &mut Tx) {
 
 pub(super) fn cutout(s: &mut Window, tx: &mut Tx) {
     let Some(item) = s.library.position().map(|i| &s.library.items[s.library.visible[i]]) else { return };
+    let Some(version) = item.image_version().map(str::to_owned) else { return s.fail(SELECTION_CHANGED.into()) };
     let id = item.id().to_owned();
     let capture = id.clone();
-    let directory = item.directory;
     tx.blur();
     s.run(
         move || {
@@ -227,21 +251,61 @@ pub(super) fn cutout(s: &mut Window, tx: &mut Tx) {
             ask(json!({"ask":"image.cutout","path":source["path"],"out":out}))?;
             let bytes = std::fs::read(&out);
             let _ = std::fs::remove_file(&out);
+            let current = ask(json!({"ask":"history.show","id":capture}))?;
+            if field(&current, "image_version") != version {
+                return Err(CHANGED.into());
+            }
             let (w, h, pixels) =
                 rune::image::png_rgba_bytes_srgb(&bytes.map_err(|_| "Could not read the cutout.")?).ok_or("Could not decode the cutout.")?;
-            Ok(rune::Pixels::from_rgba(w, h, pixels))
+            Ok(Cutout { pixels: rune::Pixels::from_rgba(w, h, pixels), version, keeping: false })
         },
-        move |s, pixels| {
+        move |s, cutout| {
             let l = &mut s.library;
-            if s.page == "Library"
-                && l.details
-                && l.picks.contains(&id)
-                && l.index(&id).is_some_and(|i| l.items[i].directory == directory && l.items[i].current())
-            {
-                l.compare = Some(Compare { cutout: Some((pixels, directory)), ..Compare::pair([id.clone(), id]) });
+            if s.page != "Library" || !l.details || l.compare.is_some() || l.selected.as_ref().is_none_or(|v| v["id"] != id) {
+                return;
             }
+            if l.image_version(&id) != Some(cutout.version.as_str()) {
+                return s.fail(CHANGED.into());
+            }
+            l.compare = Some(Compare { cutout: Some(cutout), ..Compare::pair([id.clone(), id]) });
         },
     )
+}
+
+fn keep_cutout(s: &mut Window, tx: &mut Tx) {
+    let l = &mut s.library;
+    let Some(c) = &l.compare else { return };
+    let Some(cutout) = c.cutout.as_ref().filter(|cutout| !cutout.keeping) else { return };
+    let id = c.ids[0].clone();
+    if l.image_version(&id) != Some(cutout.version.as_str()) {
+        return s.fail(CHANGED.into());
+    }
+    let version = cutout.version.clone();
+    let Some(cutout) = l.compare.as_mut().and_then(|c| c.cutout.as_mut()) else { return };
+    cutout.keeping = true;
+    tx.blur();
+    s.request(json!({"ask":"history.cutout","id":id,"if_unchanged":version}), move |s, result| {
+        let l = &mut s.library;
+        let Some(cutout) = l.compare.as_mut().filter(|c| c.ids[0] == id).and_then(|c| c.cutout.as_mut()) else { return };
+        if !cutout.keeping || cutout.version != version {
+            return;
+        }
+        cutout.keeping = false;
+        match result {
+            Err(why) => s.fail(why),
+            Ok(reply) => {
+                let warning = field(&reply, "warning");
+                s.notice = if warning.is_empty() { "Cutout kept".into() } else { format!("Cutout kept. {warning}") };
+                l.compare = None;
+                l.anchor = field(&reply, "id").to_owned();
+                l.select_in_order(vec![l.anchor.clone()]);
+                l.selected = Some(reply);
+                l.details = false;
+                l.reveal_import();
+                s.search();
+            }
+        }
+    })
 }
 
 fn set_split(s: &mut Window, split: f32, tx: &mut Tx) {
@@ -253,7 +317,9 @@ fn set_split(s: &mut Window, split: f32, tx: &mut Tx) {
 
 pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
     let l = &s.library;
-    let mut header = row().w_full().h(36.).gap(12.).center_y().child(glyph(k, "close-compare", "Close comparison", &icons::X, close));
+    let keeping = c.cutout.as_ref().is_some_and(|cutout| cutout.keeping);
+    let mut header =
+        row().w_full().h(36.).gap(12.).center_y().child(glyph(k, "close-compare", "Close comparison", &icons::X, close).disabled(keeping));
     let mut stage = el().key("comparison").w_full().min_h(0.).grow(1.).fill(k.mat).clip_rounded(6.).on_layout(|s: &mut Window, [_, _, w, h]| {
         if let Some(c) = &mut s.library.compare {
             c.size = [w, h]
@@ -268,8 +334,10 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
         let Some(it) = l.index(id).map(|i| &l.items[i]).filter(|it| it.current()) else {
             return col().w_full().grow(1.).px(24.).child(header).child(k.label("Picture no longer available", k.soft, 14., 500.));
         };
-        if c.cutout.as_ref().is_some_and(|(_, directory)| *directory != it.directory) || (c.review.is_some() && c.directories[i] != it.directory) {
-            return col().w_full().grow(1.).px(24.).child(header).child(k.label("Picture changed. Open the comparison again.", k.soft, 14., 500.));
+        if c.cutout.as_ref().is_some_and(|cutout| cutout.version != field(&it.meta, "image_version"))
+            || c.review.as_ref().is_some_and(|r| r.versions[i] != field(&it.meta, "image_version"))
+        {
+            return col().w_full().grow(1.).px(24.).child(header).child(k.label(CHANGED, k.soft, 14., 500.));
         }
         let foreground = c.cutout.as_ref().filter(|_| i == 1);
         let title = if foreground.is_some() { "Cutout".into() } else { library_text(name(&it.meta)) };
@@ -288,15 +356,19 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
             let path = if it.edited { it.path.as_path() } else { Path::new(field(&it.meta, "original")) };
             if let Some(r) = &c.review {
                 if !r.reply.is_null() {
-                    stage = stage.child(picture(k, l, &l.image(cache, it, path, 1280), r, i, c.size));
+                    let image = l.image(cache, it, path, 1280);
+                    image.warm();
+                    stage = stage.child(picture(k, l, &image, r, i, c.size));
                 }
                 continue;
             }
             let panel = el().absolute(-left, 0.).size(w, h).role("image").label(title);
-            let face = if let Some((pixels, _)) = foreground {
-                panel.pixels_fit(pixels, SurfaceFit::Fit)
+            let face = if let Some(cutout) = foreground {
+                panel.pixels_fit(&cutout.pixels, SurfaceFit::Fit)
             } else {
-                l.paint(panel, &l.image(cache, it, path, 1280), k)
+                let image = l.image(cache, it, path, 1280);
+                image.warm();
+                l.paint(panel, &image, k)
             };
             stage = stage.child(el().absolute(left, 0.).size(width, h).clip_rounded(0.).child(face).inert());
         }
@@ -315,7 +387,10 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
         }
         return body.child(header).child(stage).child(navigation(k, r));
     }
-    if c.cutout.is_none() {
+    if c.cutout.is_some() {
+        let label = if keeping { "Keeping…" } else { "Keep cutout" };
+        header = header.child(button(k, "compare-keep-cutout", label, true, keep_cutout).tab_always(true).disabled(keeping));
+    } else {
         header = header.child(button(k, "compare-changes", "Changes", false, review));
     }
     let split = c.split;

@@ -37,7 +37,7 @@ priv fn write_picture(op: str, request: str, sources: Vec<SourceRevision>) -> st
     defer { std.sys.Fs.remove_tree(stage) ?? () }
     let path = "$stage/output.${output_extension(out)}"
     let result = shatter.native.call(op, shatter.put_text(request, "out", path))
-    if !shatter.text(result, "error").is_empty() { return result }
+    if !shatter.text(result, "error").is_empty() || shatter.flag(result, "render") { return result }
     let moved = publish_pictures(sources, path, out)?
     if !shatter.text(moved, "error").is_empty() { return moved }
     result.replace(shatter.quote(path), shatter.quote(out))
@@ -59,6 +59,19 @@ priv fn batch_name(request: str, fallback: str, i: u64, label: str, format: str,
     shatter.put_text("{}", "name", "$name.$ext")
 }
 
+pub fn resize_suggestion(command: bool = false) -> str needs { World } fails { std.sys.IoError } {
+    let parent = capture_folder()
+    if !parent.starts_with("/") || (!command && (shatter.guarded_path(parent) || shatter.guarded_path(std.sys.Fs.resolve(parent)?))) {
+        parent = if dev() { "${home()}/saved" } else { std.sys.Env.var("HOME") ?? "" }
+    }
+    for n in 1..1001u64 {
+        let name = if n == 1 { "Resized" } else { "Resized $n" }
+        let path = std.path.join(parent, name)
+        if (try std.sys.Fs.lstat(path)) is .Err(std.sys.IoError { kind: .NotFound, .. }) { return path }
+    }
+    ""
+}
+
 priv fn picture_tools(op: str, request: str, disconnected: || -> bool, prior: Vec<SourceRevision> = []) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request, "dry")
     let out = shatter.text(request, "out")
@@ -77,9 +90,15 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool, prior: Ve
         return shatter.refuse("usage", "Give up to 128 pictures. Combining needs at least two.")
     }
     if split || resize {
+        if resize && dry && shatter.field(request, "folder").is_null() { folder = resize_suggestion()? }
+        if folder.is_empty() { return shatter.refuse("usage", "Give a new folder with --folder.") }
         let issue = check_tool_path(folder, false)?
         if !issue.is_empty() { return issue }
-        if std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new folder.") }
+        if !((try std.sys.Fs.lstat(folder)) is .Err(std.sys.IoError { kind: .NotFound, .. })) { return shatter.refuse("conflict", "Choose a new folder.") }
+        let parent = std.path.parent(folder) ?? "/"
+        if resize && !std.sys.Fs.exists(parent)? && !is_capture_folder(parent)? {
+            return shatter.refuse("not-found", "Choose an existing parent folder.")
+        }
     } else if !compare || !shatter.field(request, "out").is_null() {
         let issue = png_destination(out)
         if !issue.is_empty() { return issue }
@@ -91,22 +110,34 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool, prior: Ve
     let gap = option_count(request, "gap", 0)
     let tolerance = option_count(request, "tolerance", 0)
     let max = option_count(request, "max", 400)
-    if gap > 4096 || tolerance > 255 || max < 1 || max > 32768 || (!vertical && direction != "horizontal") {
-        return shatter.refuse("usage", "Use horizontal or vertical, gap 0–4096, tolerance 0–255 and max 1–32768.")
-    }
+    if max < 1 || max > 32768 { return shatter.refuse("usage", "Use a maximum side of 1 to 32,768 pixels.") }
+    if tolerance > 255 { return shatter.refuse("usage", "Use a tolerance from 0 to 255.") }
+    if gap > 4096 { return shatter.refuse("usage", "Use a gap from 0 to 4096 pixels.") }
+    if !vertical && direction != "horizontal" { return shatter.refuse("usage", "Use horizontal or vertical.") }
     let sources = prior.clone()
     let tiles: Vec<str> = []
     let sizes: Vec<shatter.PictureSize> = []
     let outputs: Vec<str> = []
     let names: Set<str> = Set.new()
-    if compare && !dry && sources.is_empty() {
+    let versions = image_condition(request)
+    let warning = ""
+    if (resize || (compare && (!dry || versions.is_some()))) && sources.is_empty() {
         for i in 0..paths.len() {
             let source = source_revision(paths[i])
+            let conflict = check_image_at(versions, i, paths.len(), source)
+            if !conflict.is_empty() { return shatter.put(conflict, "item", "${i + 1}") }
             if paths[i] == "latest" {
                 if source.id.is_empty() { return shatter.refuse("not-found", "Choose a picture from the Library.") }
                 let _ = paths.replace(i, source.id.clone()) ?? ""
             }
-            if !source.id.is_empty() { sources.push(source) }
+            if !source.id.is_empty() {
+                if resize && has_edit("${home()}/captures/${source.id}") {
+                    let shown = edit(shatter.put_text(r#"{"ask":"edit.show"}"#, "id", source.id))
+                    if !shatter.text(shown, "error").is_empty() { return shown }
+                    if !shatter.text(shown, "warning").is_empty() { warning = "Review the covered areas in the source pictures before sharing." }
+                }
+                sources.push(source)
+            }
         }
     }
     for i in 0..paths.len() {
@@ -122,7 +153,7 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool, prior: Ve
         }
         let problem = check_tool_path(path, true)?
         if !problem.is_empty() { return problem }
-        if !compare && !dry {
+        if !compare && !resize && !dry {
             let source = source_revision(path)
             if !source.id.is_empty() { sources.push(source) }
         }
@@ -149,6 +180,11 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool, prior: Ve
         } else if resize {
             let plan = shatter.resize_plan(request, path, w, h, max)
             if !shatter.text(plan, "error").is_empty() { return plan }
+            let size = shatter.PictureSize { w: option_count(plan, "w", 0), h: option_count(plan, "h", 0) }
+            if shatter.text(plan, "format") == "webp" && std.num.max(size.w, size.h) > 16383 {
+                return shatter.refuse("refused", "Choose a WebP picture up to 16383 pixels per side.")
+            }
+            sizes.push(size)
             let named = batch_name(request, r#"thumb-$index"#, i, label, shatter.text(plan, "format"), mut names)
             if !shatter.text(named, "error").is_empty() { return named }
             let name = shatter.text(named, "name")
@@ -163,7 +199,16 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool, prior: Ve
         if dry || !shatter.text(plan, "error").is_empty() { return plan }
         return write_picture(op, plan, sources)?
     }
-    if dry && resize { return shatter.put(r#"{"dry":true,"changed":false}"#, "paths", std.json.encode(outputs)) }
+    if resize {
+        let reply = if dry {
+            let stale = check_sources(sources)
+            if !stale.is_empty() { return stale }
+            shatter.put(r#"{"dry":true,"changed":false}"#, "paths", std.json.encode(outputs))
+        } else { picture_folder(op, request, paths, tiles, sources, disconnected)? }
+        if !shatter.text(reply, "code").is_empty() { return reply }
+        if !warning.is_empty() { reply = shatter.put_text(reply, "warning", warning) }
+        return shatter.put_text(shatter.put(reply, "sizes", std.json.encode(sizes)), "folder", folder)
+    }
     if dry { return r#"{"dry":true,"changed":false}"# }
     if compare { return compare_pictures(shatter.put_text(shatter.put_text(request, "left", paths[0]), "right", paths[1]), sources)? }
     picture_folder(op, request, paths, tiles, sources, disconnected)?
@@ -173,6 +218,8 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, 
     let folder = shatter.text(request, "folder")
     let target = std.sys.Fs.resolve(folder)?
     if shatter.guarded_path(target) { return shatter.refuse("refused", "Choose an output folder outside protected locations.") }
+    let parent = std.path.parent(target) ?? "/"
+    if op == "image.resize" && !std.sys.Fs.exists(parent)? && is_capture_folder(parent)? { std.sys.Fs.make_dir_all(parent)? }
     let stage = stage_folder(target)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
     let items: Vec<str> = []

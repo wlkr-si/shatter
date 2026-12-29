@@ -799,6 +799,17 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   if (freeze) {
     return @{@"image":CFBridgingRelease(image), @"scale":@(scale), @"origin_x":@(bounds.origin.x), @"origin_y":@(bounds.origin.y)};
   }
+  if (input[@"areas"]) {
+    NSRect requested = ShatterRect(input[@"rect"]);
+    CGImageRef cut = NSEqualRects(bounds,requested) ?
+      ShatterCutArea(image,NSMakeRect(0,0,w,h),requested,scale,input[@"areas"],error) : NULL;
+    CGImageRelease(image);
+    if (!cut) {
+      if (!*error) *error = ShatterRefusal(@"refused",@"The last area no longer fits. Select it again.");
+      return nil;
+    }
+    image = cut;
+  }
   BOOL saved = ShatterWritePNG(image, out, @"Could not encode the capture as a PNG.", @"Choose a new path for the capture.", error);
   CGImageRelease(image);
   if (!saved) return nil;

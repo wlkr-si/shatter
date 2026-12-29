@@ -48,6 +48,30 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 at += 2
             }
         }
+        "cutout" => {
+            let guarded = args.len() == 5 && args[3] == "--if-unchanged" && !args[4].starts_with("--")
+            if args.len() != 3 && !guarded { return usage("Use history cutout ID [--if-unchanged TOKEN].") }
+            request = shatter.put_text(request, "id", args[2])
+            if guarded { request = shatter.put_text(request, "if_unchanged", args[4]) }
+        }
+        "join" => {
+            let ids: Vec<str> = []
+            while at < args.len() {
+                let arg = args[at]
+                at += 1
+                if !arg.starts_with("--") { ids.push(arg.clone()); continue }
+                if at >= args.len() || args[at].starts_with("--") { return usage("Give $arg a value.") }
+                match arg {
+                    "--mode" if shatter.field(request, "mode").is_null() => { request = shatter.put_text(request, "mode", args[at]) }
+                    "--if-unchanged" if shatter.field(request, "if_unchanged").is_null() => {
+                        request = shatter.put(request, "if_unchanged", std.json.encode(args[at].split(",")))
+                    }
+                    _ => return usage("Use --mode vertical, horizontal or stitch and one optional --if-unchanged token list."),
+                }
+                at += 1
+            }
+            request = shatter.put(request, "ids", std.json.encode(ids))
+        }
         "links" => {
             let ids: Vec<str> = []
             while at < args.len() {
@@ -85,11 +109,11 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
                         let count = std.num.parse_u64(args[at + 1]) ?? 0
                         request = shatter.put(request, "limit", "$count")
                     }
-                    "--before" if act == "list" && !before && shatter.capture_id(args[at + 1]) => {
+                    "--before" if act != "trash" && !before && shatter.capture_id(args[at + 1]) => {
                         before = true
                         request = shatter.put_text(request, "before", args[at + 1])
                     }
-                    _ => return usage(if act == "list" { "Use --limit COUNT and --before ID." } else { "Use --limit COUNT." }),
+                    _ => return usage(if act == "trash" { "Use --limit COUNT." } else { "Use --limit COUNT and --before ID." }),
                 }
                 at += 2
             }

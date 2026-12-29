@@ -255,9 +255,11 @@ pub(super) fn track(v: &Movie, k: Look, width: f32) -> El {
     let a = x(v.from);
     let b = x(v.to);
     let mut strip = row().key("filmstrip").a11y_hidden().size(w, 48.).clip_rounded(4.).fill(k.mat);
-    for thumb in v.strip.frames() {
-        let tile = el().size(w / 12., 48.);
-        strip = strip.child(if thumb.is_ready() { tile.pixels_fit(thumb.pixels(), SurfaceFit::Fill) } else { tile })
+    if !v.updating {
+        for thumb in v.strip.frames() {
+            let tile = el().size(w / 12., 48.);
+            strip = strip.child(if thumb.is_ready() { tile.pixels_fit(thumb.pixels(), SurfaceFit::Fill) } else { tile })
+        }
     }
     let slider = |key: &str, name: &str, value: f64, min: f64, max: f64| {
         el().key(key.to_owned())

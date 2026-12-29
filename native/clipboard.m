@@ -197,7 +197,74 @@ static NSDictionary *TransferFolder(NSDictionary *input, ShatterError error) {
   return @{@"folder":folder.path};
 }
 
-static NSDictionary *FileRepresentation(NSString *path, NSUInteger *remaining, ShatterError error) {
+static NSData *ClipboardTIFF(CGImageSourceRef source, NSUInteger limit) {
+  for (NSNumber *compression in @[@5, @1]) {
+    @autoreleasepool {
+      NSMutableData *tiff = [NSMutableData data];
+      CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)tiff, (__bridge CFStringRef)NSPasteboardTypeTIFF, 1, NULL);
+      if (!dest) return nil;
+      CGImageDestinationAddImageFromSource(dest, source, 0, (__bridge CFDictionaryRef)@{@"{TIFF}":@{@"Compression":compression}});
+      BOOL ok = CGImageDestinationFinalize(dest);
+      CFRelease(dest);
+      if (ok && tiff.length <= limit) return tiff;
+    }
+  }
+  return nil;
+}
+
+static atomic_uint pendingTiffCount;
+static NSHashTable<NSPasteboardItem *> *promisedTiffs;
+
+void ShatterFinishClipboard(void) {
+  NSArray<NSPasteboardItem *> *items;
+  @synchronized (BoardGate()) {
+    items = promisedTiffs.allObjects;
+    [promisedTiffs removeAllObjects];
+  }
+  if (!items.count) return;
+  dispatch_group_t pending = dispatch_group_create();
+  dispatch_group_async(pending, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    @autoreleasepool {
+      for (NSPasteboardItem *item in items) ShatterCallback(^{ [item dataForType:NSPasteboardTypeTIFF]; });
+    }
+  });
+  dispatch_group_wait(pending, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+}
+
+@interface SHTiffProvider : NSObject <NSPasteboardItemDataProvider>
+- (instancetype)initWithPNG:(NSData *)png limit:(NSUInteger)limit;
+@end
+
+@implementation SHTiffProvider {
+  dispatch_group_t _ready;
+  NSData *_bytes;
+}
+
+- (instancetype)initWithPNG:(NSData *)png limit:(NSUInteger)limit {
+  if (!(self = [super init])) return nil;
+  _ready = dispatch_group_create();
+  atomic_fetch_add(&pendingTiffCount, 1);
+  dispatch_group_async(_ready, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    @autoreleasepool {
+      CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)png, NULL);
+      if (source) {
+        self->_bytes = ClipboardTIFF(source, limit);
+        CFRelease(source);
+      }
+    }
+    atomic_fetch_sub(&pendingTiffCount, 1);
+  });
+  return self;
+}
+
+- (void)pasteboard:(NSPasteboard *)board item:(NSPasteboardItem *)item provideDataForType:(NSPasteboardType)type {
+  if (!dispatch_group_wait(_ready, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) && _bytes)
+    [item setData:_bytes forType:type];
+}
+
+@end
+
+static NSDictionary *FileRepresentation(NSString *path, NSUInteger *remaining, BOOL single, ShatterError error) {
   NSURL *url = [NSURL fileURLWithPath:path isDirectory:NO];
   struct stat info;
   if (lstat(url.fileSystemRepresentation, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0)
@@ -213,16 +280,15 @@ static NSDictionary *FileRepresentation(NSString *path, NSUInteger *remaining, S
       item[NSPasteboardTypePNG] = bytes;
       CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)bytes, NULL);
       NSDictionary *props = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
-      if (source && [props[@"PixelWidth"] doubleValue] * [props[@"PixelHeight"] doubleValue] * 4 <= *remaining) {
-        NSMutableData *tiff = [NSMutableData data];
-        CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)tiff, (__bridge CFStringRef)NSPasteboardTypeTIFF, 1, NULL);
-        if (dest) {
-          CGImageDestinationAddImageFromSource(dest, source, 0, (__bridge CFDictionaryRef)@{@"{TIFF}":@{@"Compression":@5}});
-          if (CGImageDestinationFinalize(dest) && tiff.length <= *remaining) {
-            item[NSPasteboardTypeTIFF] = tiff;
-            *remaining -= tiff.length;
-          }
-          CFRelease(dest);
+      double pixels = [props[@"PixelWidth"] doubleValue] * [props[@"PixelHeight"] doubleValue];
+      if (source && pixels > 0 && pixels * 4 <= *remaining) {
+        BOOL fitsRaw = [props[@"Depth"] unsignedIntegerValue] == 8 && pixels * 4 + 1024 * 1024 <= *remaining;
+        if (single && fitsRaw && atomic_load(&pendingTiffCount) < 2) {
+          item[@"tiffLimit"] = @(*remaining);
+        } else {
+          NSData *tiff = ClipboardTIFF(source, *remaining);
+          if (tiff) item[NSPasteboardTypeTIFF] = tiff;
+          *remaining -= tiff.length;
         }
       }
       if (source) CFRelease(source);
@@ -232,22 +298,26 @@ static NSDictionary *FileRepresentation(NSString *path, NSUInteger *remaining, S
   return item;
 }
 
-static NSPasteboardItem *FileItem(NSDictionary *file) {
-  NSPasteboardItem *item = [NSPasteboardItem new];
-  for (NSString *type in @[NSPasteboardTypePNG, NSPasteboardTypeTIFF, UTTypeGIF.identifier, UTTypeMPEG4Movie.identifier]) {
-    if (file[type] && ![item setData:file[type] forType:type]) return nil;
-  }
-  if (file[@"drag"] && ![item setString:file[@"url"] forType:NSPasteboardTypeURL]) return nil;
-  return [item setString:file[@"url"] forType:NSPasteboardTypeFileURL] ? item : nil;
-}
-
 static NSDictionary *PublishClipboard(NSDictionary *plan, NSNumber *initial, ShatterError error) {
   NSPasteboard *board = NamedBoard(plan[@"pasteboard"]);
   BOOL clear = [plan[@"clear"] boolValue];
   NSMutableArray *items = [NSMutableArray array];
+  SHTiffProvider *provider = nil;
   for (NSDictionary *file in plan[@"items"]) {
-    NSPasteboardItem *item = FileItem(file);
-    if (!item) return ShatterFail(error, @"failed", @"Could not prepare the clipboard item.");
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    for (NSString *type in @[NSPasteboardTypePNG, NSPasteboardTypeTIFF, UTTypeGIF.identifier, UTTypeMPEG4Movie.identifier]) {
+      if (file[type] && ![item setData:file[type] forType:type]) return ShatterFail(error, @"failed", @"Could not prepare the clipboard item.");
+    }
+    if (file[@"tiffLimit"]) {
+      provider = [[SHTiffProvider alloc] initWithPNG:file[NSPasteboardTypePNG] limit:[file[@"tiffLimit"] unsignedIntegerValue]];
+      if (initial || atomic_load(&pendingTiffCount) > 2 || ![item setDataProvider:provider forTypes:@[NSPasteboardTypeTIFF]]) {
+        [provider pasteboard:board item:item provideDataForType:NSPasteboardTypeTIFF];
+        provider = nil;
+      }
+    }
+    if ((file[@"drag"] && ![item setString:file[@"url"] forType:NSPasteboardTypeURL]) ||
+        ![item setString:file[@"url"] forType:NSPasteboardTypeFileURL])
+      return ShatterFail(error, @"failed", @"Could not prepare the clipboard item.");
     [items addObject:item];
   }
   if (plan[@"text"]) {
@@ -267,6 +337,12 @@ static NSDictionary *PublishClipboard(NSDictionary *plan, NSNumber *initial, Sha
   if (marker && ![items.firstObject setString:@"1" forType:PredictionType(marker, change)])
     return ShatterFail(error, @"failed", @"Could not mark the predicted link.");
   if (![board writeObjects:items]) return ShatterFail(error, @"busy", @"The clipboard changed. Try copying again.");
+  if (provider) {
+    @synchronized (BoardGate()) {
+      if (!promisedTiffs) promisedTiffs = [NSHashTable weakObjectsHashTable];
+      [promisedTiffs addObject:items.firstObject];
+    }
+  }
   return @{@"changed":@YES, @"kind":plan[@"kind"], @"count":@(items.count), @"change":@(change)};
 }
 
@@ -397,7 +473,7 @@ static NSDictionary *PrepareFiles(NSDictionary *input, ShatterError error) {
   NSUInteger remaining = drag ? 0 : BoardLimit - 256 * 1024;
   NSMutableArray *items = [NSMutableArray array];
   for (NSString *path in input[@"files"]) {
-    NSDictionary *file = FileRepresentation(path, &remaining, error);
+    NSDictionary *file = FileRepresentation(path, &remaining, [input[@"files"] count] == 1, error);
     if (!file) return ShatterFail(error, @"failed", [NSString stringWithFormat:@"Could not prepare item %lu.", items.count + 1]);
     [items addObject:drag ? @{@"url":file[@"url"], @"drag":@YES} : file];
   }

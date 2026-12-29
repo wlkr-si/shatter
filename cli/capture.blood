@@ -46,6 +46,10 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if value.is_empty() { return usage("Give a private pasteboard name.") }
                 input = shatter.put_text(input, "pasteboard", value)
             }
+            "--if-unchanged" if op == "clipboard.write" || op == "clipboard.drag" => {
+                if !shatter.field(input, "if_unchanged").is_null() { return usage("Give --if-unchanged once.") }
+                input = shatter.put(input, "if_unchanged", std.json.encode(value.split(",")))
+            }
             "--text" if op == "clipboard.write" && shatter.text(input, "path").is_empty() => {
                 input = shatter.put_text(input, "text", value)
             }
@@ -164,7 +168,7 @@ priv fn publish_capture(reply: str, folder: str, patience: u64, cancelled: || ->
     let path = shatter.quote(out)
     let export = staged_ask_client("{\"ask\":\"export\",\"id\":${shatter.quote(id)},\"out\":$path}", patience, cancelled, stage_output)
     if !shatter.text(export, "error").is_empty() { return export }
-    shatter.engine.published_still(shatter.put(reply, "out", path))
+    shatter.engine.published_still(shatter.copy_fields(shatter.put(reply, "out", path), export, ["format", "revision"]))
 }
 
 priv fn ask_still(request: str, patience: u64, cancelled: || -> bool, stage_output: bool) -> str needs { World } {
@@ -178,7 +182,7 @@ priv fn ask_still(request: str, patience: u64, cancelled: || -> bool, stage_outp
         return shatter.engine.published_still(staged_ask_client(request, patience, cancelled, stage_output))
     }
     let folder = shatter.engine.capture_folder()
-    if !stage_output && !shatter.guarded_path(folder) && !shatter.guarded_path(std.sys.Fs.resolve(folder) ?? folder) {
+    if !stage_output && !shatter.engine.guarded_save(folder) {
         return staged_ask_client(request, patience, cancelled, stage_output)
     }
     let issue = shatter.engine.capture_issue(request, shatter.text(request, "kind"))

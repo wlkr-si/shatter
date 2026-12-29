@@ -480,3 +480,26 @@ The 60 GiB reserve came from the overnight run. Normal builds now check the volu
 The Mac started with an existing Blood cache of 194,328 KiB and no `build` or `app/target` directory. I sampled those three directories every three seconds through a signed release build, including a restart of the Rust compiler with the same cache. The high reading across 347 samples was 923.7 MiB above the starting point. The Rust directory accounted for 822.3 MiB of that. This measures local build files. It excludes shared package caches and other processes on the volume.
 
 Optimizing the window for size reduced the signed bundle from 48,610,240 to 44,045,312 bytes. The editor and Library both drew byte-identical 1120 × 760 PNGs from the dashboard example in light mode. Repackaging with `tools/bundle --built` took three seconds, including 0.60 seconds for Cargo to confirm the window was current. A separate checkout sharing an explicit Cargo build directory still refreshes its own window.
+
+## Through Save, Copy and preview, 2026-12-29
+
+A 3456 × 2234 picture reached the Library, a file, a named Mac pasteboard and an offscreen preview in **102 ms** at the median. The same work took 545 ms in 0.0.6. These timings start with a file. They exclude ScreenCaptureKit, display presentation and another app drawing the paste.
+
+| Work | Pixels | 0.0.6 median | 0.0.7 median | 0.0.7 slowest |
+| --- | --- | ---: | ---: | ---: |
+| Save and copy, then preview | 1200 × 800 | 90.68 ms | 25.20 ms | 30.29 ms |
+| Save and copy, then preview | 3456 × 2234 | 545.47 ms | 102.21 ms | 107.29 ms |
+| Preview alone | 3456 × 2234 | 60.92 ms | 4.52 ms | 10.67 ms |
+| Open the selector | 3456 × 2234 | 30.04 ms | 21.21 ms | 32.28 ms |
+
+A new, unedited screen picture can supply a checked PNG to both destinations. A repeat with a shaped selection or marks goes through the renderer. The preview reads a small image. AppKit can ask for TIFF later, so the resident prepares it in the background while the PNG is already available.
+
+We also measured the cost to a reader asking for the TIFF immediately. Start timing before the capture request, then spawn a separate process that reads PNG, TIFF and the file URL from the named pasteboard. Across six reads after a warmup, the median through that process exiting fell from 99.25 to 40.98 ms on the small picture and from 512.45 to 229.02 ms on the large one. The large TIFF read itself still waited a median 110 ms. A program that accepts PNG can read it immediately.
+
+### Repeat on a Mac
+
+Use a signed release build of each version in a separate development home with shortcuts off. On an M1 Max running macOS 27.3, run the old, new, new and old builds in that order. Use the dashboard example and a nearest-neighbor copy at 3456 × 2234. With automatic indexing, sound and notifications off, issue a full-size file-backed region capture with save and copy enabled and a private pasteboard. Require both receipts. Ask for `toast.show` with the resulting ID. Then open and close the selector on the same file.
+
+Time each round trip to the resident with a monotonic clock. Discard the first pass at each size in each block and keep nine small and six large samples. Add the capture and preview times for each pass before taking the median. For the separate reader run, increase the top and left inset by one pixel per pass. Check both representations have data. Keep the normal clipboard untouched.
+
+For a build-only check, run the release packaging step again with a Cargo target and build directory that refer to the same folder through different paths. Cargo reused the release helper in 0.15 seconds. Packaging took 1.62 seconds. The compiled helper had the same bytes and the signed helper retained the same code hash. A distinct shared build directory still forces a refresh.

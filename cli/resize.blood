@@ -1,0 +1,43 @@
+namespace shatter.cli
+
+priv fn ask_resize(request: str, patience: u64, cancelled: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+    let dry = shatter.flag(request, "dry")
+    let dest = shatter.text(request, "folder")
+    if dry && shatter.field(request, "folder").is_null() { dest = shatter.engine.resize_suggestion(true)? }
+    while dest.len() > 1 && dest.ends_with("/") { dest = dest[0..dest.len()-1].clone() }
+    let leaf = std.path.file_name(dest) ?? ""
+    if !dest.starts_with("/") || dest.contains("\0") || leaf.is_empty() || leaf == "." || leaf == ".." { return usage("Give a new folder with --folder.") }
+    if !((try std.sys.Fs.lstat(dest)) is .Err(std.sys.IoError { kind: .NotFound, .. })) {
+        return shatter.refuse("conflict", "Choose a new folder.")
+    }
+    let parent = std.sys.Fs.resolve(std.path.parent(dest) ?? "/")?
+    let target = std.path.join(parent, leaf)
+    let library = std.sys.Fs.resolve(home())?
+    if (parent == library || parent.starts_with("$library/")) && parent != "$library/saved" {
+        return shatter.refuse("refused", "Choose a folder outside the Library.")
+    }
+    if !shatter.engine.is_capture_folder(parent)? && !(std.sys.Fs.lstat(parent)?.kind is .Dir) {
+        return usage("Choose an existing parent folder.")
+    }
+    let paths = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []
+    if paths.is_empty() || paths.len() > 128 { return usage("Choose 1 to 128 pictures.") }
+    let sources: Vec<shatter.engine.SourceRevision> = []
+    if !dry {
+        for i in 0..paths.len() {
+            let path = shatter.engine.track_read(paths[i], mut sources)
+            if paths[i] != path { let _ = paths.replace(i, path) ?? "" }
+        }
+    }
+    let stage = "${home()}/run/outbox/transfer-resize-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
+    let batch = shatter.put(shatter.put_text(request, "folder", stage), "paths", std.json.encode(paths))
+    let reply = staged_ask_client(batch, patience, cancelled, false)
+    if !shatter.text(reply, "code").is_empty() { return reply }
+    if !dry {
+        let published = shatter.engine.publish_batch(stage, target, sources, cancelled)?
+        if !shatter.text(published, "code").is_empty() { return published }
+    }
+    let prefix = shatter.quote("$stage/")
+    let replacement = shatter.quote("$dest/")
+    shatter.put_text(reply.replace(prefix[0..prefix.len()-1], replacement[0..replacement.len()-1]), "folder", dest)
+}

@@ -37,7 +37,7 @@ priv fn clipboard_covers(id: str) -> Option<Vec<str>> needs { std.sys.Env, std.s
     })
 }
 
-priv fn clipboard_source(source: str, revision: SourceRevision, folder: str, name: str, client: i32, dry: bool) -> str needs { World } {
+priv fn clipboard_source(source: str, revision: SourceRevision, folder: str, name: str, client: i32, dry: bool, fresh: str) -> str needs { World } {
     if source.starts_with("/") && !source.contains("\0") {
         let real = std.sys.Fs.resolve(source) ?? source.clone()
         if shatter.guarded_path(source) || shatter.guarded_path(real) { return shatter.refuse("refused", "Use the Shatter command to read this file.") }
@@ -66,6 +66,11 @@ priv fn clipboard_source(source: str, revision: SourceRevision, folder: str, nam
             let target = shatter.quote("$out.png")
             return edit_result("{\"ask\":\"clipboard.render\",\"id\":${shatter.quote(id)},\"out\":$target,\"scale\":$scale}", client)
         }
+        if fresh_capture_matches(revision, fresh) {
+            let plan = shatter.put_text(shatter.put_text("{\"scale\":$scale}", "path", revision.original), "out", "$out.png")
+            let clean = shatter.native.call("image.fresh-png", plan)
+            if !shatter.flag(clean, "render") { return clean }
+        }
         shatter.native.call("clipboard.picture", "{\"path\":${shatter.quote(file)},\"out\":${shatter.quote(out)},\"scale\":$scale,\"client\":$client}")
     }
     result
@@ -76,7 +81,7 @@ priv fn clipboard_problem(index: u64, problem: str) -> str {
     shatter.put_text(shatter.put(problem, "item", "$index"), "error", "Item $index. $reason")
 }
 
-priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "", prior_covers: Vec<Vec<str>> = []) -> str needs { World } {
+priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "", prior_covers: Vec<Vec<str>> = [], fresh: str = "") -> str needs { World } {
     let board = shatter.text(request, "pasteboard")
     let drag = shatter.text(request, "ask") == "clipboard.drag"
     let dry = shatter.flag(request, "dry")
@@ -84,6 +89,7 @@ priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "", pr
     let path = shatter.text(request, "path")
     let key = shatter.text(request, "id")
     let many = shatter.field(request, "paths")
+    let versions = image_condition(request)
     if !key.is_empty() && !shatter.capture_reference(key) { return shatter.refuse("usage", "Choose a capture ID or latest.") }
     if drag && (board == "NSGeneralPboard" || board == "NSPasteboardNameGeneral") { return shatter.refuse("usage", "Choose a private pasteboard.") }
     let expected = shatter.field(request, "if_change")
@@ -91,6 +97,7 @@ priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "", pr
     let input = shatter.copy_fields("{}", request, ["pasteboard"])
     if !expected.is_null() { input = shatter.put(input, "if_change", expected.encode()) }
     if !text.is_null() {
+        if versions.is_some() { return shatter.refuse("usage", "Use if_unchanged with Library captures.") }
         if !text.is_str() || drag || !path.is_empty() || !key.is_empty() || !many.is_null() { return shatter.refuse("usage", "Copy either text or files.") }
         if dry { return r#"{"dry":true,"changed":false}"# }
         let source = shatter.text(request, "source_id")
@@ -128,6 +135,8 @@ priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "", pr
         let suffix = if paths.len() > 1 { " (${i+1})" } else { "" }
         let name = "$when$suffix"
         let revision = source_revision(paths[i])
+        let conflict = check_image_at(versions, i, paths.len(), revision)
+        if !conflict.is_empty() { return clipboard_problem(i+1, conflict) }
         let .Some(current) = clipboard_covers(revision.id) else { return clipboard_problem(i+1, shatter.refuse("refused", "The edit is unreadable.")) }
         let reuse = !refreshing.is_empty() && paths[i] != refreshing
         if reuse {
@@ -141,7 +150,7 @@ priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "", pr
         let item = if reuse {
             let prior = shatter.put_text(shatter.put(input, "index", "$i"), "folder", folder)
             shatter.native.call("clipboard.reuse", prior)
-        } else { clipboard_source(paths[i], revision, folder, name, client, dry) }
+        } else { clipboard_source(paths[i], revision, folder, name, client, dry, fresh) }
         if !shatter.text(item, "code").is_empty() { return clipboard_problem(i+1, item) }
         files.push(shatter.text(item, "path"))
         ids.push(revision.id.clone())

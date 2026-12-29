@@ -1,6 +1,7 @@
 #import "image.h"
 
 CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha) CF_RETURNS_RETAINED;
+CGImageRef ShatterCutArea(CGImageRef image, NSRect pixels, NSRect points, CGFloat scale, NSArray *areas, ShatterError error) CF_RETURNS_RETAINED;
 void ShatterDrawDraft(CGImageRef base, NSDictionary *mark);
 
 static inline CGContextRef ShatterCanvas(CGSize size) {

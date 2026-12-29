@@ -49,6 +49,7 @@ pub struct Movie {
     from: f64,
     to: f64,
     at: f64,
+    selections: timeline::SelectionHistory,
     export: Option<export::Form>,
     gif: Gif,
 }
@@ -168,14 +169,15 @@ impl Window {
                 action["if_revision"] = v.revision().clone()
             }
         }
-        let removed = action["action"] == "remove";
+        let operation = field(&action, "action").to_owned();
         let cut_stills = action["idle"] == "cut";
         action["ask"] = json!("video.edit");
         action["id"] = json!(id);
         let generation = self.editor_generation();
         self.run(
             move || {
-                Ok((|| -> Reply<_> {
+                let previous = action["if_revision"].clone();
+                let result = (|| -> Reply<_> {
                     let state = ask(action)?;
                     if cut_stills && state["changed"] == false {
                         return Ok(None);
@@ -188,9 +190,12 @@ impl Window {
                         json!({"path":path,"w":state["w"],"h":state["h"],"duration":state["duration"]})
                     };
                     Ok(Some((meta, state, info)))
-                })())
+                })();
+                let stale = result.is_err()
+                    && (previous.is_null() || ask(json!({"ask":"video.edit","action":"show","id":id,"if_revision":previous})).is_err());
+                Ok((result, stale))
             },
-            move |s, result| {
+            move |s, (result, stale)| {
                 if s.page != "Editor" || s.editor_generation() != generation {
                     return;
                 }
@@ -206,43 +211,42 @@ impl Window {
                         return;
                     }
                     Err(why) => {
-                        s.watch_editor();
-                        if let Some(v) = &mut s.movie {
+                        if !stale && let Some(v) = &mut s.movie {
                             return v.warn(why);
                         }
+                        s.movie = None;
                         s.movie_error = Some(why);
                         return;
                     }
                 };
-                let length = info["duration"].as_f64().unwrap_or_default();
+                let length = state["plan"]["duration"].as_f64().unwrap_or_default();
                 let path = field(&info, "path").to_owned();
                 if length <= 0. || !std::path::Path::new(&path).is_file() {
+                    s.movie = None;
                     s.movie_error = Some("The video file is missing.".into());
                     return;
                 }
                 let step = (1. / state["fps"].as_f64().filter(|n| *n > 0.).unwrap_or(30.)).min(length);
-                let at = s.movie.as_ref().map_or(0., |v| v.at.min((length - step).max(0.)));
                 let output = [info["w"].as_f64().unwrap_or(1.), info["h"].as_f64().unwrap_or(1.)];
-                let selected = s.movie.as_ref().map_or(String::new(), |v| v.selected.clone());
-                s.library.selected = Some(meta.clone());
+                s.library.selected = Some(meta);
                 s.movie_error = None;
                 let source = MediaSource::File(path.clone().into());
                 let player = Player::new(source.clone());
-                let prior = s.movie.as_ref().filter(|v| v.state["id"] == state["id"]);
+                let mut previous = s.movie.take().filter(|v| v.state["id"] == state["id"]);
+                let prior = previous.as_ref();
+                let selected = prior.map_or(String::new(), |v| v.selected.clone());
                 let volume = prior.map_or(0., |v| v.volume);
                 let unmuted = prior.map_or(0.5, |v| v.unmuted);
                 let full = prior.is_some_and(|v| v.full);
                 player.set_volume(volume);
                 player.set_muted(volume == 0. || rune::is_headless());
-                if at > 0. {
-                    player.seek(at)
-                }
                 if let Some(w) = &s.waker {
                     player.set_waker(w.clone())
                 }
-                let span = prior.filter(|v| v.span < v.length).map_or(length, |v| v.span.min(length));
-                let left = prior.map_or(0., |v| v.left.min(length - span));
-                s.movie = Some(Movie {
+                let zoomed = prior.filter(|v| v.span < v.length && v.state["plan"]["spans"] == state["plan"]["spans"]);
+                let span = zoomed.map_or(length, |v| v.span.min(length));
+                let left = zoomed.map_or(0., |v| v.left.min(length - span));
+                let mut movie = Movie {
                     path,
                     player,
                     volume,
@@ -259,7 +263,8 @@ impl Window {
                     step,
                     from: 0.,
                     to: length,
-                    at,
+                    at: 0.,
+                    selections: timeline::SelectionHistory::default(),
                     state,
                     selected,
                     output,
@@ -268,19 +273,21 @@ impl Window {
                     viewport: [0.; 2],
                     drawing: None,
                     label: None,
-                    removed,
+                    removed: operation == "remove",
                     updating: false,
                     export: None,
                     gif: Gif::default(),
-                });
-                if let Some(v) = s.movie.as_mut()
-                    && rune::is_headless()
-                {
+                };
+                if let Some(v) = previous.as_mut() {
+                    movie.restore_timeline(v, &operation);
+                }
+                if rune::is_headless() {
                     let deadline = std::time::Instant::now() + Duration::from_millis(500);
-                    while v.strip.completed() < 12 && std::time::Instant::now() < deadline {
+                    while movie.strip.completed() < 12 && std::time::Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(5))
                     }
                 }
+                s.movie = Some(movie);
                 s.watch_editor();
             },
         )

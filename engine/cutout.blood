@@ -1,0 +1,39 @@
+namespace shatter.engine
+
+pub fn keep_cutout(request: str, client: i32) -> str needs { World } {
+    try { make_cutout(request, client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn make_cutout(request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    let id = shatter.text(request, "id")
+    if !shatter.capture_reference(id) { return shatter.refuse("usage", "Choose a capture ID or latest.") }
+    let source = source_revision(id)
+    if source.identity.is_empty() { return shatter.refuse("not-found", "The picture is no longer available.") }
+    if image_condition(request) is .Some(version) {
+        let conflict = image_matches(version, source.id, source.original)
+        if !conflict.is_empty() { return conflict }
+    }
+    if shatter.video_path(source.original) { return shatter.refuse("usage", "Choose a picture or extract a video frame.") }
+    let stage = "${home()}/run/outbox/transfer-cutout-${std.sys.Clock.now()}"
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let path = "$stage/current.png"
+    let out = "$stage/cutout.png"
+    let plan = shatter.put_text(r#"{"ask":"render"}"#, "out", path)
+    let render = edit_result(shatter.put_text(plan, "id", source.id), client)
+    if !shatter.text(render, "code").is_empty() { return render }
+    let job = shatter.put_text(shatter.put_text("{}", "path", path), "out", out)
+    let cutout = single_picture("image.cutout", job)?
+    if !shatter.text(cutout, "code").is_empty() { return cutout }
+    if scroll_client_gone(client) { return shatter.refuse("refused", "The cutout was canceled.") }
+    let result = if shatter.flag(request, "dry") {
+        let stale = finish_read([source])
+        if !stale.is_empty() { return stale }
+        shatter.copy_fields(r#"{"dry":true,"changed":false}"#, render, ["w", "h"])
+    } else {
+        ingest(out, r#"{"source":"cutout","name":"Cutout.png"}"#, [source])
+    }
+    if !shatter.text(result, "code").is_empty() { return result }
+    result = shatter.copy_fields(result, cutout, ["subjects"])
+    shatter.copy_fields(result, render, ["warning"])
+}

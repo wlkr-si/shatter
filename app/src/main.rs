@@ -36,6 +36,8 @@ struct Window {
     page: &'static str,
     notice: String,
     error: bool,
+    failure_id: u64,
+    failure_key: String,
     library: library::Library,
     editor: editor::Editor,
     editor_generation: Arc<AtomicU64>,
@@ -102,7 +104,13 @@ impl Window {
         }
     }
 
+    fn failed_at(&mut self, key: impl Into<String>) {
+        self.failure_id += 1;
+        self.failure_key = key.into();
+    }
+
     fn fail(&mut self, why: String) {
+        self.failed_at("error");
         self.error = true;
         self.notice = why;
     }
@@ -192,7 +200,7 @@ impl Window {
         self.movie = None;
         self.movie_error = None;
         self.words = None;
-        self.editor = editor::Editor::new();
+        self.editor.leave_page();
         self.editor_generation.fetch_add(1, Ordering::Relaxed);
         if self.page == "Uploaders" && page != self.page {
             self.uploaders.leave();
@@ -212,6 +220,11 @@ impl Window {
     }
 }
 
+fn find_again(edit: &mut TextEdit, key: &'static str, tx: &mut Tx) {
+    edit.set_selection(0, edit.text.len());
+    tx.focus_when_shown(key, true);
+}
+
 fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.page == "Settings" && settings::record(s, e, tx) {
         return true;
@@ -229,9 +242,9 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus_when_shown(format!("tab-{}", page.to_lowercase()), true);
         }
         Key::Command('w') => tx.request_user_close(),
-        Key::Command('f') if s.page == "Settings" => tx.focus("settings-search", true),
+        Key::Command('f') if s.page == "Settings" => find_again(&mut s.settings.search, "settings-search", tx),
         Key::Command('z') if s.page == "Settings" && !tx.text_focused() => s.undo_setting(tx),
-        Key::Command('f') if s.page == "Library" => tx.focus("search", true),
+        Key::Command('f') if s.page == "Library" => find_again(&mut s.library.query, "search", tx),
         Key::Command('r') => {
             if !matches!(s.page, "Library" | "Settings") {
                 s.library_preferences();
@@ -341,6 +354,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if s.page == "Settings" && s.settings.lit() {
         root = root.child(light::page(k));
     }
+    if s.failure_id != 0 && (s.failure_key != "error" || s.error && !s.notice.is_empty()) {
+        root = root.child(rune::el().key(format!("window-failure-{}", s.failure_id)).label(s.failure_key.as_str()).absolute(0., 0.).size(0., 0.).a11y_hidden());
+    }
     if !s.notice.is_empty() {
         let span = (width - 48.).min(480. * k.scale);
         let bottom = match s.page {
@@ -380,6 +396,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if s.capture_menu {
         root = root.child(capture::choices(k, &s.library.prefs));
     }
+    if rune::is_headless() {
+        root = root.child(rune::el().key("window-offscreen").absolute(0., 0.).size(0., 0.).a11y_hidden());
+    }
     if s.ready() {
         root = root.child(rune::el().key("window-ready").absolute(0., 0.).size(0., 0.).a11y_hidden());
     } else if s.pending == 0 && rune::is_headless() {
@@ -392,6 +411,12 @@ fn main() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     if line::init_home(&mut args).is_none() {
         println!("{}", json!({"code":"refused","error":"Use tools/dev or set SHATTER_HOME to a separate absolute directory for this build."}));
+        std::process::exit(7);
+    }
+    let desktop = args.iter().any(|arg| arg == "--shatter-desktop");
+    args.retain(|arg| arg != "--shatter-desktop");
+    if !rune::is_headless() && (args.iter().any(|arg| arg == "--realtime") || (line::development() && !desktop)) {
+        println!("{}", json!({"code":"refused","error":"This session requires offscreen rendering."}));
         std::process::exit(7);
     }
     rune::set_app_id("si.wlkr.shatter.window");

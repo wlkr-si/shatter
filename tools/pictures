@@ -66,7 +66,7 @@ class Demo:
         self.ask("overlay", "trace", "[[27,102],[1173,770]]")
         self.ask("overlay", "trace", "[[718,148],[565,302]]")
         self.ask("overlay", "tool", "highlight")
-        self.ask("overlay", "trace", "[[65,283],[236,332]]")
+        self.ask("overlay", "trace", "[[65,283],[236,332]]", "--control")
         self.ask("overlay", "tool", "callout")
         self.ask("overlay", "style", "#135A70", "regular")
         self.ask("overlay", "trace", "[[693,415],[912,504]]")

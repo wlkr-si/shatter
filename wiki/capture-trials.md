@@ -2,6 +2,17 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.14
+
+- On the sample dashboard, trace (37, 211) to (411, 380). Add an area from (788, 211) to (1160, 380). Draw an arrow in the second, press V and click (153, 271). Undo and redo the arrow, then press Return. The old build kept only the first card. This one exported a 1123 × 169 PNG containing both cards and the arrow. Clicking empty space, a two-point slip, a collapsed drag and a canceled replacement also kept the previous marks.
+- Revisit the first area and add an ellipse from (841, 467) to (983, 732). Number all three in order, then add step 4 on the first. Undo all four from area 1 and redo them from area 2. Removing step 2 closed the gap. Undo restored the numbers. Separate produced three pictures in creation order with steps 1 and 2, 1, and 1. L recalled all three outlines. A separate four-area trial continued numbering at 5 in the editor.
+- In the settings example, trace two rows from x 370 to 1134 with y ranges 469–555 and 570–645. Press 1, then click (432, 584). In both states the toolbar stayed at y 659 and the click selected the second row. After removing an area, pressing 1 twice kept the remaining selection open. A click inside a nested ellipse chose it. A click in the transparent corner chose the rectangle behind it.
+- Trace (360, 120) to (1147, 278). Add a step at (766, 161), press V and F and begin tracing a replacement. Delete and Escape both restored the rectangle with the step. Undo and redo still worked. A finished freehand replacement kept the step in the saved picture.
+- Swipe from (817, 307) to (950, 307) on the second dashboard card. The old result matched the bare crop. The highlighter changed 2,034 pixels at 1×, with a 14-pixel stroke. A 2× selection exported a 28-pixel stroke. Also check a vertical swipe, a curve, Shift, Control, moving, changing weight, Undo, Redo and independent pen color.
+- Repeat the floating panel, overlapping windows, thin strips, text entry and freehand resize checks below. Both panel sizes, the compact strip, underlying window and drag across the edge matched the intended pixels.
+
+The signed build ran the guide in 144 commands. All 20 pictures matched 0.0.13. Across the guide and six focused runs, 1,006 samples saw no desktop windows or activations.
+
 ## What ran in 0.0.13
 
 - Import the dashboard and receipt examples into a fresh development Library. At 1120 × 760, press the two `select-ID` controls and `compare` without a wait or picture between them. Repeat with `window click 467 738` for the last action. In 0.0.12 both paths could move the pair to Trash. The signed fix opened the divider on six consecutive attempts, alternating the two paths. Each time the Library still held both captures.

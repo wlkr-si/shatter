@@ -129,6 +129,7 @@ pub fn Selection.rewind(mut s: Selection, redo: bool) -> str {
         else if change.area <= s.areas.len() { reverse_pick(mut s.areas[change.area-1].strokes, change) }
         else { .None }
     let .Some(next) = inverse else { return "That mark has changed." }
+    if !change.replace && change.pose.is_none() { s.number_steps() }
     if redo { s.history.push(next) } else { s.undone.push(next) }
     s.draft = PickStroke {}
     s.selected = if change.area == 0 && change.pose.is_some() { change.index + 1 } else { 0 }
@@ -142,10 +143,16 @@ pub fn Selection.forget_strokes(mut s: Selection) {
     s.undone = s.undone.filter { change => change.area != 0 }
 }
 
+priv fn PickChange.reassign(mut change: PickChange, from: u64, to: u64) {
+    if change.area == from { change.area = to }
+    else if from == 0 && change.area >= to { change.area += 1 }
+    else if to == 0 && change.area > from { change.area -= 1 }
+}
+
 pub fn Selection.reassign_strokes(mut s: Selection, from: u64, to: u64) {
     s.selected = 0
-    for change in mut s.history { if change.area == from { change.area = to } }
-    for change in mut s.undone { if change.area == from { change.area = to } }
+    for change in mut s.history { change.reassign(from,to) }
+    for change in mut s.undone { change.reassign(from,to) }
 }
 
 priv fn mark_at(strokes: Vec<PickStroke>, x: i64, y: i64) -> u64 {
@@ -165,6 +172,7 @@ pub fn Selection.erase_stroke(mut s: Selection, number: u64, area: u64 = 0) -> b
         else { reverse_pick(mut s.areas[area-1].strokes, change) }
     let .Some(next) = inverse else { return false }
     s.selected = 0
+    s.number_steps()
     s.remember(next)
     true
 }
@@ -212,7 +220,7 @@ priv fn PickStroke.handles(m: PickStroke) -> Vec<PickPoint> {
     if m.kind == "arrow" || m.kind == "line" || m.kind == "callout" || m.kind == "magnify" || m.kind == "clone" {
         return [PickPoint { x: m.x, y: m.y }, PickPoint { x: m.x2, y: m.y2 }]
     }
-    if m.anchor_only() || m.kind == "pen" { return [] }
+    if m.anchor_only() || !m.points.is_empty() { return [] }
     [PickPoint { x: m.x, y: m.y }, PickPoint { x: m.x2, y: m.y2 },
         PickPoint { x: m.x, y: m.y2 }, PickPoint { x: m.x2, y: m.y }]
 }
@@ -223,7 +231,9 @@ pub fn Selection.guides(s: Selection) -> str {
     let handles = m.handles()
     if !handles.is_empty() { return "{\"points\":${std.json.encode(handles)}}" }
     let box = m.limits()
-    let margin = if m.kind == "step" && m.layout.is_none() { 21 } else { 4 }
+    let margin = if m.kind == "step" && m.layout.is_none() { 21 }
+        else if m.kind == "marker" && !m.points.is_empty() { if m.weight == "bold" { 17 } else if m.weight == "thin" { 6 } else { 10 } }
+        else { 4 }
     if m.label() && m.layout.is_none() {
         box.w = std.num.max<i64>(24, std.text.char_count(m.text).to_i64()*11)
         box.h = 27

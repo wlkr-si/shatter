@@ -54,10 +54,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Remember dimensions | Ran | `overlay size 300 200`, `overlay size save`, `overlay size off`. |
 | Rectangle | Ran | `overlay shape ellipse` or `rectangle` before a drag. For `freehand` use down, move and up. |
 | Ellipse | Ran | `overlay shape ellipse` or `rectangle` before a drag. For `freehand` use down, move and up. |
-| Freehand | Ran | `overlay shape ellipse` or `rectangle` before a drag. For `freehand` use down, move and up. |
-| Multiple areas | Ran | `overlay area add`, draw again and set `overlay combine joined` or `separate`. Checked state only. |
-| Joined output choice | Ran | `overlay area add`, draw again and set `overlay combine joined` or `separate`. Checked state only. |
-| Separate output choice | Ran | `overlay area add`, draw again and set `overlay combine joined` or `separate`. Checked state only. |
+| Freehand | Ran | Redraw a marked rectangle with F. Delete restored the rectangle and step, and a finished outline kept the step in the PNG. Resizing a freehand outline back to its original bounds reproduced the same pixels. |
+| Multiple areas | Ran | `overlay area 1` and a click inside the first area both preserved the other area and its arrow. Tested a nested oval, a label correction and a four-area export. |
+| Joined output choice | Ran | `overlay combine joined` kept two dashboard cards and the arrow in a 1123 × 169 PNG. Four steps kept their drawing order after switching areas and Undo. |
+| Separate output choice | Ran | `overlay combine separate` exported three areas in creation order. Steps restarted at 1. L restored the same rectangles and ellipse. |
 | Pre-capture arrow | Ran | `overlay tool arrow`, drag, `overlay shot FILE`, `overlay undo`. |
 | Undo last mark | Ran | `overlay tool arrow`, drag, `overlay shot FILE`, `overlay undo`. |
 | Dismiss selection | Ran | `overlay close`. |

@@ -1,0 +1,166 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct PickArea {
+    pub rect: PickBox = PickBox {}
+    pub shape: str = "rectangle"
+    pub points: Vec<PickPoint> = []
+    pub strokes: Vec<PickStroke> = []
+    @std.Json(omit_empty: true) pub outline: Option<PickOutline> = .None
+}
+
+pub fn PickBox.union(a: PickBox, b: PickBox) -> PickBox {
+    if !a.valid() { return b }
+    if !b.valid() { return a }
+    let x = std.num.min(a.x,b.x)
+    let y = std.num.min(a.y,b.y)
+    PickBox { x, y, w: std.num.max(a.x + a.w, b.x + b.w) - x, h: std.num.max(a.y + a.h, b.y + b.h) - y }
+}
+
+pub fn Selection.extent(s: Selection) -> PickBox {
+    let box = if s.fixed || s.window.is_some() || s.areas.is_empty() { s.rect } else { PickBox {} }
+    for area in s.areas { box = box.union(area.rect) }
+    box
+}
+
+pub fn Selection.control_rows(s: Selection) -> str {
+    let occupied: Vec<PickBox> = [s.rect]
+    for area in s.areas { occupied.push(area.rect) }
+    occupied.sort_by { a,b => std.Ord.cmp(a.y,b.y) }
+    let rows: Vec<PickBox> = []
+    let y = s.bounds.y
+    let limit = s.bounds.y + s.bounds.h
+    for r in occupied {
+        if r.y > y { rows.push(PickBox { x: s.bounds.x, y, w: s.bounds.w, h: r.y-y }) }
+        y = std.num.max(y,r.y+r.h)
+    }
+    if y < limit { rows.push(PickBox { x: s.bounds.x, y, w: s.bounds.w, h: limit-y }) }
+    std.json.encode(rows)
+}
+
+pub fn Selection.area(s: Selection) -> PickArea {
+    let strokes = s.strokes.clone()
+    if s.draft.visible() {
+        if s.editing > 0 && s.editing <= strokes.len() { strokes[s.editing-1] = s.draft.clone() }
+        else { strokes.push(s.draft.clone()) }
+    }
+    PickArea { rect: s.rect, shape: s.shape.clone(), points: s.points.clone(), strokes }
+}
+
+pub fn Selection.ordered_areas(s: Selection) -> Vec<PickArea> {
+    let areas = s.areas.clone()
+    if s.fixed || s.window.is_some() || areas.is_empty() {
+        areas.insert(s.active_area-1, s.area()) catch { NotFound {} => return [] }
+    }
+    areas
+}
+
+priv fn Selection.keep_area(mut s: Selection) -> str {
+    if !s.label_warning().is_empty() { return "Enlarge this area or adjust its marks first." }
+    s.commit_stroke()
+    let area = s.area()
+    area.outline = s.outline.clone()
+    let n = s.active_area
+    s.areas.insert(n-1, area) catch { NotFound {} => return "Choose an area first." }
+    s.reassign_strokes(0,n)
+    s.active_area = s.areas.len()+1
+    s.outline = .None
+    s.rect = PickBox {}
+    s.strokes.clear()
+    s.points.clear()
+    s.fixed = false
+    s.more = false
+    ""
+}
+
+priv fn Selection.take_area(mut s: Selection, n: u64) -> str {
+    let .Ok(previous) = try s.areas.remove(n-1) else { return "There is no earlier area." }
+    s.forget_strokes()
+    s.reassign_strokes(n,0)
+    s.active_area = n
+    s.redraw_freehand = false
+    s.rect = previous.rect
+    s.shape = previous.shape
+    s.outline = previous.outline
+    s.points = previous.points
+    s.strokes = previous.strokes
+    s.fixed = true
+    s.size = PickBox {}
+    s.window = .None
+    s.untrimmed = PickBox {}
+    s.trimmed = PickBox {}
+    s.more = false
+    s.next_tool = ""
+    if s.aspect { s.ratio = s.rect }
+    ""
+}
+
+pub fn Selection.visit_area(mut s: Selection, n: u64) -> str {
+    if s.dragging { return "Finish dragging first." }
+    if s.mode != "capture" { return "Choose capture mode first." }
+    let total = s.areas.len() + (if s.fixed { 1 } else { 0 })
+    if n == 0 || n > total { return "Choose an existing area." }
+    if s.fixed {
+        if n == s.active_area { s.redraw_freehand = false; return "" }
+        let problem = s.keep_area()
+        if !problem.is_empty() { return problem }
+    }
+    s.take_area(n)
+}
+
+pub fn Selection.change_area(mut s: Selection, key: str) -> str {
+    if s.dragging { return "Finish dragging first." }
+    let next = s.next_tool.clone()
+    let problem = s.choose("select")
+    if !problem.is_empty() { return problem }
+    if !s.fixed && (key == "rectangle" || key == "ellipse" || key == "freehand" || key == "more") { s.next_tool = next }
+    match key {
+        "more" => { s.more = !s.more }
+        "joined" | "separate" => {
+            s.combine = key.clone()
+            s.number_steps()
+        }
+        "rectangle" | "ellipse" | "freehand" => {
+            if key == "freehand" && s.fixed {
+                s.redraw_freehand = true
+            } else if key != s.shape {
+                if key == "freehand" {
+                    s.rect = PickBox {}
+                    s.fixed = false
+                    s.size = PickBox {}
+                }
+                s.shape = key.clone()
+                s.outline = .None
+                s.points.clear()
+            }
+            s.more = false
+        }
+        "add" => {
+            if !s.fixed || !s.rect.valid() { return "Select the first area before adding another." }
+            if s.areas.len() >= 15 { return "Use up to 16 areas at a time." }
+            return s.keep_area()
+        }
+        "remove-area" => {
+            if s.areas.is_empty() { return "There is no earlier area." }
+            let n = if s.active_area > 1 { s.active_area-1 } else { 1 }
+            let issue = s.take_area(n)
+            if !issue.is_empty() { return issue }
+            s.number_steps()
+        }
+        _ => return "Choose a shape, add or remove an area, or choose joined or separate.",
+    }
+    ""
+}
+
+pub fn area_marks(areas: Vec<PickArea>, index: u64, frame: PickFrame) -> str {
+    let marks: Vec<str> = []
+    let r = frame.rect
+    for i in 0..areas.len() {
+        for m in areas[i].strokes {
+            let hides = m.kind == "redact" || m.kind == "pixelate"
+            let meets = std.num.min(m.x, m.x2) < r.x + r.w && std.num.max(m.x, m.x2) > r.x && std.num.min(m.y, m.y2) < r.y + r.h && std.num.max(m.y, m.y2) > r.y
+            if i == index || (hides && meets) { marks.push(stroke_json(m, frame, areas[i].rect)) }
+        }
+    }
+    "[${std.text.join(marks, ",")}]"
+}

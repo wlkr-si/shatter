@@ -175,8 +175,8 @@ priv fn clear_pick_files(groups: Vec<PickGroup>) needs { std.sys.Fs } {
 priv fn finish_areas(state: PickState, token: str, exit: str, request: str, human: bool) -> str needs { World } {
     let s = state.selection
     let bounds = s.extent()
-    let areas = s.areas.clone()
-    if s.fixed || s.window.is_some() || areas.is_empty() { areas.push(s.area()) }
+    let areas = s.ordered_areas()
+    if areas.is_empty() { return shatter.refuse("conflict", "Choose an area first.") }
     let groups: Vec<PickGroup> = []
     let root = "${home()}/run/outbox/transfer-pick-${state.session}-${std.sys.Clock.now()}"
     if s.combine == "separate" && areas.len() > 1 {
@@ -378,6 +378,9 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
         if handles != "[]" { update.push(",\"region_handles\":$handles") }
     }
     if !state.selection.dragging && state.selection.mode == "capture" {
+        if state.selection.fixed && !state.selection.areas.is_empty() {
+            update.push(",\"control_rows\":${state.selection.control_rows()}")
+        }
         let style = state.selection.style()
         if style != "{}" { update.push(",\"style\":$style") }
     }
@@ -663,6 +666,11 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         let alternate = shatter.pick_alternate(state.options,std.text.ascii_lower_str(raw),mods.shift)
         if !alternate.is_empty() { key = alternate; fit = false }
         let number = if raw.len() == 1 { std.num.parse_u64(raw) ?? 0 } else { 0 }
+        if number > 0 && !mods.shift && !state.selection.dragging && (state.selection.fixed || !state.selection.areas.is_empty()) {
+            let problem = state.selection.visit_area(number)
+            if !problem.is_empty() { return shatter.refuse("refused",problem) }
+            return pick_update(mut state,current,request,token,false,false)
+        }
         if !state.selection.dragging && (raw == "space" || raw == "~" || raw == "tilde" || number > 0 && !mods.shift) {
             if !state.selection.areas.is_empty() { return shatter.refuse("busy", "Finish the joined areas first.") }
             let rect = state.selection.bounds
@@ -693,6 +701,9 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         if !state.selection.panel.is_empty() { state.selection.panel = "" }
         else if !state.selection.dragging && state.selection.draft.label() { state.selection.cancel_label() }
         else if state.selection.selected > 0 { state.selection.cancel_adjust() }
+        else if state.selection.redraw_freehand || state.selection.dragging && state.selection.before_drag.rect.valid() {
+            let _ = state.selection.press("delete",mods)
+        }
         else { return close_pick(token) }
         return pick_update(mut state, current, request, token, false, false)
     }
@@ -901,8 +912,10 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         let op = if action == "area" && key == "undo" { "remove-area" } else { key.clone() }
         if action == "shape" && op != "rectangle" && op != "ellipse" && op != "freehand" { return shatter.refuse("usage", "Choose rectangle, ellipse or freehand.") }
         if action == "combine" && op != "joined" && op != "separate" { return shatter.refuse("usage", "Choose joined or separate.") }
-        if action == "area" && op != "add" && op != "remove-area" { return shatter.refuse("usage", "Choose area add or undo.") }
-        let problem = state.selection.change_area(op)
+        let problem = if action == "area" && op != "add" && op != "remove-area" {
+            let n = std.num.parse_u64(raw) ?? { return shatter.refuse("usage", "Choose area add, undo or an area number.") }
+            state.selection.visit_area(n)
+        } else { state.selection.change_area(op) }
         if !problem.is_empty() { return shatter.refuse("usage", problem) }
     } else if action == "type" {
         if !marking || !state.selection.type_text(shatter.text(request, "text"), if shatter.flag(request, "replace") { .Replace } else { .Append }) {

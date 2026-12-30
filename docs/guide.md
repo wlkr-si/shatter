@@ -12,7 +12,7 @@ Hold **Command** as you release to adjust the selection or mark it up. Press **R
 
 ### Point something out
 
-Press **A** before or during the drag. When you let go, the selection stays open with Arrow ready. Drag from the tail to the tip. Hold **Shift** to keep it straight. Pick another tool under **Mark up** or press **M** to highlight.
+Press **A** before or during the drag. When you let go, the selection stays open with Arrow ready. Drag from the tail to the tip. Hold **Shift** to keep it straight. Pick another tool under **Mark up** or press **M** and swipe to highlight. Hold **Shift** for a straight highlight or **Control** for a filled rectangle.
 
 ![The Mark up menu over a dashboard](pictures/markup.png)
 
@@ -20,7 +20,7 @@ Press **T** and click to write. For a callout, press **Shift–T** and drag from
 
 To fix a typo, press **V** and double-click the words. You can also select a label and press **T**. Type to replace it or click inside to change one word. The label stays in its layer and a callout keeps pointing to the same spot.
 
-Press **V** and drag a mark to move it. You can also hold **Option** and drag it while drawing. Pull an end to redirect an arrow. Press the **comma** key to change the selected mark’s color or weight. The highlighter remembers its own color.
+Press **V** and drag a mark to move it. You can also hold **Option** and drag it while drawing. Pull an end to redirect an arrow. Press the **comma** key to change the selected mark’s color or weight. The highlighter remembers its own color and weight.
 
 ![An arrow selected by its endpoints with the color and weight controls open](pictures/move-arrow.png)
 
@@ -34,7 +34,11 @@ For an irregular shape, press **F** before dragging. Trace the outline and let g
 
 Hold **Command** as you release to adjust the outline. Drag inside to move it or pull a white handle to resize it. A thin strip has four handles spaced away from its center, so you can still grab it. **Control** and the arrow keys adjust the lower right. **Option** and the arrow keys adjust the upper left. Hold **Shift** for ten points at a time. Press **Delete** during a drag to cancel that change. If the toolbar is in the way, press **Backslash** to hide or show it.
 
-To capture two parts of the screen, hold **Command** as you finish the first. Press **+** and draw the second. Press **J** to keep the areas together with transparent gaps, or **K** to make separate pictures. Press **Return** to finish.
+To capture two parts of the screen, hold **Command** as you finish the first. Press **+** and draw the second. Press **V** and click inside either area to adjust it. Use **1** through **9** to reach an area hidden behind another. The number beside the dimensions shows which area is active. Press **−** to remove that area.
+
+Press **J** to keep the areas together with transparent gaps. Step numbers follow the order you drew them in. Press **K** to make separate pictures in the order you selected the areas. Steps start at 1 in each picture. Press **Return** to finish.
+
+To redraw an existing selection by hand, press **F** and trace the new outline. **Escape** or **Delete** during the drag restores the previous selection and marks.
 
 Press **L** in the next selection to bring the areas back for adjustment. **Capture Last Area** repeats a single or joined selection, including its solid covers and pixelation. Use **L** for separate pictures. Check the covers before sharing if the content moved.
 

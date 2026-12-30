@@ -36,7 +36,6 @@ pub fn Selection.set_style(mut s: Selection, color: str, weight: str) -> str {
     if tool.is_empty() { return "Choose a pen, shape, arrow, highlighter or label first." }
     if color.is_empty() && weight.is_empty() { return "Choose a color or weight." }
     if !weight.is_empty() && weight != "thin" && weight != "regular" && weight != "bold" { return "Choose thin, regular or bold." }
-    if tool == "marker" && !weight.is_empty() { return "Drag the highlighter to set its size." }
     if s.editing > 0 {
         if !color.is_empty() {
             if brush_color(tool, color).is_empty() { return "Use red, amber, yellow, green, blue, black, white, default or #RRGGBB." }
@@ -47,6 +46,7 @@ pub fn Selection.set_style(mut s: Selection, color: str, weight: str) -> str {
     }
     if s.selected > 0 {
         let i = s.selected-1
+        if tool == "marker" && s.strokes[i].points.is_empty() && !weight.is_empty() { return "Drag a corner to resize this highlight." }
         let prior = s.strokes[i].pose()
         if !color.is_empty() {
             if brush_color(tool, color).is_empty() { return "Use red, amber, yellow, green, blue, black, white, default or #RRGGBB." }
@@ -61,7 +61,10 @@ pub fn Selection.set_style(mut s: Selection, color: str, weight: str) -> str {
         let selected = if color == "default" { "" } else { color.clone() }
         if tool == "marker" { s.highlighter = selected } else { s.ink = selected }
     }
-    if !weight.is_empty() { s.weight = if weight == "regular" { "" } else { weight.clone() } }
+    if !weight.is_empty() {
+        let value = if weight == "regular" { "" } else { weight.clone() }
+        if tool == "marker" { s.highlighter_weight = value } else { s.weight = value }
+    }
     if s.draft.label() { style_draft(mut s) }
     ""
 }
@@ -70,7 +73,7 @@ priv fn style_draft(mut s: Selection) {
     let tool = s.brush()
     if tool.is_empty() { return }
     s.draft.ink = if tool == "marker" { s.highlighter.clone() } else { s.ink.clone() }
-    if tool != "marker" { s.draft.weight = s.weight.clone() }
+    s.draft.weight = if tool == "marker" { s.highlighter_weight.clone() } else { s.weight.clone() }
 }
 
 pub fn Selection.style(s: Selection) -> str {
@@ -82,9 +85,10 @@ pub fn Selection.style(s: Selection) -> str {
     let color = brush_color(tool, if selected.is_empty() { "default" } else { selected })
     let style = std.json.object()
     style.push("color", .Str { value: color })
-    if tool != "marker" {
+    if tool != "marker" || s.selected == 0 || !s.strokes[s.selected-1].points.is_empty() {
         let weight = if s.editing > 0 { s.draft.weight.clone() }
-            else if s.selected > 0 { s.strokes[s.selected-1].weight.clone() } else { s.weight.clone() }
+            else if s.selected > 0 { s.strokes[s.selected-1].weight.clone() }
+            else if tool == "marker" { s.highlighter_weight.clone() } else { s.weight.clone() }
         style.push("weight", .Str { value: if weight.is_empty() { "regular" } else { weight } })
     }
     if s.panel == "style" {
@@ -109,4 +113,47 @@ priv fn draw_style(m: PickStroke, mut mark: Map<str, std.json.Value>) {
     let size = if key == "size" { if m.weight == "thin" { n * 0.75 } else { n * 1.5 } }
         else if m.weight == "thin" { n / 2.0 } else { n * 2.0 }
     place_number(mut mark, key, std.num.max(1.0, size.round()))
+}
+
+@derive(Copy)
+priv struct PickStep {
+    area: u64
+    index: u64
+    order: u64
+}
+
+priv fn Selection.steps(s: Selection) -> Vec<PickStep> {
+    let steps: Vec<PickStep> = []
+    for a in 0..(s.areas.len()+1) {
+        let strokes = if a == 0 { s.strokes } else { s.areas[a-1].strokes }
+        for i in 0..strokes.len() {
+            if strokes[i].step_order is .Some(order) { steps.push(PickStep { area: a, index: i, order }) }
+        }
+    }
+    steps
+}
+
+pub fn Selection.start_step(mut s: Selection) {
+    let order = 1u64
+    let number = 1u64
+    for step in s.steps() {
+        order = std.num.max(order,step.order+1)
+        if s.combine == "joined" || step.area == 0 { number += 1 }
+    }
+    s.draft.step_order = .Some(order)
+    s.draft.n = number
+}
+
+pub fn Selection.number_steps(mut s: Selection) {
+    let steps = s.steps()
+    if s.combine == "joined" { steps.sort_by { a,b => std.Ord.cmp(a.order,b.order) } }
+    let area = 0u64
+    let number = 0u64
+    for step in steps {
+        if s.combine == "separate" && area != step.area { number = 0 }
+        area = step.area
+        number += 1
+        if area == 0 { s.strokes[step.index].n = number }
+        else { s.areas[area-1].strokes[step.index].n = number }
+    }
 }

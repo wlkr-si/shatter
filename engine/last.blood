@@ -133,6 +133,7 @@ priv fn restore_area(mut state: PickState, marking: bool) -> str needs { World }
         return shatter.refuse("not-found", "The last area does not fit this picture. Select it again.")
     }
     state.selection.areas = last.areas.clone()
+    state.selection.active_area = last.areas.len()+1
     state.selection.combine = if last.separate { "separate" } else { "joined" }
     state.selection.more = false
     state.selection.change_area("remove-area")

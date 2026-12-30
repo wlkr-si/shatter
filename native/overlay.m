@@ -95,6 +95,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSDictionary *style;
 @property NSDictionary *guides;
 @property NSArray *regionHandles;
+@property NSArray *controlRows;
 @property BOOL trackDraft;
 @property BOOL pending;
 @property NSUInteger replacing;
@@ -498,6 +499,27 @@ static CGFloat ToolWidth(NSArray *tool, CGFloat row) {
   return [tool[2] length] ? row : 46;
 }
 
+static CGFloat ClearRow(SHFrozen *f, NSRect screen, NSRect frame, NSRect avoid) {
+  CGFloat best = NSMinY(frame), distance = CGFLOAT_MAX;
+  CGFloat gap = NSIsEmptyRect(avoid) ? 14 : 10;
+  for (NSDictionary *row in f.controlRows) {
+    NSRect space = NSIntersectionRect(screen,Box(row));
+    CGFloat low = NSMinY(space)+gap, high = NSMaxY(space)-gap-NSHeight(frame);
+    if (high < low) continue;
+    CGFloat y = MIN(MAX(NSMinY(frame),low),high);
+    NSRect candidate = NSMakeRect(NSMinX(frame),y,NSWidth(frame),NSHeight(frame));
+    if (!NSIsEmptyRect(avoid) && NSIntersectsRect(NSInsetRect(avoid,-5,-5),candidate)) {
+      CGFloat above = NSMinY(avoid)-6-NSHeight(frame), below = NSMaxY(avoid)+6;
+      if (above >= low && (below > high || y-above <= below-y)) y = above;
+      else if (below <= high) y = below;
+      else continue;
+    }
+    CGFloat delta = fabs(y-NSMinY(frame));
+    if (delta < distance) { best = y; distance = delta; }
+  }
+  return best;
+}
+
 static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   NSDictionary *s = f.selection;
   if (!f || [s[@"dragging"] boolValue] || [s[@"hidden"] boolValue]) return @[];
@@ -643,6 +665,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   } else {
     y = Fit(NSMaxY(r)-h-12,h,top,NSMaxY(screen)-8);
   }
+  if (!dock) y = ClearRow(f,screen,NSMakeRect(x,y,w,h),NSZeroRect);
   NSString *active = !choosing && choice ? @"tools" : drawing;
   if (dock && !choosing && !choice) active = picking ? s[@"format"] : s[@"mode"] ?: @"capture";
   NSMutableArray *buttons = [NSMutableArray array];
@@ -1201,6 +1224,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       size = [NSString stringWithFormat:@"%.0f × %.0f", r.size.width*scale, r.size.height*scale];
       if ([s[@"window"][@"count"] integerValue] > 1)
         size = [NSString stringWithFormat:@"%@ of %@   %@",s[@"window"][@"index"],s[@"window"][@"count"],size];
+      else if ([s[@"fixed"] boolValue] && [s[@"areas"] count])
+        size = [NSString stringWithFormat:@"%@ of %lu   %@",s[@"active_area"],(unsigned long)[s[@"areas"] count]+1,size];
+      if ([s[@"redraw_freehand"] boolValue]) size = [@"Freehand   " stringByAppendingString:size];
       if ([s[@"next_tool"] length]) {
         NSArray *next = DrawingChoice(s[@"next_tool"]);
         if (next) size = [NSString stringWithFormat:@"%@   %@",next[1],size];
@@ -1223,6 +1249,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
           else if (NSMinY(bar) >= NSMaxY(r)) y = NSMaxY(r)-36;
           else y = above >= NSMinY(screen)+4 ? above : below;
         }
+        y = ClearRow(f,screen,NSMakeRect(x,y,w,26),bar);
         if (y >= NSMinY(screen)+4 && y+26 <= NSMaxY(screen)-4) badge = NSMakeRect(x,y,w,26);
       }
     }
@@ -2469,6 +2496,7 @@ void ShatterOpenOverlay(void) {
       frozen.style = input[@"style"];
       frozen.guides = input[@"guides"];
       frozen.regionHandles = input[@"region_handles"];
+      frozen.controlRows = input[@"control_rows"];
       frozen.ruler = input[@"ruler"];
       NSPoint at = NSMakePoint([model[@"x"] doubleValue],[model[@"y"] doubleValue]);
       frozen.hoverRun = [model[@"mode"] isEqual:@"ruler"] && [model[@"hovering"] boolValue] && NSPointInRect(at,frozen.bounds) ? [frozen runAt:at] : nil;

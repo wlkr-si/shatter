@@ -138,7 +138,9 @@ Use the same critically damped spring in the shutter and the window. Divide 9.25
 
 Highlight the frontmost window at the pointer, including floating panels. When cycling through the stack, put the position beside the dimensions. Keep a thin selection easy to grab by showing just the four side handles and leaving the center clear.
 
-Keep the initial drag fast. A tool chosen before the release keeps the selection on screen, ready to draw. Keep the familiar tools in reach and put the rest in **Mark up**. Show the selected mark’s handles on the picture and its color and weight on the plate. Keep the highlighter’s color separate from the pen.
+Keep the initial drag fast. A tool chosen before the release keeps the selection on screen, ready to draw. Keep the familiar tools in reach and put the rest in **Mark up**. Show the selected mark’s handles on the picture and its color and weight on the plate. The highlighter follows the hand and keeps its own color and weight.
+
+When several areas are selected, show the active number beside the dimensions. Keep the controls and the size label clear of neighboring areas when space permits. Favor a smaller area inside a larger one when clicking through empty space. Give visible marks and handles first priority. Keep areas in creation order and steps in drawing order.
 
 Use the same names for drawing tools in the selector and editor. Keep Arrow and Step active between marks. Label the three crop shapes and show transparent pixels on a quiet checkerboard. Use **1** for actual size and **Command–0** for Fit. Show typed labels on the picture before committing them. Keep the whole label as one undo step. Keep the text visible as it grows near an edge. Keep a callout’s tip on its subject. If the words cannot fit, show the draft beside the selection until it fits. Double-clicking a label selects its words for replacement. Escape cancels that change and leaves the selection in place.
 

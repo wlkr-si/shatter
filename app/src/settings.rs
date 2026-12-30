@@ -52,6 +52,7 @@ const SETTINGS: &[(&str, &str, &str)] = &[
     ("ask_after_capture", "Ask what to do with new captures", "After capture"),
     ("save_after_capture", "Save new captures", "After capture"),
     ("copy_after_capture", "Copy new captures", "After capture"),
+    ("hotkey_copy-last", "Copy last capture shortcut", "After capture"),
     ("save_folder", "Save folder", "After capture"),
     ("update_saved_copy", "Update saved copies after editing", "After capture"),
     ("optimize_png", "Optimize PNG size", "After capture"),

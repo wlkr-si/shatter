@@ -25,7 +25,7 @@ priv fn base_keys(stored: std.json.Value) -> str needs { World } {
 
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
-    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "edit-last", "share-last", "library", "settings", "quit"] {
+    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "copy-last", "edit-last", "share-last", "", "library", "settings", "quit"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
@@ -41,6 +41,7 @@ priv fn menu_for(table: str) -> str needs { World } {
             "tools-menu" => "Tools",
             "scroll" => "Capture Scrolling Area",
             "scroll-stop" => "Stop Scroll Capture",
+            "copy-last" => "Copy Last Capture",
             "edit-last" => "Edit Last Capture",
             "share-last" => "Share Last Capture…",
             "library" => "Library",
@@ -244,7 +245,17 @@ priv fn preview_capture(request: str) -> str needs { World } {
     toast_publish(preview, revision)
 }
 
-pub fn desk(name: str, request: str) -> str needs { World } {
+priv fn copy_last(request: str, client: i32 = -1, human: bool = false) -> str needs { World } {
+    let item = capture("latest")
+    if !shatter.text(item, "error").is_empty() { return item }
+    let id = shatter.text(item, "id")
+    let input = shatter.copy_fields(shatter.put_text(r#"{"ask":"clipboard.write"}"#, "id", id), request, ["pasteboard", "dry"])
+    let result = write_clipboard(input, client)
+    if human && shatter.flag(result, "changed") && shatter.text(result, "error").is_empty() { play_cue("copy") }
+    shatter.put_text(result, "id", id)
+}
+
+pub fn desk(name: str, request: str, client: i32) -> str needs { World } {
     if name == "keys.list" { return key_status() }
     if name == "keys.set" { return replace_keys(request) }
     if name == "tray.state" || name == "toast.state" { return shatter.native.call(name, "{}") }
@@ -265,10 +276,13 @@ pub fn desk(name: str, request: str) -> str needs { World } {
         return shatter.refuse("not-found", "Choose a button from toast state.")
     }
     if name == "toast.show" { return preview_capture(shatter.put(request, "ephemeral", "false")) }
-    if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
+    let copying = (name == "keys.press" || name == "tray.press") && action == "copy-last"
+    if (name == "keys.press" || name == "tray.press") && !shatter.field(request, "pasteboard").is_null() {
+        if !copying || shatter.text(request, "pasteboard").trim().is_empty() { return shatter.refuse("usage", "Give copy-last a pasteboard name.") }
+    }
+    if shatter.flag(request, "dry") && !copying { return r#"{"changed":false,"dry":true}"# }
     match name {
         "keys.press" | "tray.press" => {
-            let action = shatter.text(request, "name")
             let input = request.clone()
             if name == "tray.press" {
                 let tray = shatter.native.call("tray.state", "{}")
@@ -291,6 +305,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
                 if (action != "region" && action != "last" && action != "text") || !path.starts_with("/") { return shatter.refuse("usage", "Only region, last and text take an absolute picture path.") }
                 if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "The sample picture was not found.") }
             }
+            if copying { return copy_last(input, client) }
             if !shatter.text(request, "path").is_empty() { return desk_action(request) }
             let kind = if name == "tray.press" { "tray" } else { "key" }
             shatter.native.call("desk.press", shatter.put(shatter.put_text(input, "kind", kind), "synthetic", "true"))
@@ -383,15 +398,8 @@ priv fn desk_action(input: str) -> str needs { World } {
     if event == "tray" && name == "share-last" {
         return system_request("{\"ask\":\"system.share\",\"id\":\"latest\",\"front\":$front}")
     }
-    if event == "tray" && name == "edit-last" {
-        let folder = "${home()}/captures"
-        let ids = capture_ids(folder) ?? []
-        for id in ids {
-            let item = capture_record(folder, id) ?? "{}"
-            if shatter.text(item, "kind") == "image" { return open_capture_editor(id, front) }
-        }
-        return shatter.refuse("not-found", "Capture a picture first.")
-    }
+    if name == "copy-last" { return copy_last(input, -1, front && !shatter.flag(input, "synthetic")) }
+    if event == "tray" && name == "edit-last" { return open_capture_editor("latest", front) }
     if event == "tray" && (name == "library" || name == "settings" || name == "tools") {
         return window_request("{\"ask\":\"window.show\",\"page\":\"$name\",\"front\":$front}")
     }

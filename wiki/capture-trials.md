@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.17
+
+Import the settings example and then the dashboard. Put unrelated text on a named pasteboard. Use `tray press copy-last --pasteboard NAME`, add a label, replace the pasteboard text and use `keys press copy-last --pasteboard NAME`. Move the label and copy again. All four PNG and four TIFF reads matched their 1200 × 800 exports pixel for pixel. A joined selection with an arrow and a label matched too. The dry run, hidden menu item and invalid options left the text alone. An empty Library returned `not-found`.
+
+Import a six-second recording after the picture. Copy it, cover part of the first frame and copy again. Both copies played for six seconds. All 49,542 pixels checked inside the cover changed. Edit Last Capture opened that same recording. Assign a shortcut in Settings, try a combination already used for Capture Area and clear it. The conflict preserved both shortcuts. Global registration and sound were off during the trial.
+
+With 5,000 example captures, the median of 31 requests to look up the newest was 3.27 ms. A copy dry run took 3.35 ms. These times exclude rendering and pasting. Eight signed trials and 145 guide commands recorded 1,164 observations with no visible window or activation.
+
 ## What ran in 0.0.16
 
 Use the settings example as Before. For After, use the on style of the first switch on the middle row and change the clock from 9:41 to 9:47. Import After first. Select Before and After in that order. In 0.0.15, Changes exported the exact reverse of the requested pair. Now both views follow selection order. Swap in each view and compare both exports with the explicit command in each direction. Both matched pixel for pixel.

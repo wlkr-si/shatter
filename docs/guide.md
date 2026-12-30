@@ -6,6 +6,8 @@ Press **Command–Shift–2**, let go of the keys and drag around what you need.
 
 ![Capture preview with its four actions](pictures/toast.png)
 
+Already copied something else? Choose **Copy Last Capture** in the menu bar to get your newest picture or recording back, including saved edits. You can assign **Copy last capture shortcut** in Settings. The shortcut starts empty.
+
 For a whole window, press **Command–Shift–2** and point at it. Click once when its outline lights up. A floating panel gets its own outline. To capture a window behind it, keep the pointer still and press **W**. Press **Shift–W** to go back. Click or press **Return** to capture the highlighted window. Drag to draw your own area.
 
 Hold **Command** as you release to adjust the selection or mark it up. Press **Return** when it’s ready. To keep selections open by default, set **When I let go** to **Let me adjust it** in Settings.

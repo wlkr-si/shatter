@@ -70,3 +70,4 @@
 - 2026-12-29 In 0.0.14, click a previous area to work on it, or use its number. Joined steps follow drawing order. Swipe to highlight and hold Control for a block. Canceling a freehand correction restores the previous marks. See [capture trials](capture-trials.md).
 - 2026-12-29 In 0.0.15, draw arrows, labels and steps across gaps in joined captures. L and Capture Last Area work after adding marks or undoing edits. [Capture trials](capture-trials.md)
 - 2026-12-29 In 0.0.16, Compare follows selection order. Swap sides, isolate a change and open the report directly in the editor. [Capture trials](capture-trials.md)
+- 2026-12-29 In 0.0.17, use Copy Last Capture from the menu or an optional shortcut. Copy and Edit pick the same newest picture or recording. [Capture trials](capture-trials.md)

@@ -186,9 +186,11 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         else if value == "--failed-copy" && op == "toast.show" { request = shatter.put(request, "failed_copy", "true") }
         else if value == "--failed-save" && op == "toast.show" { request = shatter.put(request, "failed_save", "true") }
-        else if value == "--pasteboard" && op == "toast.press" {
+        else if value == "--pasteboard" && (op == "toast.press" || op == "keys.press" || op == "tray.press") {
             index += 1
-            if index == args.len() { return usage("Give --pasteboard a name.") }
+            if index == args.len() || args[index].trim().is_empty() || args[index].starts_with("--") || !shatter.field(request, "pasteboard").is_null() {
+                return usage("Give --pasteboard one name.")
+            }
             request = shatter.put_text(request, "pasteboard", args[index])
         } else if value == "--action" && (op == "sound.play" || op == "sound.render") {
             index += 1

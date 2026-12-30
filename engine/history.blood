@@ -8,6 +8,15 @@ priv fn capture_ids(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sy
     ids
 }
 
+priv fn newest_capture(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder.clone() } }
+    let latest = ""
+    for item in std.sys.Fs.list(folder)? {
+        if item.name > latest && shatter.capture_id(item.name) { latest = item.name.clone() }
+    }
+    latest
+}
+
 priv fn record_folder(folder: str, id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.lstat(folder)?.kind is .Dir && std.sys.Fs.lstat("$folder/$id")?.kind is .Dir
 }
@@ -23,7 +32,7 @@ priv fn capture_record(folder: str, id: str) -> str needs { std.sys.Fs } fails {
 pub fn capture(id: str) -> str needs { World } {
     let folder = "${home()}/captures"
     try {
-        let key = if id == "latest" { capture_ids(folder)?.get(0) ?? "" } else { id.clone() }
+        let key = if id == "latest" { newest_capture(folder)? } else { id.clone() }
         if key.is_empty() { return shatter.refuse("not-found", "There are no captures yet.") }
         capture_record(folder, key)?
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
@@ -212,7 +221,7 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
     defer { std.sys.Fs.close(move lock) ?? () }
     let id = shatter.text(request, "id")
     if id == "latest" {
-        id = capture_ids(folder)?.get(0) ?? ""
+        id = newest_capture(folder)?
         if id.is_empty() { return shatter.refuse("not-found", "There are no captures here yet.") }
     }
     if !shatter.capture_id(id) { return shatter.refuse("usage", "Use a capture ID or latest.") }

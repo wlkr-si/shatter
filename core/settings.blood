@@ -180,6 +180,7 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),
         setting("hotkey_last", "string", .Str { value: "" }, "Capture the last area again"),
+        setting("hotkey_copy-last", "string", .Str { value: "" }, "Copy the latest capture with its saved edits"),
         setting("scroll_top_first", "boolean", .Bool { value: false }, "Go to the top of a scrolling area when Accessibility is already allowed"),
         setting("record_area", "array", parse_json("[]"), "Default area as [x, y, width, height] in points, or [] for the screen"),
         setting("record_system_audio", "boolean", .Bool { value: false }, "Include system sound in video recordings"),

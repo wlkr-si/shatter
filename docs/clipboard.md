@@ -4,6 +4,8 @@ These are AppKit measurements with synthetic files on named pasteboards for [#83
 
 ## Copy
 
+**Copy Last Capture** in the menu bar and the optional shortcut copy the newest Library entry without opening the Library. Pictures and recordings include saved edits. `shatter tray press copy-last --json` and `shatter keys press copy-last --json` return the capture ID and pasteboard change count. Append `--pasteboard NAME` to use a named board. A dry run reports the chosen ID and leaves the pasteboard alone.
+
 These measurements predate the animated edit support in 0.0.8. Each cell shows the choice at `4c71b0f` → the new choice. A single value stayed the same. File means a file URL, text means plain UTF-8, and – means no requested type. The video and selection rows start with the CLI, which previously refused both. Library Copy previously sent the movie path as text.
 
 | Kind | Chat and mail | Documents | Web editors | Code and terminals | Finder | Design tools | Spreadsheets |

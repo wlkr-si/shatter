@@ -53,6 +53,7 @@ struct FilePicture {
     size: [f32; 2],
     requested: u32,
     frames: usize,
+    modified: Option<(u64, i64, i64)>,
     playback: OnceCell<rune::AnimationControl>,
     previous: bool,
     next: bool,
@@ -73,6 +74,7 @@ fn picture(path: &str, direction: &str, requested: u32) -> Reply<FilePicture> {
             path: field(&reply, "path").into(),
             name: field(&reply, "name").into(),
             frames: reply["frames"].as_u64().unwrap_or(1) as usize,
+            modified: preview_stamp(Path::new(field(&reply, "path"))),
             playback: OnceCell::new(),
             size: [reply["w"].as_u64().unwrap_or(width as u64) as f32, reply["h"].as_u64().unwrap_or(height as u64) as f32],
             requested,
@@ -284,6 +286,16 @@ fn refine(s: &mut Window) {
 }
 
 impl Viewer {
+    pub(super) fn playback(&self) -> Option<&rune::AnimationControl> {
+        self.picture.as_ref()?.playback.get()
+    }
+
+    pub(super) fn frame_path(&self) -> Option<&str> {
+        let pic = self.picture.as_ref()?;
+        let stamp = pic.modified?;
+        (!self.loading && !self.entering_path && preview_stamp(Path::new(&pic.path)) == Some(stamp)).then_some(&pic.path)
+    }
+
     fn preview_edge(&self) -> u32 {
         (self.size[0].max(self.size[1]) * self.backing).ceil().clamp(1280., 3072.) as u32
     }
@@ -486,7 +498,7 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
     controls = controls.child(
         button(k, "folder-choose", "Choose…", false, |_, tx| {
             tx.open_file(
-                rune::FileDialogOptions::new().filter("Picture", &["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff"]),
+                rune::FileDialogOptions::new().filter("Picture", &["png", "apng", "jpg", "jpeg", "gif", "webp", "heic", "tiff"]),
                 |s: &mut Window, choice, tx| {
                     if let Ok(Some(path)) = choice
                         && let Some(viewer) = &mut s.library.viewer
@@ -591,7 +603,8 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
                 picture.pixels.clone()
             } else {
                 let control = picture.playback.get_or_init(|| playback(k, &s.library.prefs));
-                transport = Some(frame_controls(k, control, picture.frames));
+                let ready = !viewer.loading && s.pending == 0 && image.frame_count() == picture.frames;
+                transport = Some(frame_controls(k, control, picture.frames, ready, viewer.size[0]));
                 image.controlled(control)
             }
         } else {

@@ -174,7 +174,11 @@ pub fn frame_request(request: str) -> str {
     if !keep.is_null() && (!frame || !keep.is_bool()) { return refuse("usage", "Use --keep with a single video frame.") }
     let expected = field(request, "if_revision")
     if !expected.is_null() && (!frame || !capture_reference(text(request, "id")) || expected.as_u64().is_none()) {
-        return refuse("usage", "Give a video ID and a whole edit revision.")
+        return refuse("usage", "Give a capture ID and a whole edit revision.")
+    }
+    let version = field(request, "if_unchanged")
+    if !version.is_null() && (!capture_reference(text(request, "id")) || (version.as_str() ?? "").is_empty()) {
+        return refuse("usage", "Give a capture ID and its image_version from history.")
     }
     if flag(request, "keep") {
         if !field(request, "out").is_null() || !field(request, "suffix").is_null() {

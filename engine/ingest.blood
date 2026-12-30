@@ -82,6 +82,10 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
         original: "$dir/original.$ext", thumb: "$dir/thumb.jpg", tags,
     }
     let meta = std.json.encode(capture)
+    if capture.source == "frame" && sources.len() == 1 {
+        meta = shatter.copy_fields(meta, request, ["frame_time", "frame_index"])
+        if !sources[0].id.is_empty() { meta = shatter.put_text(meta, "frame_source", sources[0].id) }
+    }
     let frames = shatter.field(info, "frames").as_u64() ?? 0
     if !video && frames > 1 && (ext == "gif" || ext == "webp" || ext == "png") {
         meta = shatter.put(meta, "frames", "$frames")

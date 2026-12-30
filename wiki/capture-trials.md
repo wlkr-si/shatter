@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.23
+
+Make an eight fps GIF from the six-second example recording. Open it in the Library, drag to the last frame and back to 27 of 48. Press comma, then period. Keep the frame, draw a box and go back to the Library. The still retained its time of 3.25 seconds. Details → Open source returned to frame 27. The unmarked still matched `video frame ID --index 26 --out frame.png` pixel for pixel.
+
+On a two-frame 3840 × 2160 GIF, add an arrow, preview at 1280 × 720 and keep the second frame. Copy and export both returned the full 3840 × 2160 marked picture. The original bytes stayed the same. A stale image version returned a conflict. On an animated PNG with an 800 ms first frame, 0.799999 seconds picked the first frame and 0.8 picked the second.
+
+Crop animated PNG and WebP examples to an ellipse, add an arrow and export the second frame. It matched the edited playback at the same size. A separate 330-pixel-wide tile matched the individual frame at that width. In the folder viewer, keep the second frame of a GIF without importing the full file.
+
 ## What ran in 0.0.22
 
 On the dashboard example, lasso the Average order card. Drag a callout from (850, 340) to (1040, 316). In Select, drag its text from (885, 353) to (985, 262). The label moved 100 points right and 91 up. Its tip stayed on (1040, 316) through Undo and Redo. Dragging the tail moved both ends. A short drag left space between the text and the tip. After a crop, the editor kept the target through a move and placed a new tip at the release point. Reading the pasted picture back on a private board matched the export.

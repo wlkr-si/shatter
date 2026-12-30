@@ -1559,6 +1559,20 @@ static CGContextRef FinishComposite(CGContextRef canvas, NSDictionary *edit, Sha
   return result;
 }
 
+CGImageRef ShatterRenderFrame(CGImageRef frame, NSDictionary *edit, ShatterError failure) {
+  SHComposite *decoded = [[SHComposite alloc] initWithImage:frame];
+  if (!decoded) {
+    ShatterFail(failure, @"refused", @"The composite is too large.");
+    return NULL;
+  }
+  CGContextRef result = FinishComposite([decoded paint:edit cache:NO error:failure], edit, failure);
+  if (!result) return NULL;
+  CGImageRef next = CGBitmapContextCreateImage(result);
+  CGContextRelease(result);
+  if (!next) ShatterFail(failure, @"failed", @"Could not read the animation frame.");
+  return next;
+}
+
 static ShatterOp const Render = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"] ?: input[@"in"] ?: input[@"source"];
   NSString *out = input[@"out"];
@@ -1595,17 +1609,7 @@ static ShatterOp const Render = ^NSDictionary *(NSDictionary *input, ShatterErro
     if (!image) return ShatterFail(error, @"failed", @"Could not read the picture pixels.");
     NSDictionary *reply = [input[@"motion"] boolValue] ? ShatterWriteEditedAnimation(image, input,
         ^CGImageRef(CGImageRef frame, ShatterError failure) {
-          SHComposite *decoded = [[SHComposite alloc] initWithImage:frame];
-          if (!decoded) {
-            ShatterFail(failure, @"refused", @"The composite is too large.");
-            return NULL;
-          }
-          CGContextRef result = FinishComposite([decoded paint:edit cache:NO error:failure], edit, failure);
-          if (!result) return NULL;
-          CGImageRef next = CGBitmapContextCreateImage(result);
-          CGContextRelease(result);
-          if (!next) ShatterFail(failure, @"failed", @"Could not read the animation frame.");
-          return next;
+          return ShatterRenderFrame(frame, edit, failure);
         }, error) : ShatterWritePicture(image, input, error);
     NSDictionary *thumbnail = input[@"thumbnail"];
     if (reply && thumbnail && !ShatterWritePicture(image, thumbnail, error)) reply = nil;

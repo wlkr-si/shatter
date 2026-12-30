@@ -1,5 +1,6 @@
 #import "image.h"
 
+CGImageRef ShatterRenderFrame(CGImageRef frame, NSDictionary *edit, ShatterError error) CF_RETURNS_RETAINED;
 CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha) CF_RETURNS_RETAINED;
 CGImageRef ShatterCutArea(CGImageRef image, NSRect pixels, NSRect points, CGFloat scale, NSArray *areas, ShatterError error) CF_RETURNS_RETAINED;
 CGImageRef ShatterCropImage(CGImageRef image, NSRect pixels, NSArray *shapes) CF_RETURNS_RETAINED;

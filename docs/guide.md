@@ -124,7 +124,11 @@ To show a change, select the earlier picture first. Choose **Join → Animated G
 
 From a command, run `shatter history join FIRST_ID SECOND_ID --mode gif --delay-ms 1200 --json`. Without a delay each frame lasts 800 ms.
 
-Press **Space** on an animation in the Library to watch it. Try drawing an arrow on the first frame, then look at the next one in Preview. Every frame gets the same arrow. Copy it, or export to GIF, animated PNG or WebP to keep it moving. For the first frame alone, choose PNG.
+Open an animation in the Library or select it and press **Space**. Drag the slider in a longer clip, or press **,** and **.** to step one frame at a time. **Keep frame** opens a new picture in the editor at full resolution, including any marks. To get back to that frame, open the still’s **Details** and choose **Open source**.
+
+Choose **Edit all frames** to put an arrow on the whole animation. Copy it or export to GIF, animated PNG or WebP to keep it moving. An ordinary PNG export saves the first frame.
+
+From a command, `shatter video frame ID --index 1 --keep --json` keeps the second frame. Use `--out second.png` in place of `--keep` to save a file.
 
 Choose **Resize** to save smaller copies. Enter the longest side in pixels, choose PNG, JPEG or WebP and check the proposed folder. A small picture keeps its size. Shatter writes the copies to a new folder and leaves the originals alone. If a selected picture changes, reopen Resize to review it again.
 

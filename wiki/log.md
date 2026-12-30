@@ -76,3 +76,4 @@
 - 2026-12-29 In 0.0.20, pick a window from the menu or Library. W reveals what’s behind a panel. Click for the window or draw around the detail you want in Area. Still capture leaves the Library in place. [Capture trials](capture-trials.md)
 - 2026-12-29 In 0.0.21, replace a picture or add one after the selected row in Join. Look outside the current search, keep the order and frame time, and undo a correction. [Capture trials](capture-trials.md)
 - 2026-12-29 In 0.0.22, drag from a callout or numbered step to its target. Move the label without disturbing its tip. Capture and Editor share the main markup keys. Shift-Q fits a rectangle to content. [Capture trials](capture-trials.md)
+- 2026-12-29 In 0.0.23, scrub through an animation, edit it as a whole or keep one marked frame at full size. Reopen its source from Details. Save contact sheet tiles in one pass. [Capture trials](capture-trials.md)

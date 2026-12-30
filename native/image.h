@@ -8,6 +8,10 @@ static inline BOOL ShatterDisplayP3(CGColorSpaceRef space) {
 }
 
 NSData *ShatterReadMedia(NSString *path, NSUInteger megabytes, ShatterError error);
+NSDictionary *ShatterPictureInfo(CGImageSourceRef source, ShatterError error);
+NSString *ShatterAnimationDictionary(NSString *type);
+double ShatterAnimationDelay(NSDictionary *timing);
+CGImageRef ShatterCopyAnimationFrame(CGImageSourceRef source, NSUInteger index, NSDictionary *info, size_t limit, ShatterError error) CF_RETURNS_RETAINED;
 BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error);
 CGImageSourceRef ShatterOpenPicture(NSString *path, NSData **bytes, ShatterError error) CF_RETURNS_RETAINED;
 CIImage *ShatterOrientedImage(CGImageRef image, int orientation);

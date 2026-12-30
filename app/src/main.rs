@@ -162,6 +162,9 @@ impl Window {
                                 tx.animated();
                             }
                             tx.unclipped_flights();
+                            if s.page == "Editor" && page == "Library" {
+                                tx.focus_when_shown("tab-editor", false);
+                            }
                             if s.page == "Library" {
                                 if version != s.library.version() && s.library.take_editor_scroll() {
                                     s.library.restore_scroll(tx);

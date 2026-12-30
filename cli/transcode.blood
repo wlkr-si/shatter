@@ -20,6 +20,10 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let value = args[i + 1]
         match option {
             "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
+            "--if-unchanged" if args[1] == "frame" || args[1] == "sheet" => {
+                if !shatter.field(request, "if_unchanged").is_null() { return usage("Give --if-unchanged once.") }
+                request = shatter.put_text(request, "if_unchanged", value)
+            }
             "--if-revision" if args[1] == "frame" => {
                 if !shatter.field(request, "if_revision").is_null() { return usage("Give --if-revision once.") }
                 let revision = std.num.parse_u64(value) ?? { return usage("Give a whole edit revision.") }

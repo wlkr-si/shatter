@@ -112,36 +112,6 @@ pub fn join_video(request: str, client: i32) -> str needs { World } {
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
-priv fn video_picture(request: str, sheet: bool) -> str needs { World } {
-    let path = std.text.lower(shatter.text(request, "out"))
-    let jpeg = path.ends_with(".jpg") || path.ends_with(".jpeg")
-    if !jpeg && !path.ends_with(".png") { return shatter.refuse("usage", "Use a PNG or JPEG destination.") }
-    let quality = shatter.field(request, "quality")
-    if !quality.is_null() && (!jpeg || (quality.as_f64() ?? 2.0) > 1.0) { return shatter.refuse("usage", "Use quality from 0 to 1 with JPEG only.") }
-    let width = shatter.field(request, "width").as_u64() ?? 0
-    if width > 8192 || (sheet && width > 0 && width < 64) { return shatter.refuse("usage", "Choose a sheet tile width from 64 to 8192 or zero for original size.") }
-    if !shatter.field(request, "index").is_null() && (!shatter.field(request, "at").is_null() || !std.text.lower(shatter.text(request, "path")).ends_with(".gif")) {
-        return shatter.refuse("usage", "Use --index for GIFs instead of --at.")
-    }
-    let plan = shatter.put_text(request, "encoding", if jpeg { "jpeg" } else { "png" })
-    if sheet {
-        let rows = shatter.field(request, "rows").as_u64() ?? 3
-        let columns = shatter.field(request, "columns").as_u64() ?? 4
-        if rows > 12 || columns > 12 { return shatter.refuse("usage", "Choose 1 to 12 rows and columns.") }
-        if shatter.flag(request, "random") {
-            let seed = shatter.field(request, "seed").as_u64() ?? std.sys.Clock.now()
-            let rng = std.rand.seeded(seed)
-            let fractions: Vec<f64> = []
-            for i in 0..(rows * columns) {
-                let offset = (rng.below(999999) + 1).to_f64() / 1000000.0
-                fractions.push((i.to_f64() + offset) / (rows * columns).to_f64())
-            }
-            plan = shatter.put(plan, "fractions", std.json.encode(fractions))
-        } else if !shatter.field(request, "seed").is_null() { return shatter.refuse("usage", "Use --seed with --random.") }
-    }
-    shatter.native.call(if sheet { "video.sheet" } else { "video.frame" }, plan)
-}
-
 priv fn video_file(op: str, request: str, client: i32) -> str needs { World } {
     try {
         let stage = "${home()}/run/outbox/transfer-video-${std.sys.Clock.now()}.mp4"
@@ -167,8 +137,6 @@ pub fn video(input: str, client: i32) -> str needs { World } {
     let options: Vec<str> = match op {
         "video.info" => ["path"],
         "video.sample" => ["out", "fps", "duration", "codec", "bitrate", "quality"],
-        "video.frame" => ["path", "out", "width", "at", "quality", "index"],
-        "video.sheet" => ["path", "out", "width", "columns", "rows", "quality", "margin", "gap", "border", "shadow", "header", "no_times", "random", "seed"],
         "video.trim" => ["path", "out", "from", "to", "first", "last", "crop", "width", "height", "lossless"],
         "video.gif" => ["path", "out", "width", "fps", "max_bytes", "from", "to", "colors", "palette", "dither"],
         "video.apng" => ["path", "out", "width", "fps", "max_bytes"],
@@ -189,7 +157,6 @@ pub fn video(input: str, client: i32) -> str needs { World } {
         let out = shatter.text(request, "out")
         if out.is_empty() { return shatter.refuse("usage", "Give a new file with --out PATH.") }
         if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output file.") }
-        if op == "video.sheet" || op == "video.frame" { return video_picture(request, op == "video.sheet") }
         if (op == "video.webp" || op == "video.apng") && !std.text.lower(out).ends_with(if op == "video.webp" { ".webp" } else { ".apng" }) {
             return shatter.refuse("usage", "Match the output extension to the animation format.")
         }

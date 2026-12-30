@@ -353,6 +353,9 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.library.compare.is_some() {
         return compare::key(s, e, tx);
     }
+    if s.library.frame_key(e, tx) {
+        return true;
+    }
     if s.library.viewer.is_some() {
         return viewer::key(s, e, tx);
     }

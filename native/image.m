@@ -8,6 +8,7 @@
 #import <dirent.h>
 #import <fcntl.h>
 #import <limits.h>
+#import <float.h>
 #import <signal.h>
 #import <libkern/OSByteOrder.h>
 #import <sys/stat.h>
@@ -141,7 +142,13 @@ NSData *ShatterReadMedia(NSString *path, NSUInteger megabytes, ShatterError erro
   return source;
 }
 
-static NSString *AnimationDictionary(NSString *type);
+double ShatterAnimationDelay(NSDictionary *timing) {
+  double delay = [timing[@"UnclampedDelayTime"] doubleValue];
+  if (!(delay > 0)) delay = [timing[@"DelayTime"] doubleValue];
+  if (!(delay > 0)) return .1;
+  double ticks = round(delay * 1000) / 1000;
+  return fabs(delay - ticks) <= delay * FLT_EPSILON ? ticks : delay;
+}
 
 BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error) {
   size_t count = source ? CGImageSourceGetCount(source) : 0;
@@ -153,7 +160,7 @@ BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error) {
     ShatterFail(error, @"refused", @"Choose a picture with at most 20,000 frames.");
     return NO;
   }
-  NSString *animation = count > 1 ? AnimationDictionary((__bridge NSString *)CGImageSourceGetType(source)) : nil;
+  NSString *animation = count > 1 ? ShatterAnimationDictionary((__bridge NSString *)CGImageSourceGetType(source)) : nil;
   uint64_t remaining = 2147483648ULL;
   double elapsed = 0;
   for (size_t i = 0; i < count; i++) @autoreleasepool {
@@ -170,11 +177,8 @@ BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error) {
     }
     if (!animation) remaining -= w * h;
     else {
-      NSDictionary *timing = info[animation];
-      double delay = [timing[@"UnclampedDelayTime"] doubleValue];
-      if (!(delay > 0)) delay = [timing[@"DelayTime"] doubleValue];
-      elapsed += delay > 0 ? delay : .1;
-      if (!isfinite(delay) || elapsed > 3600.000001) {
+      elapsed += ShatterAnimationDelay(info[animation]);
+      if (!isfinite(elapsed) || elapsed > 3600.000001) {
         ShatterFail(error, @"refused", @"Choose an animation lasting at most one hour.");
         return NO;
       }
@@ -328,7 +332,7 @@ BOOL ShatterWriteImageForRequest(NSData *data, NSString *path, NSDataWritingOpti
   }
 }
 
-static NSDictionary *PictureInfo(CGImageSourceRef source, ShatterError error) {
+NSDictionary *ShatterPictureInfo(CGImageSourceRef source, ShatterError error) {
   NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
   NSNumber *w = properties[(__bridge NSString *)kCGImagePropertyPixelWidth];
   NSNumber *h = properties[(__bridge NSString *)kCGImagePropertyPixelHeight];
@@ -344,7 +348,7 @@ static NSDictionary *PictureInfo(CGImageSourceRef source, ShatterError error) {
 }
 
 static CGImageRef Decode(CGImageSourceRef source, NSInteger limit, ShatterError error) {
-  NSDictionary *info = PictureInfo(source, error);
+  NSDictionary *info = ShatterPictureInfo(source, error);
   if (!info) return NULL;
   NSInteger w = [info[@"w"] integerValue], h = [info[@"h"] integerValue];
   double ratio = limit ? MIN(1, limit / (double)MAX(w, h)) : 1;
@@ -1159,16 +1163,31 @@ NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, 
   return ShatterFail(error, @"refused", @"The animation cannot fit. Increase the byte limit or trim the clip.");
 }
 
-static NSString *AnimationDictionary(NSString *type) {
+NSString *ShatterAnimationDictionary(NSString *type) {
   if ([type isEqual:UTTypePNG.identifier]) return (__bridge NSString *)kCGImagePropertyPNGDictionary;
   if ([type isEqual:UTTypeGIF.identifier]) return (__bridge NSString *)kCGImagePropertyGIFDictionary;
   if ([type isEqual:UTTypeWebP.identifier]) return (__bridge NSString *)kCGImagePropertyWebPDictionary;
   return nil;
 }
 
+CGImageRef ShatterCopyAnimationFrame(CGImageSourceRef source, NSUInteger index, NSDictionary *info, size_t limit, ShatterError error) {
+  CGImageRef frame;
+  if (!limit && [info[@"orientation"] integerValue] == 1) {
+    frame = CGImageSourceCreateImageAtIndex(source, index, NULL);
+  } else {
+    size_t side = MAX([info[@"w"] unsignedIntegerValue], [info[@"h"] unsignedIntegerValue]);
+    NSDictionary *thumb = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                            (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                            (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(limit ?: side)};
+    frame = CGImageSourceCreateThumbnailAtIndex(source, index, (__bridge CFDictionaryRef)thumb);
+  }
+  if (!frame) ShatterFail(error, @"failed", @"ImageIO could not read an animation frame.");
+  return frame;
+}
+
 static NSDictionary *WriteAnimation(CGImageSourceRef source, NSDictionary *input, NSDictionary *options,
                                     NSUInteger count, NSString *key, CGImageRef first, ShatterFrameEdit edit, ShatterError error) {
-  NSDictionary *info = PictureInfo(source, error);
+  NSDictionary *info = ShatterPictureInfo(source, error);
   if (!info) return nil;
   size_t sourceW = [info[@"w"] unsignedIntegerValue], sourceH = [info[@"h"] unsignedIntegerValue];
   size_t w = first ? CGImageGetWidth(first) : sourceW;
@@ -1191,7 +1210,7 @@ static NSDictionary *WriteAnimation(CGImageSourceRef source, NSDictionary *input
           [props[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue] > 134217728)
         return ShatterFail(error, @"refused", @"Choose animation frames up to 128 megapixels.");
       NSDictionary *timing = key ? props[key] : nil;
-      double seconds = [timing[@"UnclampedDelayTime"] ?: timing[@"DelayTime"] ?: @0.1 doubleValue];
+      double seconds = ShatterAnimationDelay(timing);
       end += (isfinite(seconds) && seconds > 0) ? (int)lround(MIN(3600, MAX(0.001, seconds)) * 1000) : 100;
       [times addObject:@(end)];
     }
@@ -1200,17 +1219,9 @@ static NSDictionary *WriteAnimation(CGImageSourceRef source, NSDictionary *input
       ^CGImageRef(NSUInteger i, NSUInteger samples, size_t width, size_t height, ShatterError failure) {
         if (edit && !i) return CGImageRetain(first);
         if (count == 1) return Decode(source, (NSInteger)MAX(width, height), failure);
-        NSDictionary *thumb = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-                                (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
-                                (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(edit ? MAX(sourceW, sourceH) : MAX(width, height))};
         NSUInteger index = i * count / samples;
-        CGImageRef frame = edit && [info[@"orientation"] integerValue] == 1 ?
-            CGImageSourceCreateImageAtIndex(source, index, NULL) :
-            CGImageSourceCreateThumbnailAtIndex(source, index, (__bridge CFDictionaryRef)thumb);
-        if (!frame) {
-          ShatterFail(failure, @"failed", @"ImageIO could not read an animation frame.");
-          return NULL;
-        }
+        CGImageRef frame = ShatterCopyAnimationFrame(source, index, info, edit ? 0 : MAX(width, height), failure);
+        if (!frame) return NULL;
         if (!edit) return frame;
         if (CGImageGetWidth(frame) != sourceW || CGImageGetHeight(frame) != sourceH) {
           CGImageRelease(frame);
@@ -1234,7 +1245,7 @@ NSDictionary *ShatterWriteEditedAnimation(CGImageRef first, NSDictionary *input,
   CGImageSourceRef source = ShatterOpenPicture(InputPath(input), NULL, error);
   if (!source) return nil;
   NSUInteger count = CGImageSourceGetCount(source);
-  NSString *key = AnimationDictionary((__bridge NSString *)CGImageSourceGetType(source));
+  NSString *key = ShatterAnimationDictionary((__bridge NSString *)CGImageSourceGetType(source));
   NSDictionary *result = key && count > 1 ? WriteAnimation(source, input, options, count, key, first, edit, error)
                                            : ShatterWritePicture(first, input, error);
   CFRelease(source);
@@ -1277,7 +1288,7 @@ static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, 
   NSDictionary *options = ShatterPictureOptions(input, thumb, error);
   if (!options) return nil;
   NSString *format = options[@"format"];
-  NSString *key = AnimationDictionary((__bridge NSString *)CGImageSourceGetType(source));
+  NSString *key = ShatterAnimationDictionary((__bridge NSString *)CGImageSourceGetType(source));
   NSUInteger count = CGImageSourceGetCount(source);
   if (!thumb && count && ([format isEqual:@"apng"] || (([format isEqual:@"webp"] || [format isEqual:@"gif"]) && key && count > 1))) {
     return WriteAnimation(source, input, options, key ? count : 1, key, NULL, nil, error);
@@ -1352,7 +1363,7 @@ static NSDictionary *ClipboardPicture(NSDictionary *input, ShatterError error) {
   CGImageSourceRef source = ShatterOpenPicture(InputPath(input), &original, error);
   if (!source) return nil;
   NSString *kind = (__bridge NSString *)CGImageSourceGetType(source);
-  BOOL animated = CGImageSourceGetCount(source) > 1 && AnimationDictionary(kind) != nil;
+  BOOL animated = CGImageSourceGetCount(source) > 1 && ShatterAnimationDictionary(kind) != nil;
   if (animated && ![kind isEqual:UTTypeGIF.identifier]) {
     NSMutableDictionary *copy = input.mutableCopy;
     copy[@"out"] = [input[@"out"] stringByAppendingPathExtension:@"png"];
@@ -1855,7 +1866,7 @@ void ShatterOpenImage(void) {
   ShatterRegister(@"image.info", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     CGImageSourceRef source = ShatterOpenPicture(InputPath(input), NULL, error);
     if (!source) return nil;
-    NSMutableDictionary *answer = [PictureInfo(source, error) mutableCopy];
+    NSMutableDictionary *answer = [ShatterPictureInfo(source, error) mutableCopy];
     CFRelease(source);
     answer[@"path"] = InputPath(input);
     return answer;
@@ -1875,7 +1886,7 @@ void ShatterOpenImage(void) {
     if (!bytes) return reply;
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)bytes, NULL);
     if (!source) return ShatterFail(error, @"failed", @"The picture on the clipboard could not be read.");
-    NSMutableDictionary *answer = [(input[@"out"] ? WritePicture(source, input, NO, error) : PictureInfo(source, error)) mutableCopy];
+    NSMutableDictionary *answer = [(input[@"out"] ? WritePicture(source, input, NO, error) : ShatterPictureInfo(source, error)) mutableCopy];
     CFRelease(source);
     answer[@"kind"] = @"image";
     return answer;

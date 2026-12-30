@@ -1,11 +1,13 @@
 mod actions;
 mod compare;
 mod details;
+mod frames;
 mod join;
 mod list;
 mod resize;
 mod viewer;
 use super::*;
+use frames::{animation_frames, frame_controls};
 use chrono::{DateTime, Local};
 use line::{ask, field};
 use rune::{DragItem, Image, Mods, SurfaceFit, Transition, el, icon};
@@ -97,7 +99,9 @@ impl Item {
             let _ = ask(json!({"ask":"render","id":meta["id"]}));
         }
         let path = if edited { render } else { dir.join("thumb.jpg") };
-        let duration = if meta["kind"] != "video" {
+        let duration = if let Some(count) = animation_frames(&meta) {
+            format!("{count} frames")
+        } else if meta["kind"] != "video" {
             String::new()
         } else if !edited && !Path::new(field(&meta, "original")).is_file() {
             "Missing video".into()
@@ -128,7 +132,7 @@ impl Item {
         }
     }
     fn edited_animation(&self) -> bool {
-        self.edited && self.meta["kind"] != "video" && self.meta["frames"].as_u64().is_some_and(|n| n > 1)
+        self.edited && animation_frames(&self.meta).is_some()
     }
     fn id(&self) -> &str {
         &self.id
@@ -284,6 +288,8 @@ pub struct Library {
     scroll_y: Rc<Cell<f32>>,
     preview: RefCell<Option<Preview>>,
     motion: Option<MotionPreview>,
+    resume_frame: Cell<Option<usize>>,
+    playing_frame: Option<usize>,
     generation: Arc<AtomicU64>,
 }
 fn screen_access(reply: Value) -> Option<(bool, bool)> {
@@ -304,6 +310,7 @@ impl Window {
         self.load_playback();
     }
     fn preview_step(&mut self, next: bool) {
+        self.library.resume_frame.set(None);
         self.library.preview_step(next);
         self.load_playback();
     }
@@ -467,6 +474,8 @@ impl Library {
                     "Just edited"
                 } else if item.meta["source"] == "join" {
                     "Just joined"
+                } else if item.meta["source"] == "frame" {
+                    "Kept frame"
                 } else {
                     "From editor"
                 }
@@ -501,6 +510,7 @@ impl Library {
         }
         self.large = false;
         self.motion = None;
+        self.resume_frame.set(None);
         self.preview.take();
     }
     fn close_details(&mut self, tx: &mut Tx) {
@@ -622,7 +632,7 @@ impl Library {
         item.meta = meta;
     }
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
-        let frame = self.join.as_mut().is_some_and(|j| j.poll(tx));
+        let frame = self.join.as_mut().is_some_and(|j| j.poll(tx)) || self.poll_frames(tx);
         let mut expired = false;
         if self.large
             && let Some(done) = &self.confirmation
@@ -1011,7 +1021,8 @@ impl Window {
             self.search();
             return;
         }
-        if !self.library.large && self.library.items[i].meta["match_boxes"].as_array().is_some_and(|boxes| !boxes.is_empty()) {
+        let item = &self.library.items[i].meta;
+        if !self.library.large && (animation_frames(item).is_some() || item["match_boxes"].as_array().is_some_and(|boxes| !boxes.is_empty())) {
             self.library.pick(i, false, false);
             self.begin_preview();
         } else {
@@ -1121,6 +1132,7 @@ pub fn name(v: &Value) -> &str {
         "window" | "file-window" => "Window",
         "compare" => "Comparison",
         _ if v["kind"] == "video" => "Recording",
+        _ if animation_frames(v).is_some() => "Animation",
         _ => "Picture",
     })
 }
@@ -1198,6 +1210,7 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
         ("App", field(v, "app").to_owned()),
         ("Captured", captured(field(v, "at"))),
         ("Source", source(field(v, "source"))),
+        ("Frames", animation_frames(v).map(|n| n.to_string()).unwrap_or_default()),
     ];
     let other = [
         ("File name", field(v, "name").to_owned()),
@@ -1223,7 +1236,11 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
         }
         pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(value))
     };
-    pane = facts.into_iter().fold(pane, add_fact).child(actions);
+    pane = facts.into_iter().fold(pane, add_fact);
+    if !field(v, "frame_source").is_empty() {
+        pane = pane.child(button(k, "frame-source", "Open source", false, |s, _| s.open_frame_source()));
+    }
+    pane = pane.child(actions);
     panel.child(other.into_iter().fold(pane, add_fact))
 }
 
@@ -1287,34 +1304,6 @@ fn playback(k: Look, prefs: &Value) -> rune::AnimationControl {
     control
 }
 
-fn frame_controls(k: Look, control: &rune::AnimationControl, frames: usize) -> El {
-    let previous = control.clone();
-    let play = control.clone();
-    let next = control.clone();
-    let playing = control.is_playing();
-    let progress = if playing {
-        format!("{frames} frames")
-    } else {
-        format!("Frame {} of {frames}", control.current_frame() + 1)
-    };
-    row()
-        .key("preview-frames")
-        .w_full()
-        .center_y()
-        .justify_center()
-        .gap(8.)
-        .child(glyph(k, "preview-frame-previous", "Previous frame", &icons::CHEVRONLEFT, move |_, _| previous.step(-1)))
-        .child(
-            button(k, "preview-play", if playing { "Pause" } else { "Play" }, true, move |_, _| {
-                if play.is_playing() { play.pause() } else { play.play() }
-            })
-            .w(72. * k.scale)
-            .px(4.),
-        )
-        .child(glyph(k, "preview-frame-next", "Next frame", &icons::CHEVRONRIGHT, move |_, _| next.step(1)))
-        .child(k.label(&progress, k.soft, 13., 500.).key("preview-frame").w(148. * k.scale).font(k.text(13., 500.).mono()))
-}
-
 fn preview(s: &Window, k: Look, item: &Item) -> El {
     let panel = el().fill(k.mat).radius(6.).border(1., k.line);
     let Some(cache) = &s.cache else { return panel };
@@ -1361,7 +1350,14 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
             .pixels_tint(k.ink.alpha(0.08));
         let face = el().absolute(0., 0.).size(pw, ph).instant_changes();
         let face = if p.shown.is_animated() {
-            let control = p.playback.get_or_init(|| playback(k, &s.library.prefs));
+            let control = p.playback.get_or_init(|| {
+                let control = playback(k, &s.library.prefs);
+                if let Some(index) = s.library.resume_frame.take() {
+                    control.pause();
+                    control.seek_frame(index);
+                }
+                control
+            });
             face.pixels_fit(&p.shown.controlled(control), SurfaceFit::Fit)
         } else {
             s.library.paint(face, &p.shown, k)
@@ -1540,7 +1536,6 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
     let open_id = item.id.clone();
     let (key_id, toggle_id, range_id, menu_id, select_id, details_id) =
         (open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone());
-    let video = v["kind"] == "video";
     let list = columns.is_some();
     let height = (w - 6.) * 0.59 + 6.;
     let tile = el()
@@ -1568,7 +1563,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
                 tx.blur();
                 match field(&s.library.prefs, "library_click") {
                     "select" => s.library.pick(i, false, false),
-                    "preview" => {
+                    action if action == "preview" || animation_frames(&s.library.items[i].meta).is_some() => {
                         s.library.pick(i, false, false);
                         s.begin_preview();
                     }
@@ -1704,7 +1699,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
         caption = caption.child(icon(&icons::ARROWUPRIGHT, 13.).color(k.soft).label("Shared").help("Shared"))
     }
     let split_caption = k.scale > 1.5;
-    if video && !split_caption {
+    if !item.duration.is_empty() && !split_caption {
         caption = caption.child(k.label(&item.duration, k.soft, 12., 500.))
     }
     let tile = tile.child(face);
@@ -1719,7 +1714,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
         card = card.child(tile);
     } else if split_caption {
         let mut description = row().w_full().px(3.).gap(8.).center_y().child(time);
-        if video {
+        if !item.duration.is_empty() {
             description = description.child(k.label(&item.duration, k.soft, 12., 500.));
         }
         card = card.child(tile).child(caption).child(description);
@@ -2049,6 +2044,9 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
             .gap(8.)
             .child(actions::action_button(k, "preview-copy", "copy", &label("Copy")))
             .child(actions::action_button(k, "preview-save", "save", &label("Save")));
+        if current && animation_frames(&it.meta).is_some() {
+            actions = actions.child(button(k, "edit-animation", "Edit all frames", false, |s, _| s.go("Editor")));
+        }
         if current && it.meta["kind"] != "video" {
             let (id, name) = (it.id().to_owned(), title);
             actions = actions.child(button(k, "preview-words", "Words", false, move |s, tx| {
@@ -2084,7 +2082,9 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
             && let Some(p) = l.preview.borrow().as_ref()
             && let Some(control) = p.playback.get()
         {
-            page = page.child(frame_controls(k, control, p.shown.frame_count()));
+            let frames = p.shown.frame_count();
+            let ready = s.pending == 0 && it.meta["frames"].as_u64().is_none_or(|n| n == frames as u64);
+            page = page.child(frame_controls(k, control, frames, ready, width - 48.));
         }
         return page;
     }
@@ -2168,6 +2168,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
         .child(input);
     if !l.query.text.is_empty() {
         search = search.child(glyph(k, "clear-search", "Clear search", &icons::X, |s, tx| {
+            tx.blur();
             tx.scroll_to_instant("captures", 0., 0.);
             s.library.query = TextEdit::new("");
             s.library.completing = false;

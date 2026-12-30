@@ -101,7 +101,11 @@ priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
             let key = keys[i]
             match key {
                 "title" | "app" | "bundle" | "original" | "saved" | "shared" => result.push(key, .Str { value: "" }),
-                "name" => result.push(key, .Str { value: "Shatter-$id" }),
+                "name" => {
+                    let time = shatter.field(meta, "frame_time").as_f64() ?? -1.0
+                    let title = if time >= 0.0 && shatter.text(meta, "source") == "frame" { frame_title(time) } else { "Shatter-$id" }
+                    result.push(key, .Str { value: title })
+                }
                 "thumb" => result.push(key, .Str { value: if current_render(dir) { "$dir/render.png" } else { "" } }),
                 "edited" | "target" | "saved_file" => {}
                 _ => result.push(key, values[i]),

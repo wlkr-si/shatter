@@ -77,3 +77,4 @@
 - 2026-12-29 In 0.0.21, replace a picture or add one after the selected row in Join. Look outside the current search, keep the order and frame time, and undo a correction. [Capture trials](capture-trials.md)
 - 2026-12-29 In 0.0.22, drag from a callout or numbered step to its target. Move the label without disturbing its tip. Capture and Editor share the main markup keys. Shift-Q fits a rectangle to content. [Capture trials](capture-trials.md)
 - 2026-12-29 In 0.0.23, scrub through an animation, edit it as a whole or keep one marked frame at full size. Reopen its source from Details. Save contact sheet tiles in one pass. [Capture trials](capture-trials.md)
+- 2026-12-29 In 0.0.24, distribute a signed Apple silicon app by disk image and Homebrew. Keep the same signing team and bundle identifiers. See [packaging](../docs/release.md) and [#182](https://github.com/wlkr-si/shatter/issues/182).

@@ -12,7 +12,21 @@ Drop a file into the Library to edit a copy. Compare two versions, put them side
 
 ## Install
 
-Shatter is alpha, version 0.0.23. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
+[Download Shatter 0.0.24 for Mac](https://github.com/wlkr-si/shatter/releases/download/v0.0.24/Shatter-0.0.24-macos-arm64.dmg) · [Release notes and checksums](https://github.com/wlkr-si/shatter/releases/tag/v0.0.24)
+
+Shatter is in alpha. You need an Apple silicon Mac running macOS 15 or later. Open the disk image, drag Shatter to **Applications** and open it there. Look for the broken bone in your menu bar. The first capture asks for [Screen Recording access](docs/guide.md#macos-screen-access).
+
+To install both the app and the `shatter` command with Homebrew, run:
+
+```sh
+brew install --cask wlkr-si/tap/shatter
+```
+
+The disk image includes the same command at `/Applications/Shatter.app/Contents/MacOS/Shatter`.
+
+### Build from source
+
+Use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
 
 ```sh
 git clone https://github.com/wlkr-si/shatter && cd shatter
@@ -21,7 +35,7 @@ tools/install
 
 That puts Shatter in Applications, links the `shatter` command into `~/.local/bin` and starts it. Run it again to update, while Shatter is idle. `shatter uninstall --dry-run` shows what removing it would move to the Trash.
 
-The first capture asks for [Screen Recording access](docs/guide.md#macos-screen-access). The build signs with your Apple Development certificate, which Xcode makes for any Apple account. Without one it still works, but macOS asks for access again after every update.
+The local build signs with your Apple Development certificate, which Xcode makes for any Apple account. Without one it still works, but macOS asks for access again after every update.
 
 To try it without installing, use a private library and no shortcuts:
 
@@ -40,7 +54,7 @@ Live recording from the menu through Stop Recording still needs a hands-on check
 
 Shatter covered 57 to 87 in 100 private values by itself on pictures it had not seen. On the latest two sets, it outlined 108 of 119 misses and partial covers for you to check and gave no warning for the other 11. Check every outline and the whole picture before sharing. Check code copied from a picture before using it. [Private words](wiki/private-words.md) · [Copying words](wiki/words.md)
 
-Read [how Shatter fits together](docs/architecture.md), the [edit format](docs/edit.md) and [ShareX parity](docs/parity.md) for more detail.
+Read [how to package a release](docs/release.md), [how Shatter fits together](docs/architecture.md), the [edit format](docs/edit.md) and [ShareX parity](docs/parity.md) for more detail.
 
 ## License
 

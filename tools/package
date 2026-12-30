@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import json
+import os
+import plistlib
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+version = re.search(r'pub const VERSION: str = "([^"]+)"', (root / 'core/protocol.blood').read_text())[1]
+base = 'Shatter-' + version + '-macos-arm64'
+identifier = 'si.wlkr.shatter'
+public_env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'LANG', 'USER') if k in os.environ}
+
+
+def require(good, detail):
+    if not good:
+        sys.exit(detail)
+
+
+def run(*args, **options):
+    return subprocess.run(args, check=True, cwd=root, env=public_env, **options)
+
+
+def read(*args):
+    return run(*args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.strip()
+
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def signature(path):
+    return read('codesign', '-dvvv', path)
+
+
+def designated(path):
+    return next(line for line in read('codesign', '-d', '-r-', path).splitlines() if line.startswith('designated =>'))
+
+
+def parts(app):
+    return [
+        (app / 'Contents/Frameworks/ShatterNative.dylib', '.native'),
+        (app / 'Contents/Helpers/Shatter Window.app', '.window'),
+        (app, ''),
+    ]
+
+
+def inspect(app, release):
+    run('codesign', '--verify', '--deep', '--strict', app)
+    sig = signature(app)
+    team = re.search(r'^TeamIdentifier=([A-Z0-9]{10})$', sig, re.M)
+    require(team, 'Build the app with an Apple signing identity.')
+    team = team[1]
+    for path, suffix in parts(app):
+        sig = signature(path)
+        expect = identifier + suffix
+        require('Identifier=' + expect in sig.splitlines() and 'TeamIdentifier=' + team in sig.splitlines(),
+                'Unexpected signature on ' + path.name)
+        require('runtime' in sig and 'anchor apple generic' in designated(path) and
+                'certificate leaf[subject.OU] = ' + team in designated(path), 'Unexpected signing requirement.')
+        if release:
+            require('Authority=Developer ID Application:' in sig and 'Timestamp=' in sig, 'Missing Developer ID or timestamp.')
+        binary = path
+        if path.is_dir():
+            info = plistlib.loads((path / 'Contents/Info.plist').read_bytes())
+            require(info['CFBundleIdentifier'] == expect and info['CFBundleShortVersionString'] == version and
+                    info['LSMinimumSystemVersion'] == '15.0', 'Unexpected bundle metadata.')
+            require(suffix or info.get('CFBundleURLTypes'), 'Build the full release bundle.')
+            binary = path / 'Contents/MacOS' / info['CFBundleExecutable']
+        require(read('lipo', '-archs', binary) == 'arm64', 'Expected Apple silicon.')
+        require(b'/Users/' not in binary.read_bytes(), 'A home path was embedded in ' + path.name)
+        require(re.search(r'\bminos 15\.0\b', read('xcrun', 'vtool', '-show-build', binary)), 'Check deployment target.')
+    return team
+
+
+def prepare(source, work, scratch):
+    require(source.name == 'Shatter.app' and 'Authority=Apple Development:' in signature(source),
+            'Run tools/bundle with your Apple Development certificate first.')
+    inspect(source, False)
+    work.mkdir(mode=0o700)
+    run('ditto', source, work / 'Shatter.app')
+    notices = work / 'Notices.txt'
+    with notices.open('wb') as output:
+        run('tools/notices', stdout=output)
+    renderer = scratch / 'disk-image'
+    run('tools/slot', 'xcrun', 'clang', '-fobjc-arc', '-Wall', '-Werror', '-framework', 'AppKit',
+        'tools/disk-image.m', '-o', renderer)
+    run(renderer, work)
+    (work / 'commit').write_text(read('git', 'rev-parse', 'HEAD') + '\n')
+
+
+def sign(path, suffix, team):
+    identity = os.environ['SHATTER_SIGN_IDENTITY']
+    args = ['codesign', '--sign', identity, '--force', '--timestamp', '--identifier', identifier + suffix]
+    if os.getenv('SHATTER_SIGN_KEYCHAIN'):
+        args += ['--keychain', os.environ['SHATTER_SIGN_KEYCHAIN']]
+    if suffix != '.dmg':
+        before = designated(path)
+        args += ['--options', 'runtime', '--requirements', '=' + before]
+    run(*args, path)
+    if suffix != '.dmg':
+        require(designated(path) == before, 'Signing changed the designated requirement.')
+    sig = signature(path)
+    require('TeamIdentifier=' + team in sig.splitlines() and 'Authority=Developer ID Application:' in sig
+            and 'Timestamp=' in sig, 'Use a timestamped Developer ID from the same team.')
+
+
+def notarize(archive, target, work, label):
+    if os.getenv('NOTARY_PROFILE'):
+        auth = ['--keychain-profile', os.environ['NOTARY_PROFILE']]
+    else:
+        auth = ['-k', os.environ['ASC_KEY_PATH'], '-d', os.environ['ASC_KEY_ID'], '-i', os.environ['ASC_ISSUER_ID']]
+    options = [*auth, '--output-format', 'json']
+    submit = work / (label + '-submission.json')
+    receipt = work / (label + '-receipt.json')
+    if not submit.exists():
+        print('Submitting ' + archive.name, flush=True)
+        with submit.open('xb') as output:
+            run('xcrun', 'notarytool', 'submit', archive, *options, '--no-progress', stdout=output, timeout=600)
+    require(submit.stat().st_size, 'Submission interrupted. Check notarytool history before retrying.')
+    job = json.loads(submit.read_text())['id']
+    if not receipt.exists():
+        print('Waiting for Apple to check ' + label, job, flush=True)
+        result = run('xcrun', 'notarytool', 'wait', job, *options, '--timeout', '15m', stdout=subprocess.PIPE)
+        receipt.write_bytes(result.stdout)
+    require(json.loads(receipt.read_text())['status'] == 'Accepted', 'Check the Apple notary log for ' + job)
+    if subprocess.call(['xcrun', 'stapler', 'validate', target], env=public_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        run('xcrun', 'stapler', 'staple', target)
+    run('xcrun', 'stapler', 'validate', target)
+
+
+def zip_app(app, destination):
+    run('ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, destination)
+
+
+def assess(app):
+    team = inspect(app, True)
+    run('xcrun', 'stapler', 'validate', app)
+    run('spctl', '--assess', '--type', 'execute', '--verbose=2', app)
+    return team
+
+
+def contents(app):
+    return {str(p.relative_to(app)): digest(p) for p in app.rglob('*') if p.is_file()}
+
+
+def verify(archive, image, temp):
+    unpacked = temp / 'unpacked'
+    run('ditto', '-x', '-k', archive, unpacked)
+    app = unpacked / 'Shatter.app'
+    team = assess(app)
+    run('codesign', '--verify', '--strict', image)
+    sig = signature(image)
+    require('TeamIdentifier=' + team in sig.splitlines() and 'Timestamp=' in sig and
+            'Authority=Developer ID Application:' in sig, 'Invalid installer signature.')
+    run('xcrun', 'stapler', 'validate', image)
+    run('spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', '--verbose=2', image)
+    run('hdiutil', 'verify', '-quiet', image)
+    mount = temp / 'mounted'
+    run('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-quiet', '-mountpoint', mount, image)
+    try:
+        require(os.readlink(mount / 'Applications') == '/Applications', 'Invalid Applications link.')
+        mounted = mount / 'Shatter.app'
+        require(assess(mounted) == team and contents(mounted) == contents(app), 'The two copies differ.')
+    finally:
+        run('hdiutil', 'detach', '-quiet', mount)
+
+
+def package(work, archive, image):
+    require((work / 'commit').read_text().strip() == read('git', 'rev-parse', 'HEAD') and
+            not read('git', 'status', '--porcelain'), 'Package the same clean commit you prepared.')
+    app = work / 'Shatter.app'
+    upload = work / archive.name
+    if not upload.exists():
+        team = inspect(app, False)
+        run('install', '-m', '644', work / 'Notices.txt', app / 'Contents/Resources/licenses/Notices.txt')
+        for path, suffix in parts(app):
+            sign(path, suffix, team)
+        inspect(app, True)
+        zip_app(app, upload)
+    team = inspect(app, True)
+    notarize(upload, app, work, 'app')
+    assess(app)
+    if not archive.exists():
+        zip_app(app, archive)
+    if not image.exists():
+        candidate = work / image.name
+        run('uvx', '--from', 'dmgbuild==2.0.0', 'dmgbuild', '-s', 'tools/dmg.py',
+            '-Dapp=' + str(app), '-Dbackground=' + str(work / 'Install.png'), 'Shatter', candidate)
+        sign(candidate, '.dmg', team)
+        candidate.rename(image)
+    notarize(image, image, work, 'installer')
+
+
+def main():
+    os.umask(0o022)
+    parser = argparse.ArgumentParser(description='Prepare, sign or verify the two Mac downloads.')
+    parser.add_argument('output', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--prepare', type=Path, metavar='Shatter.app')
+    mode.add_argument('--verify', action='store_true')
+    parser.add_argument('--scratch', type=Path)
+    args = parser.parse_args()
+    output = args.output.resolve()
+    work = output / ('.work-' + version)
+    archive = output / (base + '.zip')
+    image = output / (base + '.dmg')
+    sums = output / 'SHA256SUMS'
+    if args.prepare:
+        require(not any(p.exists() for p in (archive, image, work, sums)), 'Use a fresh output directory.')
+        output.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            prepare(args.prepare.resolve(), work, (args.scratch or Path(tmp)).resolve())
+        return
+    if not args.verify:
+        require(not sums.exists(), 'Already packaged. Use --verify to check the downloads.')
+        package(work, archive, image)
+    with tempfile.TemporaryDirectory() as tmp:
+        verify(archive, image, Path(tmp))
+    lines = ''.join(digest(p) + '  ' + p.name + '\n' for p in (image, archive))
+    if args.verify:
+        require(sums.read_text() == lines, 'Checksums differ.')
+    else:
+        sums.write_text(lines)
+    print(lines, end='')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        sys.exit('Failed: ' + str(error.cmd[0]) + '. Check the output and existing receipts before resuming.')

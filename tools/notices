@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+import json
+import re
+import subprocess
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+target = 'aarch64-apple-darwin'
+data = subprocess.check_output(
+    ['cargo', 'metadata', '--offline', '--locked', '--format-version', '1', '--filter-platform', target],
+    cwd=root / 'app',
+)
+notices = {}
+
+
+def include(name, path):
+    text = path.read_text().strip()
+    notices.setdefault(text, []).append(name)
+
+
+version = re.search(r'toolchain: "([^"]+)"', (root / 'workspace.blood').read_text())[1]
+include('Blood ' + version, Path.home() / '.blood/toolchains' / ('v' + version) / 'LICENSE')
+for package in sorted(json.loads(data)['packages'], key=lambda p: p['name']):
+    if not package['source']:
+        continue
+    name = package['name']
+    label = name + ' ' + package['version']
+    folder = Path(package['manifest_path']).parent
+    if package['source'].startswith('git+https://github.com/anomalyco/rune?'):
+        include(label, folder.parents[1] / 'LICENSE')
+        if name == 'rune-svg':
+            include(label, folder / 'LICENSE-BSD-3-CLAUSE')
+        if name == 'rune-text-fonts':
+            for font in sorted((folder / 'assets').glob('*-LICENSE.txt')):
+                include(font.stem.removesuffix('-LICENSE'), font)
+    elif name in ('objc2-core-foundation', 'objc2-core-services') and 'Zlib' in package['license']:
+        notices.setdefault('Zlib license · https://github.com/madsmtm/objc2/blob/master/LICENSE.md', []).append(label)
+    else:
+        paths = ['LICENSE-MIT', 'LICENSE-MIT.md', 'LICENSE-CC0', 'LICENSE.txt', 'LICENSE']
+        file = next((folder / key for key in paths if (folder / key).is_file()), None)
+        if not file:
+            raise SystemExit('Missing license for ' + label)
+        include(label, file)
+
+for terms, names in notices.items():
+    print(', '.join(names), terms, '', sep='\n\n')

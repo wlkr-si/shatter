@@ -11,7 +11,11 @@ export CARGO_BUILD_BUILD_DIR="$cache" CARGO_TARGET_DIR="$PWD/app/target"
 profile=${SHATTER_WINDOW_PROFILE:-dev}
 case "$profile" in
   dev) output=debug ;;
-  release) output=release ;;
+  release)
+    output=release
+    export MACOSX_DEPLOYMENT_TARGET=15.0
+    export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/builder"
+    ;;
   *) exit 2 ;;
 esac
 (cd app && /usr/bin/lockf -k "$cache/window.lock" ../tools/slot /bin/bash -ec '
@@ -20,7 +24,8 @@ esac
 ' _ --profile "$profile" --locked -j 3)
 mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources" "$app/Contents/Resources"
 install -m 755 "$CARGO_TARGET_DIR/$output/ShatterWindow" "$helper/Contents/MacOS/ShatterWindow"
-sed "s/@VERSION@/$version/g" app/Info.plist > "$helper/Contents/Info.plist"
+build_number=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/$build_number/g" app/Info.plist > "$helper/Contents/Info.plist"
 cp app/assets/Shatter.icns "$helper/Contents/Resources/"
 cp app/assets/Shatter.icns "$app/Contents/Resources/"
 cp app/assets/Lucide-LICENSE app/assets/fonts/OFL.txt "$helper/Contents/Resources/"

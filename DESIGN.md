@@ -119,6 +119,8 @@ Choose the color by the job, so tools that do similar work look related.
 - Show icons at 18 points in tool rails and lists of tools, and at 16 in menus, rows, layers and compact rails.
 - Draw each icon from a Lucide shape or from scratch. Never trace or adapt one from another app.
 
+Keep Trash and Deselect at the trailing edge of the Library selection bar. Let the other actions wrap before them. When the selection changes, put buttons in their final positions immediately so one action never slides across another. Keep hover and press feedback.
+
 ### Motion
 
 Use the same critically damped spring in the shutter and the window. Divide 9.25 by the target time in seconds for its angular frequency. Retarget from the current frame when the hand changes direction.

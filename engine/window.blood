@@ -323,7 +323,7 @@ priv fn activate_control(door: str, part: Part, revision: u64) needs { World } f
             }
         }
         if sent { return settle(door, door != window_door())? }
-        if attempt == 2 { break }
+        if attempt == 2 || part.key == "history.remove" { break }
         let updated = screen(door)?
         let found = updated.seek(part.key)?
         if found.disabled || found.path != part.path || found.name != part.name || found.key != part.key { break }
@@ -350,8 +350,8 @@ priv fn press(door: str, s: Screen, target: str, modifiers: str = "") needs { Wo
     let p = s.seek(target)?
     if p.disabled { fail WindowError { why: "The control '$target' is disabled.", code: "refused" } }
     let duplicate = s.parts.any({ other => other.key == p.key && other.path != p.path })
-    let inspector = p.path.contains("/inspector/") || p.path.contains("/layer-list/")
-    if inspector && !duplicate && modifiers.is_empty() && !p.key.is_empty() && p.role == "button" {
+    let fixed_target = p.path.contains("/inspector/") || p.path.contains("/layer-list/") || p.path.contains("/selection-bar/")
+    if fixed_target && !duplicate && modifiers.is_empty() && !p.key.is_empty() && p.role == "button" {
         activate_control(door, p, s.revision)?
         return
     }

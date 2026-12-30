@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.13
+
+- Import the dashboard and receipt examples into a fresh development Library. At 1120 × 760, press the two `select-ID` controls and `compare` without a wait or picture between them. Repeat with `window click 467 738` for the last action. In 0.0.12 both paths could move the pair to Trash. The signed fix opened the divider on six consecutive attempts, alternating the two paths. Each time the Library still held both captures.
+- Read five successive frames after selecting one picture, selecting two, canceling a tag and going back to one. Trash stayed at x 1010.82 in all 20 frames. Compare occupied x 432.16 through 503.43 whenever present. Inspect the same row at 720, 840, 1120 and 1600 points. Trash one sample deliberately and press Undo. The original two IDs return.
+- Search Settings for Accent. Enter a color and press `accent-swatches` without Return. The field lost focus, the palette opened and `settings get accent` returned the entered value. In the editor, pressing a label row and Change text repeatedly kept the arrow, step and label editable.
+
+The signed build ran the guide in 144 commands. All 20 guide pictures matched 0.0.12. Across the guide and three focused runs, 1,441 samples saw no desktop windows or activations.
+
 ## What ran in 0.0.12
 
 - On the settings example, drag from (110, 172) to (720, 472) in Adjust. Place text ten points from the right edge. Drag a callout toward (557, 344) and put step 1 four points from the left edge. Check the words and circle in the saved 610 × 300 picture. Repeat at 2× on a smaller area with two lines of text.

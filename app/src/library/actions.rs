@@ -266,7 +266,7 @@ pub(super) fn action_button(k: Look, key: &str, id: &'static str, title: &str) -
     }
 }
 pub(super) fn bar(l: &Library, k: Look) -> El {
-    let mut bar = row().w_full().px(24.).py(7.).center_y().gap(6.).flex_wrap();
+    let bar = row().w_full().px(24.).py(7.).center_y().gap(6.);
     if let Some(tag) = &l.tag {
         return bar
             .child(
@@ -287,29 +287,34 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
                 tx.focus_when_shown("tag", true);
             }));
     }
+    let mut actions = row().min_w(0.).grow(1.).center_y().gap(6.).flex_wrap();
     if !l.picks.is_empty() {
-        bar = bar.child(k.label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.).key("selection-count"));
+        actions = actions.child(k.label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.).key("selection-count"));
         for (id, title) in ACTIONS {
-            if applicable(l, id) && id != "open" {
-                bar = bar.child(action_button(k, id, id, title))
+            if !matches!(id, "open" | "history.remove") && applicable(l, id) {
+                actions = actions.child(action_button(k, id, id, title))
             }
         }
-        bar = bar.child(glyph(k, "deselect", "Deselect", &icons::X, |s, tx| {
-            s.library.restore_scroll(tx);
-            s.library.clear_picks();
-            s.library.details = false;
-            s.library.selected = None
-        }))
     }
     if !l.undo.is_empty() {
         let count = l.undo.len();
         let label = if count == 1 { "1 capture moved to Trash".to_owned() } else { format!("{count} captures moved to Trash") };
         if l.picks.is_empty() {
-            bar = bar.child(k.status(&label, 13.));
+            actions = actions.child(k.status(&label, 13.));
         }
-        bar = bar.child(button(k, "undo-trash", "Undo", false, |s, tx| s.library_action("restore", tx)).help(label).help_keys(["⌘", "Z"]))
+        actions = actions.child(button(k, "undo-trash", "Undo", false, |s, tx| s.library_action("restore", tx)).help(label).help_keys(["⌘", "Z"]))
     }
-    bar
+    let bar = bar.child(actions);
+    if l.picks.is_empty() {
+        return bar;
+    }
+    bar.child(action_button(k, "history.remove", "history.remove", "Trash").shrink_by(0.))
+        .child(glyph(k, "deselect", "Deselect", &icons::X, |s, tx| {
+            s.library.restore_scroll(tx);
+            s.library.clear_picks();
+            s.library.details = false;
+            s.library.selected = None
+        }).shrink_by(0.))
 }
 pub(super) fn complete(s: &mut Window, index: usize, tx: &mut Tx) {
     let l = &mut s.library;

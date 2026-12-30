@@ -2330,7 +2330,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
         page = page.child(choices)
     }
     if l.has_bar() {
-        page = page.child(actions::bar(l, k).key("selection-bar").panel(k, 0.5, 1.))
+        page = page.child(actions::bar(l, k).key("selection-bar").instant_changes())
     }
     page
 }

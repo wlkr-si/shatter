@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+version = re.search(r'pub const VERSION: str = "([^"]+)"', (root / 'core/protocol.blood').read_text())[1]
+tag = 'v' + version
+repo = 'wlkr-si/shatter'
+tap = 'wlkr-si/homebrew-tap'
+base = 'Shatter-' + version + '-macos-arm64'
+names = [base + '.dmg', base + '.zip', 'SHA256SUMS']
+
+
+def require(good, detail):
+    if not good:
+        sys.exit(detail)
+
+
+def run(*args, cwd=root):
+    print('+ ' + ' '.join(str(a) for a in args), file=sys.stderr, flush=True)
+    subprocess.run(args, check=True, cwd=cwd, stdout=sys.stderr)
+
+
+def read(*args, cwd=root, check=True):
+    return subprocess.run(args, check=check, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=None if check else subprocess.DEVNULL).stdout.strip()
+
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def published():
+    raw = read('gh', 'release', 'view', tag, '--repo', repo, '--json', 'isDraft,assets,targetCommitish', check=False)
+    return json.loads(raw) if raw else None
+
+
+def github(folder, commit, sums):
+    if not published():
+        run('gh', 'release', 'create', tag, '--repo', repo, '--draft', '--target', commit, '--title', 'Shatter ' + version + ' · Alpha',
+            '--notes-file', root / 'docs/releases' / (version + '.md'), *[folder / name for name in names])
+    release = published()
+    found = {a['name']: a['digest'].removeprefix('sha256:') for a in release['assets']}
+    require(found == sums, 'The files on the GitHub release differ from this folder.')
+    marks = dict(reversed(line.split('\t')) for line in read('git', 'ls-remote', 'https://github.com/' + repo, 'refs/tags/' + tag, 'refs/tags/' + tag + '^{}').splitlines())
+    marked = marks.get('refs/tags/' + tag + '^{}') or marks.get('refs/tags/' + tag)
+    require(marked in (None, commit), 'The tag points at a different commit.')
+    if release['isDraft']:
+        require(release['targetCommitish'] == commit, 'The draft names a different commit.')
+        run('gh', 'release', 'edit', tag, '--repo', repo, '--draft=false', '--latest')
+    tagged = read('gh', 'api', 'repos/' + repo + '/commits/' + tag, '--jq', '.sha')
+    require(tagged == commit, 'The tag points at a different commit.')
+    with tempfile.TemporaryDirectory() as tmp:
+        run('gh', 'release', 'download', tag, '--repo', repo, '--dir', tmp)
+        require({p.name: digest(p) for p in Path(tmp).iterdir()} == sums, 'The public downloads differ from this folder.')
+
+
+def homebrew(sha):
+    with tempfile.TemporaryDirectory() as tmp:
+        run('gh', 'repo', 'clone', tap, tmp, '--', '-q')
+        cask = Path(tmp) / 'Casks/shatter.rb'
+        before = cask.read_text()
+        after = re.sub(r'(?m)^  version ".*"$', '  version "' + version + '"', before, count=1)
+        after = re.sub(r'(?m)^  sha256 ".*"$', '  sha256 "' + sha + '"', after, count=1)
+        if after != before:
+            cask.write_text(after)
+            run('ruby', '-c', cask)
+            run('git', 'commit', '-qam', 'Update Shatter to ' + version, cwd=tmp)
+            run('git', 'pull', '-q', '--rebase', cwd=tmp)
+            run('git', 'push', '-q', cwd=tmp)
+    return read('gh', 'api', 'repos/' + tap + '/commits?path=Casks/shatter.rb&per_page=1', '--jq', '.[0].sha')
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Publish packaged downloads to GitHub, Homebrew and the WLKR.SI feed.')
+    parser.add_argument('folder', type=Path, help='The folder tools/package finished.')
+    parser.add_argument('--dry-run', action='store_true', help='Check everything and publish nothing.')
+    args = parser.parse_args()
+    folder = args.folder.resolve()
+    studio = Path(os.environ.get('WLKR_RELEASE', root.parent / 'release')).resolve()
+    operator = studio / 'wlkr-release'
+    require(operator.is_file(), 'Set WLKR_RELEASE to a checkout of the studio release service.')
+    require((root / 'docs/releases' / (version + '.md')).is_file(), 'Write docs/releases/' + version + '.md first.')
+    commit = (folder / ('.work-' + version) / 'commit').read_text().strip()
+    run('git', 'fetch', '-q', 'origin', 'main')
+    require(subprocess.call(['git', 'merge-base', '--is-ancestor', commit, 'origin/main'], cwd=root) == 0, 'Land the packaged commit first.')
+    run(root / 'tools/package', folder, '--verify')
+    sums = {name: digest(folder / name) for name in names}
+    release = published()
+    if args.dry_run:
+        print(json.dumps({'version': version, 'commit': commit, 'files': sums, 'published': bool(release and not release['isDraft']), 'dry': True}))
+        return
+    github(folder, commit, sums)
+    cask = homebrew(sums[base + '.zip'])
+    run(operator, 'publish', 'shatter', '--tag', tag, '--dry-run', '--json', cwd=studio)
+    receipt = json.loads(read(operator, 'publish', 'shatter', '--tag', tag, '--json', cwd=studio))
+    run(operator, 'distribution', 'shatter', '--tag', tag, '--json', cwd=studio)
+    check = json.loads(read(operator, 'verify', 'shatter', '--json', cwd=studio))
+    print(json.dumps({'version': version, 'commit': commit, 'files': sums, 'cask': cask, 'publication': receipt, 'verification': check}))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit('Stopped at ' + str(error.cmd[0]) + ' ' + str(error.cmd[1]) + '. Fix it and run the same command again.')

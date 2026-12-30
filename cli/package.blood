@@ -1,9 +1,12 @@
 Package {
     name: "shatter.cli"
     entry: "shatter.cli.main"
+    ffi: Ffi { symbols: [] }
     deps: [
         Dep { name: "shatter", caps: [] }
         Dep { name: "shatter.native", allow_ffi: true }
-        Dep { name: "shatter.engine", allow_ffi: true }
+        Dep { name: "shatter.engine", caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
+        Dep { name: "release", caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
+        Dep { name: "updates", caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
     ]
 }

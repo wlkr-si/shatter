@@ -19,7 +19,7 @@ pub fn note(action: str, outcome: str) needs { std.sys.Env, std.sys.Fs, std.sys.
 
 pub fn log_reply(request: str, reply: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let name = shatter.text(request, "ask")
-    if name == "status" || name == "logs" { return }
+    if name == "status" || name == "update.status" || name == "logs" { return }
     let action = "request"
     for item in shatter.commands() {
         if !item.ask.is_empty() && item.ask == name { action = item.ask.clone(); break }

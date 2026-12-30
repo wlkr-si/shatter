@@ -42,6 +42,9 @@ install -m 755 build/Shatter "$app/Contents/MacOS/Shatter"
 cp LICENSE examples/dashboard.png "$app/Contents/Resources/"
 mkdir -p "$app/Contents/Resources/licenses/libwebp"
 cp native/vendor/libwebp-1.6.0/{COPYING,PATENTS} "$app/Contents/Resources/licenses/libwebp/"
+mkdir -p "$app/Contents/Resources/licenses/release"
+cp vendor/release/{LICENSE,LICENSE.spaceman} "$app/Contents/Resources/licenses/release/"
+cp vendor/updates/LICENSE "$app/Contents/Resources/licenses/release/LICENSE.updates"
 if [ -f skills/shatter/SKILL.md ]; then cp skills/shatter/SKILL.md "$app/Contents/Resources/"; fi
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

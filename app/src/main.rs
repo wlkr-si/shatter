@@ -499,7 +499,8 @@ fn main() {
             let movie = video::poll(s, now, tx);
             let workflow = workflows::poll(s, now, tx);
             let tools = tools::poll(s, now, tx);
-            preview || coast || movie || workflow || tools
+            let settings = settings::poll(s, now, tx);
+            preview || coast || movie || workflow || tools || settings
         }),
         setup: Some(|s, waker| {
             s.waker = Some(waker.clone());

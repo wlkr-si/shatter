@@ -277,6 +277,24 @@ Open **Tools** for Network watch, Clipboard, Test patterns, Folder report and Me
 
 ![Settings filtered to Library](pictures/settings.webp)
 
+## Updates
+
+**Settings** shows your version at the top. Click **Check**, or choose **Check for Updates…** from the menu. When there is a new one, click **Update** to download it and **Restart** to use it. Your Library, settings and screen access stay.
+
+![Settings with a new version ready to restart](pictures/update.webp)
+
+Shatter waits for an open selection, recording, edit, upload or pin before restarting, and says which one it is waiting for. **Cancel** stops a download or calls off the restart. If the new version doesn't start, the one you had comes back.
+
+It checks ten seconds after starting and every hour. The check asks wlkr.si for a public file and sends the app name, channel and version. Turn off **Check for updates automatically** to check only when you ask. Shatter never downloads or installs a version by itself.
+
+A Homebrew copy shows `brew upgrade --cask wlkr-si/tap/shatter` instead, because Homebrew looks after it. A copy built from source, or one Shatter can't replace, links to the release.
+
+```sh
+shatter update check
+shatter update install
+shatter update restart
+```
+
 ## Work from a command
 
 Start with `shatter skill` and `shatter describe COMMAND`. Replace `FILE` with a picture path and choose a fresh output path.

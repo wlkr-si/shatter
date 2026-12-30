@@ -65,6 +65,7 @@ Usage: shatter COMMAND [OPTIONS]
   video trim FILE --out MP4   Cut a clip with --from and --to in seconds
   up [--no-keys]              Start Shatter, optionally without shortcuts
   status                      Check the running app and permissions
+  update check                Look for a new version, then install and restart
   window show library         Reopen the Library behind other windows
   skill                       Read the quick guide
   describe COMMAND            Look up usage and request names
@@ -125,6 +126,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "combine" | "compare" | "split" | "resize" => tools_command(args, dry),
         "image" | "clipboard" => picture_command(args, dry),
         "settings" => settings_command(args, dry),
+        "update" => update_command(args, dry),
         "uninstall" => uninstall_command(args, dry),
         "up" | "restart" if args.len() == 2 && args[1] == "--no-keys" => lifecycle(name, dry, true),
         "up" | "down" | "restart" if args.len() == 1 => lifecycle(name, dry),
@@ -216,7 +218,7 @@ priv fn text_reader() -> u8 needs { World } fails { std.sys.IoError } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, shatter.native.Apple, std.tasks.PoolTasks, shatter.engine.ResidentTimer(), shatter.engine.ResidentSearch(), shatter.engine.ResidentWorkflows(), shatter.engine.ResidentNetwork() } {
+    provide { std.sys.Host, shatter.native.Apple, std.tasks.PoolTasks, shatter.engine.ResidentTimer(), shatter.engine.ResidentSearch(), shatter.engine.ResidentWorkflows(), shatter.engine.ResidentNetwork(), shatter.engine.ResidentUpdate() } {
         std.sys.Process.ignore_sigpipe()
         let input = std.os.args()
         let env = std.sys.Env.snapshot().unset("SHATTER_INTERRUPTED_RESTORE")
@@ -234,7 +236,12 @@ pub fn main() -> u8 {
             }
             env = env.set("SHATTER_HOME", base) ?? { return 7 }
         }
-        provide { std.sys.Env.Fixed(move env) } { dispatch(input) }
+        provide { std.sys.Env.Fixed(move env) } {
+            if input.len() == 2 && input[0] == "--update-helper" {
+                provide { std.sys.FsSys, std.os.Libc, release.DarwinSys, release.SystemDarwin } { return update_helper(input[1]) }
+            }
+            dispatch(input)
+        }
     }
 }
 

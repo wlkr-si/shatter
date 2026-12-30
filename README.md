@@ -12,7 +12,7 @@ Drop a file into the Library to edit a copy. Compare two versions, put them side
 
 ## Install
 
-[Download Shatter 0.0.24 for Mac](https://github.com/wlkr-si/shatter/releases/download/v0.0.24/Shatter-0.0.24-macos-arm64.dmg) · [Release notes and checksums](https://github.com/wlkr-si/shatter/releases/tag/v0.0.24)
+[Download Shatter for Mac](https://wlkr.si/release/shatter/desktop/stable/macos-arm64-dmg) · [Release notes and checksums](https://github.com/wlkr-si/shatter/releases/latest)
 
 Shatter is in alpha. You need an Apple silicon Mac running macOS 15 or later. Open the disk image, drag Shatter to **Applications** and open it there. Look for the broken bone in your menu bar. The first capture asks for [Screen Recording access](docs/guide.md#macos-screen-access).
 
@@ -23,6 +23,8 @@ brew install --cask wlkr-si/tap/shatter
 ```
 
 The disk image includes the same command at `/Applications/Shatter.app/Contents/MacOS/Shatter`.
+
+Shatter looks for new versions and [updates itself](docs/guide.md#updates) when you ask. A Homebrew copy tells you the command to run.
 
 ### Build from source
 
@@ -58,7 +60,7 @@ Read [how to package a release](docs/release.md), [how Shatter fits together](do
 
 ## License
 
-[MIT](LICENSE). Bundled work keeps its own license: [Lucide](app/assets/Lucide-LICENSE) icons (ISC), [Geist](app/assets/fonts/OFL.txt) fonts (OFL 1.1) and [libwebp](native/vendor/libwebp-1.6.0/COPYING) (BSD 3-Clause).
+[MIT](LICENSE). Bundled work keeps its own license: [Lucide](app/assets/Lucide-LICENSE) icons (ISC), [Geist](app/assets/fonts/OFL.txt) fonts (OFL 1.1) [libwebp](native/vendor/libwebp-1.6.0/COPYING) (BSD 3-Clause) and the [updater](vendor/README.md) (MIT).
 
 Shatter is a homage to [ShareX](https://getsharex.com). It is an independent project, not affiliated with ShareX, and contains none of its code or artwork.
 

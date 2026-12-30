@@ -3,6 +3,8 @@ Package {
     deps: [
         Dep { name: "shatter", caps: [] }
         Dep { name: "shatter.native", allow_ffi: true }
+        Dep { name: "release", caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
+        Dep { name: "updates", caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
         Dep { name: "tar", source: .Blood, caps: [] }
         Dep { name: "toml", source: .Blood, caps: [] }
     ]

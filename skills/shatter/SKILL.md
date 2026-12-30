@@ -175,6 +175,10 @@ For approved live capture, `screen permission` checks access without prompting, 
 - If `status` reports `recovery`, preview `backup recover --dry-run` and follow `next_offset` with `--offset N`. Ask before `backup recover --keep-current`. It keeps the current library and moves the interrupted restore intact to the reported folder, safe from Trash empty.
 - `backup make FILE --captures --originals` keeps private originals and edits. Use `--flattened` for rendered copies. Check archives with `backup check FILE`. Ask before restoring a backup, enabling retention, emptying Trash or uninstalling.
 
+## Updates
+
+Read `shatter update --json` for the version, install method and phase. `update check` and `update install` wait for their answer. `update restart` waits up to five seconds for a busy app, then returns `waiting_for` with the restart still queued. `update cancel` calls it off. Ask before restarting a person's installed app. A `brew` or `unknown` copy refuses `install` and says how to update. Over MCP, poll `update.status` after `update.check` or `update.install`.
+
 ## MCP
 
 Use `connect AGENT --dry-run` for a setup preview. `connect status` checks connections. `shatter mcp` serves tools over stdio. Call `shatter_status`, `shatter_describe` with a topic like `capture region`, or `shatter_ask` with a request such as `{"ask":"text.read","path":"/absolute/sample.png","plain":true}`. Use absolute paths for files.

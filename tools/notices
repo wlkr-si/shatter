@@ -20,6 +20,9 @@ def include(name, path):
 
 version = re.search(r'toolchain: "([^"]+)"', (root / 'workspace.blood').read_text())[1]
 include('Blood ' + version, Path.home() / '.blood/toolchains' / ('v' + version) / 'LICENSE')
+include('Release v1 updater', root / 'vendor/release/LICENSE')
+include('Spaceman', root / 'vendor/release/LICENSE.spaceman')
+include('WLKR.SI updates', root / 'vendor/updates/LICENSE')
 for package in sorted(json.loads(data)['packages'], key=lambda p: p['name']):
     if not package['source']:
         continue

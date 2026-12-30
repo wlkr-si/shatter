@@ -1,0 +1,556 @@
+namespace shatter.engine
+
+pub const UPDATE_FEED: str = "https://wlkr.si/release"
+priv const RELEASES: str = "https://github.com/wlkr-si/shatter/releases"
+priv const CASK_UPGRADE: str = "brew upgrade --cask wlkr-si/tap/shatter"
+
+@derive(std.Json)
+pub struct Update {
+    phase: str = "idle"
+    method: str = ""
+    version: str = ""
+    sha256: str = ""
+    note: str = ""
+    menu: str = ""
+    action: str = ""
+    problem: str = ""
+    command: str = ""
+    notes_url: str = ""
+    waiting_for: str = ""
+    checked: str = ""
+    want: str = ""
+}
+
+@derive(std.Json)
+pub struct UpdateRecord {
+    bucket: u64 = 100
+    receipt: std.json.Value = .Null
+    version: str = ""
+    sha256: str = ""
+    next_version: str = ""
+    next_sha256: str = ""
+    stage: str = ""
+    helper: u64 = 0
+    keep: bool = false
+    problem: str = ""
+}
+
+@derive(std.Json)
+pub struct UpdatePlan {
+    mode: str
+    running: str
+    method: str
+    feed: str
+    scratch: str
+    bucket: u64
+    sha256: str = ""
+    receipt: std.json.Value = .Null
+    bundle: str = ""
+    version: str = ""
+    digest: str = ""
+    pid: u64 = 0
+    label: str = ""
+    no_keys: bool = false
+}
+
+pub shareable service UpdateDesk {
+    fn update(change: |mut Update| -> ()) -> Update
+    fn wake()
+    fn wait(ns: u64)
+}
+
+pub layer ResidentUpdate(): UpdateDesk {
+    let state: std.sync.Shared<std.sync.Mutex<Update>> = std.sync.Shared.new_mutex<Update>(Update {})
+    let signal: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
+    defer release_network(move signal)
+    fn update(change: |mut Update| -> ()) -> Update {
+        std.sync.Shared.with_mutex<Update, Update>(state, |mut current: Update| -> Update {
+            change(mut current)
+            current.clone()
+        })
+    }
+    fn wake() {
+        let _ = signal.try_send(true)
+    }
+    fn wait(ns: u64) {
+        let _ = signal.recv_timeout(ns)
+    }
+}
+
+pub fn update_folder() -> str needs { std.sys.Env } { "${home()}/updates" }
+
+priv fn update_file() -> str needs { std.sys.Env } { "${update_folder()}/state.json" }
+
+pub fn update_record() -> UpdateRecord needs { std.sys.Env, std.sys.Fs } {
+    std.json.decode<UpdateRecord>(read_json(update_file()) ?? "{}") ?? UpdateRecord {}
+}
+
+pub fn save_update(record: UpdateRecord) -> bool needs { std.sys.Env, std.sys.Fs } {
+    try {
+        library_dir(update_folder())?
+        std.sys.Fs.write_atomic(update_file(), "${std.json.encode(record)}\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn update_trial(key: str) -> str needs { World } {
+    if shatter.native.Apple.installed() { return "" }
+    shatter.text(read_json("${update_folder()}/trial.json") ?? "{}", key)
+}
+
+priv fn update_source() -> str needs { World } {
+    if shatter.native.Apple.installed() { return UPDATE_FEED }
+    let feed = update_trial("feed")
+    if feed == UPDATE_FEED || feed.starts_with("http://127.0.0.1:") { feed } else { "" }
+}
+
+priv fn app_bundle() -> str needs { std.sys.Fs, std.sys.Process } {
+    let program = std.sys.Fs.resolve(std.sys.Process.self_path() ?? "") ?? ""
+    let tail = "/Contents/MacOS/Shatter"
+    if program.ends_with(tail) { program[0..program.len() - tail.len()].clone() } else { "" }
+}
+
+priv fn passes(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
+    let result = std.sys.Process.run_status(std.sys.Command {
+        program: program.clone(), args, cwd: "/", stdout: .Null, stderr: .Null, timeout_ns: 20_000_000_000,
+    }) ?? return false
+    result.status is .Code { code: 0 }
+}
+
+priv fn homebrew_folder() -> bool needs { World } {
+    for prefix in ["/opt/homebrew", "/usr/local"] {
+        if std.sys.Fs.exists("$prefix/Caskroom/shatter") ?? true { return true }
+    }
+    false
+}
+
+priv fn download_mark(bundle: str) -> str needs { World } {
+    let mark = std.sys.Process.run_status(std.sys.Command {
+        program: "/usr/bin/xattr", args: ["-p", "com.apple.quarantine", bundle.clone()],
+        cwd: "/", stdout: .Capture, stderr: .Null, timeout_ns: 5_000_000_000,
+    }) ?? return ""
+    if mark.status is .Code { code: 0 } { mark.stdout.trim() } else { "" }
+}
+
+priv fn replaceable(bundle: str) -> bool needs { World } {
+    let info = std.sys.Fs.lstat(bundle) ?? return false
+    info.kind is .Dir && passes("/bin/test", ["-O", bundle.clone()]) && passes("/bin/test", ["-w", bundle.clone()]) &&
+        passes("/bin/test", ["-w", std.path.parent(bundle) ?? "/"])
+}
+
+priv fn install_method() -> str needs { World } {
+    let bundle = app_bundle()
+    let cfg = updates.config("shatter", "stable", shatter.VERSION) ?? return "unknown"
+    if !shatter.native.Apple.installed() {
+        if update_source().is_empty() { return "development" }
+        let chosen = update_trial("method")
+        if chosen == "direct" && !updates.eligible(cfg, "si.wlkr.shatter", bundle, replaceable(bundle)) { return "unknown" }
+        return if chosen == "direct" || chosen == "brew" { chosen } else { "unknown" }
+    }
+    let mark = download_mark(bundle)
+    if homebrew_folder() || mark.contains("Homebrew") { return "brew" }
+    if mark.is_empty() && update_record().version != shatter.VERSION { return "unknown" }
+    if !updates.eligible(cfg, "si.wlkr.shatter", bundle, replaceable(bundle)) { return "unknown" }
+    let signed = passes("/usr/bin/codesign", ["--verify", "--strict", "-R", "=${cfg.signing.requirement()}", bundle])
+    if signed { "direct" } else { "unknown" }
+}
+
+priv fn show_status(mut u: Update, status: release.Status) {
+    u.note = updates.note(status, shatter.VERSION)
+    u.menu = updates.menu(status)
+    u.action = updates.action(status)
+}
+
+priv fn update_state() -> Update needs { UpdateDesk } { UpdateDesk.update { mut _u => () } }
+
+priv fn update_problem(why: str) needs { UpdateDesk } {
+    let _ = UpdateDesk.update { mut u =>
+        u.phase = "error"
+        u.problem = why.clone()
+        u.waiting_for = ""
+        show_status(mut u, .Error(release.UpdateError.new(.Io, why)))
+    }
+}
+
+priv fn update_phase(mut u: Update, phase: str) {
+    u.phase = phase.clone()
+    u.waiting_for = ""
+    match phase {
+        "checking" => show_status(mut u, .Checking),
+        "downloading" => show_status(mut u, .Downloading { bytes: 0, total: 0 }),
+        "ready" => show_status(mut u, .ReadyToRestart { version: u.version.clone() }),
+        "waiting" | "installing" => {
+            u.note = if phase == "waiting" { "Waiting to restart" } else { "Installing ${u.version}…" }
+            u.menu = if phase == "waiting" { "Waiting to Update…" } else { "Installing Update…" }
+            u.action = ""
+        }
+        "available" => {
+            u.note = "${u.version} available"
+            u.menu = "Update to ${u.version}…"
+            u.action = "Update"
+        }
+        _ => show_status(mut u, .Idle),
+    }
+}
+
+pub fn update_view() -> str needs { World } {
+    let u = update_state()
+    let reply = shatter.without_fields(std.json.encode(u), ["want"])
+    let blank: Vec<str> = []
+    for key in ["version", "sha256", "problem", "command", "notes_url", "waiting_for", "checked"] {
+        if shatter.text(reply, key).is_empty() { blank.push(key.clone()) }
+    }
+    let shown = shatter.put_text(shatter.without_fields(reply, blank), "current", shatter.VERSION)
+    shatter.put(shown, "automatic", "${update_automatic()}")
+}
+
+priv fn update_automatic() -> bool needs { World } {
+    updates.automatic("shatter", setting_value("update_automatic").as_bool() ?? true)
+}
+
+pub fn update_request(request: str) -> str needs { World } {
+    let name = shatter.text(request, "ask")
+    let dry = shatter.flag(request, "dry")
+    let now = update_state()
+    let phase = now.phase
+    if name == "update.status" { return update_view() }
+    if name == "update.open" {
+        let page = shatter.text(request, "page")
+        if page != "notes" && page != "site" { return shatter.refuse("usage", "Choose notes or site.") }
+        let url = if page == "site" { updates.SITE } else if now.notes_url.is_empty() { RELEASES } else { now.notes_url.clone() }
+        if dry { return shatter.put_text(r#"{"changed":false,"dry":true}"#, "url", url) }
+        if !shatter.flag(request, "front") { return shatter.refuse("refused", "Use --front to open $url in the browser.") }
+        return shatter.put_text(shatter.native.call("link.open", shatter.put_text("{}", "url", url)), "url", url)
+    }
+    if now.method.is_empty() { return shatter.refuse("busy", "Shatter is still starting. Try again shortly.") }
+    let target = ""
+    match name {
+        "update.check" => {
+            if now.method == "development" { return shatter.refuse("refused", "Development copies have no update feed. See docs/release.md for a trial.") }
+            if phase == "downloading" || phase == "installing" { return shatter.refuse("busy", "Shatter is already updating.") }
+            if phase == "ready" || phase == "waiting" { return shatter.refuse("conflict", "${now.version} is ready. Restart to use it, or cancel it first.") }
+            target = "checking"
+        }
+        "update.install" => {
+            if now.method == "brew" { return shatter.refuse("refused", "Homebrew manages this copy. Run ${if now.command.is_empty() { CASK_UPGRADE } else { now.command.clone() }}.") }
+            if now.method != "direct" { return shatter.refuse("refused", "Shatter can only replace a downloaded copy in Applications. Get the new one from $RELEASES.") }
+            if phase == "downloading" || phase == "installing" { return shatter.refuse("busy", "Shatter is already updating.") }
+            if phase == "ready" || phase == "waiting" { return shatter.refuse("conflict", "${now.version} is ready. Restart to use it.") }
+            if phase != "available" { return shatter.refuse("refused", "Check for an update first.") }
+            let wanted = shatter.text(request, "version")
+            if !wanted.is_empty() && wanted != now.version { return shatter.refuse("conflict", "The available version is now ${now.version}.") }
+            target = "downloading"
+        }
+        "update.restart" => {
+            if phase == "waiting" || phase == "installing" { return shatter.put(shatter.put(update_view(), "changed", "false"), "dry", "$dry") }
+            if phase != "ready" { return shatter.refuse("refused", "Download an update before restarting to use it.") }
+            target = "waiting"
+        }
+        "update.cancel" => {
+            if phase == "installing" { return shatter.refuse("busy", "Shatter is already restarting.") }
+            target = if phase == "checking" { "idle" } else if phase == "downloading" || phase == "ready" { "available" } else if phase == "waiting" { "ready" } else { "" }
+        }
+        _ => return shatter.refuse("usage", "Choose update status, check, install, restart, cancel or open."),
+    }
+    let changed = false
+    if !dry && !target.is_empty() {
+        let after = UpdateDesk.update { mut u =>
+            if u.phase != phase { return }
+            if name == "update.check" { u.problem = "" }
+            u.want = if target == "ready" { "" } else { name[7..].clone() }
+            update_phase(mut u, target)
+        }
+        changed = after.phase == target
+        UpdateDesk.wake()
+        if !changed { return shatter.refuse("conflict", "The update changed. Check its status and try again.") }
+    }
+    shatter.put(shatter.put(update_view(), "changed", "$changed"), "dry", "$dry")
+}
+
+priv fn press_update(front: bool) -> str needs { World } {
+    let action = update_state().action
+    if action == "View release" { return update_request("{\"ask\":\"update.open\",\"page\":\"notes\",\"front\":$front}") }
+    let ask = if action == "Update" { "update.install" } else if action == "Restart" { "update.restart" } else { "update.check" }
+    let reply = update_request("{\"ask\":\"$ask\"}")
+    if ask != "update.restart" && front { let _ = window_request(r#"{"ask":"window.show","page":"settings","front":true}"#) }
+    reply
+}
+
+priv fn update_blocker() -> str needs { World } {
+    let reason = quit_reason()
+    if !reason.is_empty() { return reason.replace(" before quitting.", ".") }
+    if pending_restore() { return "Finish the interrupted restore first." }
+    if shatter.flag(shatter.native.call("overlay.state", "{}"), "open") { return "Finish or close the open selection." }
+    let scrolling = shatter.native.call("scroll.state", "{}")
+    if shatter.flag(scrolling, "active") || shatter.flag(scrolling, "running") || shatter.text(scrolling, "state") == "capturing" { return "Finish the scroll capture." }
+    if timed_active(timed_state()) { return "Finish the timed capture." }
+    if current_watch().active { return "Finish the network watch." }
+    if shatter.field(shatter.native.call("pin.list", "{}"), "pins").len() > 0 { return "Close the open pins." }
+    if !(std.sys.Fs.exists(window_door()) ?? true) { return "" }
+    let window = probe_window(std.sys.Clock.now() + 500_000_000) ?? return "Close the Shatter window."
+    if window.open && (window.busy || window.join is .Some(_) || (window.page != "library" && window.page != "settings")) {
+        return "Close the Shatter window to save its work."
+    }
+    ""
+}
+
+priv fn holding(why: str) needs { UpdateDesk } {
+    let _ = UpdateDesk.update { mut u => if u.phase == "waiting" { u.waiting_for = why.clone() } }
+}
+
+pub struct UpdateRun {
+    mode: str = ""
+    automatic: bool = false
+    canceled: bool = false
+    answered: bool = false
+    lines: str = ""
+    until: u64 = 0
+}
+
+priv fn spawn_update(mode: str, automatic: bool, mut run: UpdateRun) -> Option<std.sys.IoChild> needs { World } {
+    let now = update_state()
+    let record = update_record()
+    let running = shatter.VERSION
+    if record.bucket >= 100 {
+        record.bucket = shatter.native.Apple.continuous_ns() / 1000 % 100
+    }
+    if record.next_version == running {
+        record.version = record.next_version.clone()
+        record.sha256 = record.next_sha256.clone()
+        record.next_version = ""
+        record.next_sha256 = ""
+    }
+    if !save_update(record) {
+        if !automatic { update_problem("Shatter could not write its updates folder.") }
+        return .None
+    }
+    let plan = UpdatePlan {
+        mode: mode.clone(), running: running.clone(), method: now.method.clone(), feed: update_source(), scratch: update_folder(),
+        bucket: record.bucket, receipt: record.receipt.clone(), bundle: app_bundle(), version: now.version.clone(),
+        digest: now.sha256.clone(), pid: std.sys.Process.pid().to_u64(), no_keys: no_keys(),
+        sha256: if record.version == running { record.sha256.clone() } else { "" },
+        label: if dev() { std.sys.Env.var("SHATTER_LABEL") ?? "" } else { "si.wlkr.shatter" },
+    }
+    let command = std.sys.command(std.sys.Process.self_path() ?? "")
+    command.args = ["--update-helper", std.json.encode(plan)]
+    command.cwd = "/"
+    let env: Vec<str> = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C", "SHATTER_HOME=${home()}"]
+    for key in ["HOME", "SHATTER_DEV", "SHATTER_LABEL"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    command.env = .Some(env)
+    let options = std.sys.SpawnOptions.piped()
+    options.detached = true
+    options.stderr = .Null
+    let child = std.sys.spawn_io(command, options) ?? {
+        if !automatic { update_problem("Shatter could not start its update helper.") }
+        return .None
+    }
+    let limit: u64 = if mode == "check" { 90 } else { 480 }
+    run = UpdateRun { mode: mode.clone(), automatic, until: std.sys.Clock.now() + limit * 1_000_000_000 }
+    .Some(child)
+}
+
+priv fn cancel_helper(mut child: std.sys.IoChild, mut run: UpdateRun) needs { World } {
+    if run.canceled { return }
+    run.canceled = true
+    child.close_stdin()
+    let _ = passes("/usr/bin/pkill", ["-TERM", "-P", "${child.pid()}", "-x", "curl"])
+    run.until = std.sys.Clock.now() + 60_000_000_000
+}
+
+priv fn update_answer(line: str, pid: u64, mut run: UpdateRun) needs { World } {
+    let event = shatter.text(line, "event")
+    if event == "staged" {
+        let record = update_record()
+        record.stage = shatter.text(line, "stage")
+        record.helper = pid
+        record.keep = false
+        let _ = save_update(record)
+    }
+    if run.canceled { return }
+    run.answered = true
+    match event {
+        "checked" => {
+            let record = update_record()
+            record.receipt = shatter.field(line, "receipt")
+            let _ = save_update(record)
+            let phase = update_state().phase
+            if phase == "downloading" || phase == "ready" || phase == "waiting" || phase == "installing" { return }
+            let decision = shatter.field(line, "decision").encode()
+            let kind = shatter.text(decision, "action")
+            let at = std.time.format_rfc3339(std.sys.Clock.wall())
+            let _ = UpdateDesk.update { mut u =>
+                if u.phase == "downloading" { return }
+                u.checked = at.clone()
+                u.problem = ""
+                u.version = shatter.text(decision, "version")
+                u.sha256 = shatter.text(shatter.field(decision, "target").encode(), "sha256")
+                u.command = shatter.text(decision, "command")
+                u.notes_url = shatter.text(line, "notes_url")
+                u.phase = if kind == "install" { "available" } else if kind == "notify" { "notify" } else { "current" }
+                u.note = shatter.text(line, "note")
+                u.menu = shatter.text(line, "menu")
+                u.action = shatter.text(line, "button")
+            }
+            note("update.check", "ok")
+        }
+        "staged" => {
+            let _ = UpdateDesk.update { mut u => if u.phase == "downloading" { update_phase(mut u, "ready") } }
+            note("update.install", "ok")
+        }
+        "failed" => {
+            let why = shatter.text(line, "error")
+            note(if run.mode == "check" { "update.check" } else { "update.install" }, "failed")
+            if !run.automatic { update_problem(why) }
+        }
+        _ => { run.answered = false }
+    }
+}
+
+priv fn poll_update(move child: std.sys.IoChild, mut run: UpdateRun) -> Option<std.sys.IoChild> needs { World } {
+    let pid = child.pid().to_u64()
+    let chunk = std.bytes.Bytes.new()
+    let _ = child.read_stdout_within(mut chunk, 0) ?? 0
+    run.lines.push(std.text.from_utf8_lossy(chunk.view_of()))
+    let ended = (child.try_wait() ?? .None).is_some()
+    if ended {
+        let rest = child.close() ?? std.sys.Output { status: .Unknown, stdout: "", stderr: "" }
+        run.lines.push(rest.stdout)
+        read_update_lines(pid, mut run)
+        let phase = update_state().phase
+        if !run.canceled && !run.automatic && (!run.answered || phase == "ready" || phase == "waiting" || phase == "installing" || phase == "downloading" || phase == "checking") {
+            update_problem("The update stopped before it finished. Check again.")
+        }
+        run = UpdateRun {}
+        clean_update()
+        return .None
+    }
+    read_update_lines(pid, mut run)
+    let phase = update_state().phase
+    if phase != "ready" && phase != "waiting" && phase != "installing" && std.sys.Clock.now() > run.until {
+        if run.canceled {
+            child.abort()
+            run = UpdateRun {}
+            clean_update()
+            return .None
+        }
+        if !run.automatic { update_problem("The update took too long. Check again.") }
+        cancel_helper(mut child, mut run)
+    }
+    .Some(child)
+}
+
+priv fn read_update_lines(pid: u64, mut run: UpdateRun) needs { World } {
+    loop {
+        let end = run.lines.find("\n") ?? break
+        let line = run.lines[0..end].clone()
+        run.lines = run.lines[end + 1..run.lines.len()].clone()
+        update_answer(line, pid, mut run)
+    }
+}
+
+priv fn clean_update() needs { World } {
+    let folder = update_folder()
+    for item in std.sys.Fs.list(folder) ?? [] {
+        if item.kind is .Dir && item.name.starts_with(".shatter-fetch-") { std.sys.Fs.remove_tree("$folder/${item.name}") ?? () }
+    }
+    let record = update_record()
+    if record.stage.is_empty() || record.keep || !writer_gone(record.helper) { return }
+    let parent = std.path.parent(app_bundle()) ?? "/"
+    if !record.stage.starts_with("$parent/.shatter-update-") || record.stage[parent.len() + 1..].contains("/") { return }
+    if (try std.sys.Fs.lstat(record.stage)) is .Ok(info) && info.kind is .Dir { std.sys.Fs.remove_tree(record.stage) ?? return }
+    record.stage = ""
+    record.helper = 0
+    let _ = save_update(record)
+}
+
+priv fn restart_update(mut child: std.sys.IoChild, busy: || -> bool, close: || -> bool, open: || -> ()) needs { World } {
+    let why = if busy() { "Finish the active request." } else { update_blocker() }
+    if !why.is_empty() { holding(why); return }
+    if !close() { holding("Finish the active request."); return }
+    why = if busy() { "Finish the active request." } else { update_blocker() }
+    if !why.is_empty() || update_state().phase != "waiting" { open(); holding(why); return }
+    let window = probe_window(std.sys.Clock.now() + 500_000_000) ?? Window { open: false, door: "", app: "" }
+    let page = if window.open && !window.offscreen || window.open && dev() { window.page.clone() } else { "" }
+    if window.running {
+        let shut = window_request(r#"{"ask":"window.close"}"#)
+        if !shatter.text(shut, "error").is_empty() { open(); holding("Close the Shatter window."); return }
+    }
+    let entered = UpdateDesk.update { mut u => if u.phase == "waiting" { update_phase(mut u, "installing") } }
+    if entered.phase != "installing" { open(); return }
+    if (try child.write_all(std.bytes.of_str("{\"apply\":true,\"page\":${shatter.quote(page)}}\n"))).is_err() {
+        open()
+        update_problem("The update helper stopped. Check again.")
+        return
+    }
+    note("update.restart", "ok")
+    let _ = shatter.native.call("desk.press", r#"{"kind":"tray","name":"quit"}"#)
+}
+
+priv fn recall_update() needs { World } {
+    let record = update_record()
+    if record.next_version == shatter.VERSION {
+        record.version = record.next_version.clone()
+        record.sha256 = record.next_sha256.clone()
+        record.next_version = ""
+        record.next_sha256 = ""
+        record.keep = false
+        let _ = save_update(record)
+        note("update.finished", "ok")
+    } else if !record.problem.is_empty() {
+        update_problem(record.problem)
+        record.problem = ""
+        let _ = save_update(record)
+    }
+}
+
+pub fn update_loop(busy: || -> bool, close: || -> bool, open: || -> ()) needs { World } {
+    let _ = UpdateDesk.update { mut u => update_phase(mut u, "idle") }
+    recall_update()
+    let method = install_method()
+    let _ = UpdateDesk.update { mut u => u.method = method.clone() }
+    let started = shatter.native.Apple.continuous_ns()
+    let checked: Option<u64> = .None
+    let run = UpdateRun {}
+    let child: Option<std.sys.IoChild> = .None
+    let menu = ""
+    while true {
+        child = if move child is .Some(running) { poll_update(move running, mut run) } else { .None }
+        let u = update_state()
+        let at = shatter.native.Apple.continuous_ns()
+        child = if move child is .Some(running) {
+            let stale = u.want == "cancel" || (!u.want.is_empty() && u.want != "restart" && !run.automatic)
+            if u.want == "check" && run.automatic && !run.canceled {
+                run.automatic = false
+                let _ = UpdateDesk.update { mut s => if s.want == "check" { s.want = "" } }
+            } else if stale { cancel_helper(mut running, mut run) }
+            if u.want == "cancel" { let _ = UpdateDesk.update { mut s => if s.want == "cancel" { s.want = "" } } }
+            if u.phase == "waiting" && !run.canceled { restart_update(mut running, busy, close, open) }
+            .Some(running)
+        } else {
+            open()
+            let due = method != "development" && (u.phase == "idle" || u.phase == "current" || u.phase == "available" || u.phase == "notify" || u.phase == "error") &&
+                updates.due(at - started, if checked is .Some(last) { .Some(at - last) } else { .None }) && update_automatic()
+            if u.want == "check" || u.want == "install" {
+                let _ = UpdateDesk.update { mut s => if s.want == u.want { s.want = "" } }
+                if u.want == "check" { checked = .Some(at) }
+                spawn_update(if u.want == "check" { "check" } else { "stage" }, false, mut run)
+            } else {
+                if !u.want.is_empty() { let _ = UpdateDesk.update { mut s => if s.want == u.want { s.want = "" } } }
+                if due {
+                    checked = .Some(at)
+                    clean_update()
+                    spawn_update("check", true, mut run)
+                } else { .None }
+            }
+        }
+        let title = update_state().menu
+        if title != menu {
+            menu = title
+            let _ = menu_for(configured_keys(stored_settings() ?? .Null))
+        }
+        UpdateDesk.wait(if child.is_some() { if update_state().phase == "ready" { 1_000_000_000 } else { 200_000_000 } } else if checked is .None { 2_000_000_000 } else { 60_000_000_000 })
+    }
+    if move child is .Some(running) { running.abort() }
+}

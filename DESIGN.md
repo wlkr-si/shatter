@@ -123,6 +123,10 @@ Keep Trash and Deselect at the trailing edge of the Library selection bar. Let t
 
 Show Before on the left and After on the right in both comparison views. Use selection order and put Swap between the two names. Keep the selected change and the output choice when switching views.
 
+### Updates
+
+Show the version at the top of Settings, with the state and one next step at the trailing edge. Use the accent for a version that is ready to take. Name the work a restart is waiting for on the line below. Keep Cancel beside anything still in progress. In the menu, one item above Quit carries the same step.
+
 ### Motion
 
 Use the same critically damped spring in the shutter and the window. Divide 9.25 by the target time in seconds for its angular frequency. Retarget from the current frame when the hand changes direction.

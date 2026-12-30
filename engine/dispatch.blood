@@ -1,6 +1,6 @@
 namespace shatter.engine
 
-pub bundle World = { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Stdio, shatter.native.Apple, std.tasks.Tasks, CaptureTimer, Search, WorkflowRuns, NetworkWatch }
+pub bundle World = { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Stdio, shatter.native.Apple, std.tasks.Tasks, CaptureTimer, Search, WorkflowRuns, NetworkWatch, UpdateDesk }
 
 pub fn home() -> str needs { std.sys.Env } {
     std.sys.Env.var_non_empty("SHATTER_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.shatter"
@@ -127,7 +127,8 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "skill" => skill(),
         "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),
         "bench" => shatter.native.call("bench.sample", "{}"),
-        "status" => shatter.put(with_workflow_status(with_timed_status(resident_status())), "network_watch", network_status()),
+        "status" => shatter.put(shatter.put(with_workflow_status(with_timed_status(resident_status())), "network_watch", network_status()), "update", update_view()),
+        _ if name.starts_with("update.") => update_request(request),
         "record.export" => export_recording(request, client),
         _ if name.starts_with("record.") => record(request),
         "video.frame" | "video.sheet" => movie_pictures(request, client),

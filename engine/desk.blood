@@ -25,11 +25,13 @@ priv fn base_keys(stored: std.json.Value) -> str needs { World } {
 
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
-    for name in ["record-stop", "scroll-stop", "region", "window", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "copy-last", "edit-last", "share-last", "", "library", "settings", "quit"] {
+    let update = update_state()
+    for name in ["record-stop", "scroll-stop", "region", "window", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "copy-last", "edit-last", "share-last", "", "library", "settings", "update", "quit"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
         }
+        if name == "update" && (update.method == "development" || update.menu.is_empty()) { continue }
         let title = match name {
             "region" => "Capture Area",
             "window" => "Capture Window",
@@ -46,6 +48,7 @@ priv fn menu_for(table: str) -> str needs { World } {
             "edit-last" => "Edit Last Capture",
             "share-last" => "Share Last Capture…",
             "library" => "Library",
+            "update" => update.menu.clone(),
             "quit" => "Quit Shatter",
             _ => "Settings…",
         }
@@ -56,7 +59,8 @@ priv fn menu_for(table: str) -> str needs { World } {
         if name == "tools-menu" {
             item.push("children", shatter.parse_json(r#"[{"name":"tools","title":"Open Tools…"},{"name":"text","title":"Read Text from Area"},{"name":"highlight","title":"Highlight Pointer"},{"name":"monitor","title":"Test Display"}]"#))
         }
-        if name == "settings" || name == "quit" || name.ends_with("-stop") { item.push("required", .Bool { value: true }) }
+        if name == "update" && update.action.is_empty() { item.push("disabled", .Bool { value: true }) }
+        if name == "settings" || name == "update" || name == "quit" || name.ends_with("-stop") { item.push("required", .Bool { value: true }) }
         if name == "screen" { item.push("displays", .Bool { value: true }) }
         if name == "record" || name.starts_with("record-") { item.push("activity", .Str { value: "recording" }) }
         if name == "scroll" || name == "scroll-stop" { item.push("activity", .Str { value: "session" }) }
@@ -399,6 +403,7 @@ priv fn desk_action(input: str) -> str needs { World } {
     if event == "tray" && name == "share-last" {
         return system_request("{\"ask\":\"system.share\",\"id\":\"latest\",\"front\":$front}")
     }
+    if event == "tray" && name == "update" { return press_update(front) }
     if name == "copy-last" { return copy_last(input, -1, front && !shatter.flag(input, "synthetic")) }
     if event == "tray" && name == "edit-last" { return open_capture_editor("latest", front) }
     if event == "tray" && (name == "library" || name == "settings" || name == "tools") {

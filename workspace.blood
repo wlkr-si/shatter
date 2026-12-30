@@ -1,1 +1,1 @@
-Workspace { members: ["core", "native", "engine", "cli"], toolchain: "0.0.26" }
+Workspace { members: ["core", "native", "engine", "cli", "vendor/release", "vendor/updates"], toolchain: "0.0.26" }

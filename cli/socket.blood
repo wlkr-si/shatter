@@ -106,6 +106,7 @@ priv linear struct Request {
 priv struct QuitGate {
     active: u64 = 0
     closing: bool = false
+    restarting: bool = false
 }
 
 priv fn reject(move fd: std.os.Fd, code: str, reason: str) needs { std.sys.Net } {
@@ -245,9 +246,9 @@ priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>
                 continue
             }
             defer { if !status { let _ = active.fetch_sub(1, .SeqCst) } }
-            let protects_work = !status && !ask_quit && name != "wait" && !shatter.flag(line, "dry")
+            let protects_work = !status && !ask_quit && name != "update.status" && name != "wait" && !shatter.flag(line, "dry")
             if protects_work && !(quit.with { mut gate =>
-                if gate.closing { return false }
+                if gate.closing || gate.restarting { return false }
                 gate.active += 1
                 true
             }) {
@@ -286,7 +287,12 @@ priv fn events(processing: std.sync.Atomic<bool>, quit: std.sync.Mutex<QuitGate>
                 let _ = drops.try_send(next)
                 continue
             }
-            processing.store(true, .Release)
+            processing.store(true, .SeqCst)
+            let kind = shatter.text(next, "event")
+            if quit.with({ mut gate => gate.restarting }) && (kind == "key" || kind == "tray" || kind == "toast" || kind == "pin.input" || kind == "system.files" || kind == "system.link") {
+                processing.store(false, .SeqCst)
+                continue
+            }
             if shatter.text(next, "event") == "saved.shutdown" && !shatter.flag(next, "signal") {
                 let closing = quit.with { mut gate =>
                     gate.closing = gate.active == 0
@@ -347,6 +353,16 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
             workers.push_linear(fork { shatter.engine.watch_loop() })
             workers.push_linear(fork { shatter.engine.network_loop() })
             workers.push_linear(fork { shatter.engine.index_loop(active, processing) })
+            workers.push_linear(fork {
+                shatter.engine.update_loop(
+                    { => processing.load(.SeqCst) },
+                    { => quit.with { mut gate =>
+                        gate.restarting = gate.active == 0 && !gate.closing
+                        gate.restarting
+                    } },
+                    { => quit.with { mut gate => gate.restarting = false } },
+                )
+            })
             workers.push_linear(fork { intake(listener, work, status) })
             workers.push_linear(fork { worker(status, active, quit) })
             for _ in 0..10u64 { workers.push_linear(fork { worker(work, active, quit) }) }

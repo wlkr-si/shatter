@@ -358,7 +358,12 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
             NSDictionary *item = latest[i];
             if ([row.representedObject isEqual:item]) continue;
             if (item[@"children"]) FillMenu(row.submenu,item[@"children"],owner);
-            if (!item[@"elapsed"]) { row.representedObject = item; continue; }
+            if (!item[@"elapsed"]) {
+              row.representedObject = item;
+              MenuTitle(row,item[@"title"]);
+              if (!row.submenu) row.action = [item[@"disabled"] boolValue] ? NULL : @selector(choose:);
+              continue;
+            }
             row.title = item[@"title"];
             row.accessibilityLabel = row.title;
             row.representedObject = item;

@@ -27,6 +27,8 @@ pub struct Settings {
     selection_error: Option<(&'static str, String)>,
     route: Option<String>,
     extension: TextEdit,
+    update: Value,
+    update_at: f64,
 }
 struct Setting {
     key: String,
@@ -48,6 +50,7 @@ pub fn display(value: &Value) -> String {
 }
 
 const SETTINGS: &[(&str, &str, &str)] = &[
+    ("update_automatic", "Check for updates automatically", "Updates"),
     ("default_workflow", "Default workflow", "After capture"),
     ("ask_after_capture", "Ask what to do with new captures", "After capture"),
     ("save_after_capture", "Save new captures", "After capture"),
@@ -151,13 +154,14 @@ impl Window {
                     ask(json!({"ask":"tray.state"})).unwrap_or_default(),
                     ask(json!({"ask":"displays"})).unwrap_or_default(),
                     ask(json!({"ask":"text.languages"})).unwrap_or_default(),
+                    ask(json!({"ask":"update.status"})).unwrap_or_default(),
                 ))
             },
             move |s, result: Reply<_>| {
                 if s.page != "Settings" || s.editor_generation() != generation {
                     return;
                 }
-                let (v, workflows, profiles, tray, displays, languages) = match result {
+                let (v, workflows, profiles, tray, displays, languages, update) = match result {
                     Ok(data) => data,
                     Err(why) => return s.fail(why),
                 };
@@ -168,6 +172,7 @@ impl Window {
                     active: field(&profiles, "active").into(),
                     menu_items: rows(&tray, "choices"),
                     search: std::mem::take(&mut s.settings.search),
+                    update,
                     ..Default::default()
                 };
                 let fields = items(&v, "settings");
@@ -699,6 +704,104 @@ fn retention(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         }
     }
     menu
+}
+
+pub fn poll(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
+    if s.page != "Settings" || !s.settings.update.is_object() {
+        return false;
+    }
+    let active = matches!(field(&s.settings.update, "phase"), "checking" | "downloading" | "ready" | "waiting" | "installing");
+    let every = if active { 0.4 } else { 4. };
+    if now >= s.settings.update_at && s.pending == 0 {
+        s.settings.update_at = now + every;
+        s.dispatch(
+            || ask(json!({"ask":"update.status"})),
+            |s, reply: Reply<Value>| {
+                if let Ok(reply) = reply {
+                    s.settings.update = reply;
+                }
+            },
+        );
+    }
+    tx.wake_after(std::time::Duration::from_secs_f64(every));
+    false
+}
+
+fn update_ask(s: &mut Window, request: Value) {
+    s.request(request, |s, reply| match reply {
+        Ok(reply) if reply["phase"].is_string() => {
+            s.settings.update = reply;
+            s.settings.update_at = 0.;
+        }
+        Ok(_) => {}
+        Err(why) => s.fail(why),
+    });
+}
+
+fn update_row(update: &Value, k: Look) -> El {
+    let phase = field(update, "phase").to_owned();
+    let version = field(update, "current").to_owned();
+    let mut tail = row().center_y().gap(6.).min_w(0.);
+    let note = match phase.as_str() {
+        "idle" | "error" => String::new(),
+        "current" => "Up to date".into(),
+        "notify" => format!("{} available", field(update, "version")),
+        _ => field(update, "note").to_owned(),
+    };
+    if !note.is_empty() {
+        let bright = matches!(phase.as_str(), "available" | "notify" | "ready");
+        tail = tail.child(k.label(&note, if bright { k.focus } else { k.soft }, 13., 500.).key("update-note").role("status").live_region(rune::LiveRegion::Polite).mr(6.));
+    }
+    if matches!(phase.as_str(), "checking" | "downloading" | "ready" | "waiting") {
+        tail = tail.child(button(k, "update-cancel", "Cancel", false, |s, _| update_ask(s, json!({"ask":"update.cancel"}))));
+    }
+    let action = field(update, "action").to_owned();
+    let request = match action.as_str() {
+        "Update" => json!({"ask":"update.install","version":field(update, "version")}),
+        "Restart" => json!({"ask":"update.restart"}),
+        "View release" => json!({"ask":"update.open","page":"notes","front":true}),
+        _ => json!({"ask":"update.check"}),
+    };
+    if !action.is_empty() && field(update, "method") != "development" {
+        let primary = matches!(action.as_str(), "Update" | "Restart");
+        tail = tail.child(button(k, "update-action", &action, primary, move |s, _| update_ask(s, request.clone())));
+    }
+    row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(
+            row()
+                .center_y()
+                .gap(4.)
+                .child(
+                    control(k, "update-version", &format!("Shatter {version}, check for updates"), |s, _| update_ask(s, json!({"ask":"update.check"})))
+                        .help("Check for updates")
+                        .ml(-6.)
+                        .px(6.)
+                        .child(k.label(&format!("Shatter {version}"), k.ink, 14., 400.)),
+                )
+                .child(
+                    control(k, "update-site", "WLKR.SI", |s, _| update_ask(s, json!({"ask":"update.open","page":"site","front":true})))
+                        .role("link")
+                        .px(6.)
+                        .child(k.label("WLKR.SI ↗", k.soft, 13., 400.)),
+                ),
+        )
+        .child(tail)
+}
+
+fn update_detail(update: &Value, k: Look) -> Option<El> {
+    let (words, bad) = match field(update, "phase") {
+        "error" => (field(update, "problem"), true),
+        "waiting" => (field(update, "waiting_for"), false),
+        "notify" => (field(update, "command"), false),
+        _ => return None,
+    };
+    (!words.is_empty()).then(|| {
+        let line = if bad { k.failure(words) } else { k.status(words, 13.) };
+        line.key("update-detail").wrap_anywhere()
+    })
 }
 
 fn setting_label(k: Look, title: &str) -> El {
@@ -1513,7 +1616,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 tx.scroll_to_instant("scroll-settings", 0., 0.);
             }),
     );
-    for title in ["After capture", "Selection", "Recording", "Editor", "Words", "Library", "Uploads", "Menu", "Sounds", "Appearance", "Advanced"] {
+    for title in ["Updates", "After capture", "Selection", "Recording", "Editor", "Words", "Library", "Uploads", "Menu", "Sounds", "Appearance", "Advanced"] {
         let fields = s.settings.fields.iter().enumerate().filter(|(_, item)| {
             item.group == title
                 && (!terms.is_empty() || title != "Sounds" || sound || item.key == "sound")
@@ -1521,13 +1624,17 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                     || item.key == "overlay_shortcuts" && SELECTION_SHORTCUTS.iter().any(|tool| matches_selection_tool(item, tool, &terms)))
         });
         let show_uploader = title == "Uploads" && terms.iter().all(|term| "uploads default uploader".contains(*term));
+        let show_version = title == "Updates" && s.settings.update.is_object() && terms.iter().all(|term| "updates version check restart".contains(*term));
         let mut fields = fields.peekable();
-        if !show_uploader && fields.peek().is_none() {
+        if !show_uploader && !show_version && fields.peek().is_none() {
             continue;
         }
         matches = true;
         let mut body =
             col().key(format!("group-{title}")).w_full().gap(3. + k.space() / 2.).child(k.label(title, k.soft, 13., 600.).role("heading").mb(3.));
+        if show_version {
+            body = body.child(update_row(&s.settings.update, k)).children(update_detail(&s.settings.update, k));
+        }
         for (i, item) in fields {
             body = body.child(setting_row(s, k, i, item, w, &terms));
         }

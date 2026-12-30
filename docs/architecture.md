@@ -310,6 +310,23 @@ Backups include settings, imported sounds, workflows, uploader profiles and effe
 
 `uninstall --dry-run` lists the bundle, login item and CLI link that belong to this copy of Shatter. `uninstall` stops its resident and moves those items to macOS Trash. Add `--library` to move the Shatter library too and remove its Keychain items after the move.
 
+## Updates
+
+One thread in the resident, `update_loop` in `engine/update.blood`, owns the update state and its timers. The window, menu and command send `update.*` requests and read the same state. [`vendor/`](../vendor/README.md) holds the shared updater, copied from the studio release service without changes.
+
+| Install | How it is recognized | What Update does |
+| --- | --- | --- |
+| `direct` | `/Applications/Shatter.app` with the notarized Developer ID signature, owned and writable by the person. It carries the mark macOS puts on a downloaded app, or Shatter's own record of installing this version | Downloads, checks and replaces the app |
+| `brew` | A Shatter folder in either standard Caskroom, or Homebrew's quarantine mark | Shows the Homebrew command |
+| `unknown` | Anything else, including a source build | Links to the release |
+| `development` | Any other path | Refuses to check |
+
+The network, archive and signature work runs in a helper, which is this executable with `--update-helper` and a plan. It runs in its own session, answers in JSON lines and holds the verified copy in `.shatter-update-VERSION-…` beside the app. If the resident quits or crashes, the helper sees its input close and removes that copy. Canceling a download ends its curl and leaves the cleaning to the helper.
+
+A restart waits until `update_blocker` finds nothing to protect. That covers requests in progress, selections, recordings, scroll and timed captures, workflows, pins, the network watch, an interrupted restore and any window page that can hold unsaved work. The resident then refuses new requests, checks again, closes the window, tells the helper to go ahead and quits the usual way. The helper waits for that process to end, checks the signature again, exchanges the two bundles in one rename and starts Shatter the way it was started before: through launchd, or with `open -g`. The new version has 30 seconds to answer `status`, and once it answers it is never stopped. If it doesn't, the helper stops it, checks that both bundles are the ones it exchanged, puts the old one back and starts it, which reports what happened. If it can't tell which copy is where, it keeps both and says so.
+
+`updates/state.json` in the Shatter home keeps the last accepted feed sequence, the hash of the installed archive and a rollout number from 0 to 99 that never leaves the Mac. An older sequence, changed data at the same sequence and a lower stable version are refused. A failed automatic check stays out of the window. See [rehearse an update](release.md#rehearse-an-update).
+
 ## After a capture
 
 Default saves use the workflow folder writer. It creates missing directories, checks the capture again and publishes a new file without replacing a file already there. The resident accepts the standard Shatter folder under Pictures. A command can also deliver to another protected path through its private transfer folder.

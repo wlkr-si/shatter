@@ -249,6 +249,7 @@ pub fn schema() -> Vec<Setting> {
         setting("library_animation", "boolean", .Bool { value: false }, "Play moving pictures in Library previews unless Reduce Motion is on"),
         setting("viewer_keep_zoom", "boolean", .Bool { value: false }, "Keep zoom when browsing neighboring pictures"),
         setting("library_on_top", "boolean", .Bool { value: false }, "Keep the Shatter window above other windows"),
+        setting("update_automatic", "boolean", .Bool { value: true }, "Look for a new version ten seconds after starting and every hour. Installing always waits for you"),
         setting("history_limit", "integer", std.json.Value.from_u64(100), "How many captures to return when no limit is given"),
     ]
 }

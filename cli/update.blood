@@ -1,0 +1,319 @@
+namespace shatter.cli
+
+priv fn update_settled(reply: str, action: str) -> bool {
+    let phase = shatter.text(reply, "phase")
+    match action {
+        "check" => phase != "checking",
+        "install" => phase != "downloading",
+        _ => true,
+    }
+}
+
+priv fn wait_update(action: str, first: str) -> str needs { World } {
+    let limit: u64 = if action == "check" { 100 } else { 500 }
+    let until = std.sys.Clock.now() + limit * 1_000_000_000
+    let reply = first.clone()
+    while !update_settled(reply, action) {
+        if std.sys.Clock.now() > until { return shatter.refuse("timeout", "The update is still running. Check shatter update status.") }
+        std.time.sleep(std.time.millis(250))
+        reply = ask("{\"ask\":\"update.status\"}")
+        if !shatter.text(reply, "error").is_empty() { return reply }
+    }
+    if shatter.text(reply, "phase") == "error" { return shatter.refuse("failed", shatter.text(reply, "problem")) }
+    shatter.put(shatter.put(reply, "changed", "true"), "dry", "false")
+}
+
+priv fn wait_restart(before: str) -> str needs { World } {
+    let target = shatter.text(before, "version")
+    let held = std.sys.Clock.now() + 5_000_000_000
+    let until = std.sys.Clock.now() + 90_000_000_000
+    loop {
+        std.time.sleep(std.time.millis(250))
+        let now = std.sys.Clock.now()
+        let status = talk(door(), "{\"ask\":\"status\"}", 2_000_000_000)
+        if shatter.flag(status, "running") && shatter.text(status, "version") == target {
+            return shatter.put(shatter.put_text("{}", "current", target), "changed", "true")
+        }
+        let reply = if shatter.flag(status, "running") { talk(door(), "{\"ask\":\"update.status\"}", 2_000_000_000) } else { "{}" }
+        let phase = shatter.text(reply, "phase")
+        if phase == "error" { return shatter.refuse("failed", shatter.text(reply, "problem")) }
+        if phase == "waiting" && now > held { return shatter.put(shatter.put(reply, "changed", "true"), "dry", "false") }
+        if phase == "ready" || phase == "available" { return shatter.refuse("conflict", "The restart was canceled.") }
+        if now > until { return shatter.refuse("timeout", "Shatter has not restarted. Check shatter status.") }
+    }
+}
+
+pub fn update_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let action = args.get(1) ?? "status"
+    match action {
+        "status" if args.len() <= 2 => ask("{\"ask\":\"update.status\"}"),
+        "check" | "restart" | "cancel" if args.len() == 2 => {
+            let reply = ask("{\"ask\":\"update.$action\",\"dry\":$dry}")
+            if dry || !shatter.text(reply, "error").is_empty() { return reply }
+            if action == "check" { return wait_update(action, reply) }
+            if action == "restart" { return wait_restart(reply) }
+            reply
+        }
+        "install" if args.len() == 2 || (args.len() == 4 && args[2] == "--version") => {
+            let request = "{\"ask\":\"update.install\",\"dry\":$dry}"
+            if args.len() == 4 { request = shatter.put_text(request, "version", args[3]) }
+            let reply = ask(request)
+            if dry || !shatter.text(reply, "error").is_empty() { return reply }
+            wait_update(action, reply)
+        }
+        "open" if args.len() == 3 || (args.len() == 4 && args[3] == "--front") => {
+            ask("{\"ask\":\"update.open\",\"page\":${shatter.quote(args[2])},\"front\":${args.len() == 4},\"dry\":$dry}")
+        }
+        _ => usage("Use update status, check, install [--version VERSION], restart, cancel or open notes|site --front."),
+    }
+}
+
+bundle Helper = { World, std.sys.FsSys, std.sys.Random, std.os.Libc, release.Darwin }
+
+priv fn tell(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+priv fn tell_failure(why: str) needs { std.sys.Stdio } {
+    tell("{\"event\":\"failed\",\"error\":${shatter.quote(why)}}")
+}
+
+priv fn fault_words(fault: release.Fault) -> str {
+    match fault {
+        .Download => "Couldn’t reach the update server.",
+        .Size | .Digest => "The download didn’t match the release.",
+        .Signature | .BundleId | .Version | .Archive | .Path | .Link => "The download isn’t a genuine Shatter release.",
+        .StaleFeed => "The update server returned an older answer.",
+        .Regression => "The offered version is older than this one.",
+        .Stale => "Shatter changed on disk. Restart it and check again.",
+        .Io | .Swap => "Couldn’t write beside the app.",
+        .Rollback => "Couldn’t confirm which version is installed.",
+        _ => "The update server returned an answer Shatter can’t use.",
+    }
+}
+
+priv fn helper_job(plan: shatter.engine.UpdatePlan) -> (str, str) needs { World } {
+    let user = process_result("/usr/bin/id", ["-u"]) ?? return ("", "")
+    let domain = "gui/${user.stdout.trim()}"
+    let state = process_result("/bin/launchctl", ["print", "$domain/${plan.label}"]) ?? return ("", "")
+    if !(state.status is .Code { code: 0 }) { return ("", "") }
+    let program = "${plan.bundle}/Contents/MacOS/Shatter"
+    if !state.stdout.lines().any({ line => line.trim() == "program = $program" }) { return ("", "") }
+    for line in state.stdout.lines() {
+        let row = line.trim()
+        if row.starts_with("path = /") { return (domain, row[7..].clone()) }
+    }
+    ("", "")
+}
+
+priv fn launch_update(plan: shatter.engine.UpdatePlan, domain: str, bootstrap_from: str) -> bool needs { World } {
+    let token: Option<std.os.Fd> = if plan.no_keys { (try std.sys.Fs.open("${home()}/run/no-keys", .ReadWriteCreateNoFollow)).ok() } else { .None }
+    if token is .Some(fd) { std.sys.Fs.lock(fd, .ExclusiveNonBlocking) ?? () }
+    if !bootstrap_from.is_empty() { let _ = launchctl(["bootstrap", domain.clone(), bootstrap_from.clone()]) ?? false }
+    else if !domain.is_empty() { let _ = launchctl(["kickstart", "$domain/${plan.label}"]) ?? false }
+    else {
+        let args: Vec<str> = ["-g"]
+        if !shatter.native.Apple.installed() {
+            for part in ["--env", "SHATTER_HOME=${home()}", "--env", "SHATTER_DEV=1"] { args.push(part.clone()) }
+        }
+        args.push(plan.bundle.clone())
+        let _ = process_result("/usr/bin/open", move args) ?? std.sys.Output { status: .Unknown, stdout: "", stderr: "" }
+    }
+    let up = resident_answers(if plan.version.is_empty() { shatter.VERSION } else { plan.version.clone() }, 30)
+    if move token is .Some(fd) { std.sys.Fs.close(move fd) ?? () }
+    up
+}
+
+priv fn resident_answers(version: str, seconds: u64) -> bool needs { World } {
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
+    let seen: u64 = 0
+    while seen > 0 || std.sys.Clock.now() < until {
+        let status = talk(door(), "{\"ask\":\"status\"}", 3_000_000_000)
+        if shatter.flag(status, "running") && shatter.text(status, "version") == version { seen += 1 }
+        else if shatter.text(status, "code") == "not-running" { seen = 0 }
+        if seen == 4 { return true }
+        std.time.sleep(std.time.millis(400))
+    }
+    false
+}
+
+priv fn resident_gone(pid: u64, seconds: u64) -> bool needs { World } {
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
+    loop {
+        if (try std.sys.Process.kill(pid, 0)).is_err() { return true }
+        if std.sys.Clock.now() > until { return false }
+        std.time.sleep(std.time.millis(50))
+    }
+}
+
+priv fn stop_update(plan: shatter.engine.UpdatePlan, domain: str) needs { World } {
+    let program = "${plan.bundle}/Contents/MacOS/Shatter"
+    if !domain.is_empty() { let _ = launchctl(["bootout", "$domain/${plan.label}"]) ?? false }
+    let pattern = "^${program.replace(".", "\\.")}$"
+    let _ = process_result("/usr/bin/pkill", ["-TERM", "-f", pattern.clone()]) ?? { return }
+    let until = std.sys.Clock.now() + 8_000_000_000
+    loop {
+        let left = process_result("/usr/bin/pgrep", ["-f", pattern.clone()]) ?? { return }
+        if left.stdout.trim().is_empty() { return }
+        if std.sys.Clock.now() > until { let _ = process_result("/usr/bin/pkill", ["-KILL", "-f", pattern.clone()]) ?? { return } }
+        if std.sys.Clock.now() > until + 3_000_000_000 { return }
+        std.time.sleep(std.time.millis(100))
+    }
+}
+
+@derive(Copy)
+priv enum Restored { Back, Replaced, Unsure }
+
+priv fn same_folder(path: str, known: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    let now = std.sys.Fs.lstat(path) ?? return false
+    now.dev == known.dev && now.inode == known.inode
+}
+
+priv fn put_back(plan: shatter.engine.UpdatePlan, stage: str, original: std.sys.Stat, replacement: std.sys.Stat) -> Restored needs { Helper } {
+    let staged = "$stage/Shatter.app"
+    if !same_folder(staged, original) { return .Unsure }
+    if std.sys.Fs.exists(plan.bundle) ?? false {
+        if !same_folder(plan.bundle, replacement) { return .Replaced }
+        let _ = release.Darwin.exchange(staged, plan.bundle, 2) ?? return .Unsure
+        if !same_folder(staged, replacement) {
+            let _ = release.Darwin.exchange(staged, plan.bundle, 2) ?? return .Unsure
+            return .Replaced
+        }
+    } else { std.sys.Fs.rename(staged, plan.bundle) ?? return .Unsure }
+    if same_folder(plan.bundle, original) { .Back } else { .Unsure }
+}
+
+priv fn read_order() -> str needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    while b.len() < 4096 {
+        if (std.sys.Stdio.read_in(mut b) ?? 0) == 0 { break }
+        if b.view_of()[b.len() - 1] == '\n' { break }
+    }
+    b.to_str() ?? ""
+}
+
+priv fn drop_stage(move stage: release.StagedBundle) needs { Helper } {
+    release.discard(move stage) catch { fault => shatter.engine.note("update.discard", fault.message()) }
+}
+
+priv fn finish_update(plan: shatter.engine.UpdatePlan, move stage: release.StagedBundle, page: str) -> u8 needs { Helper } {
+    let folder = stage.stage_dir()
+    let (domain, plist) = helper_job(plan)
+    let old = plan.clone()
+    old.version = shatter.VERSION
+    let original = std.sys.Fs.lstat(plan.bundle) ?? {
+        drop_stage(move stage)
+        return 1
+    }
+    let replacement = std.sys.Fs.lstat("$folder/Shatter.app") ?? original
+    let record = shatter.engine.update_record()
+    record.next_version = plan.version.clone()
+    record.next_sha256 = stage.sha256()
+    record.keep = true
+    let _ = shatter.engine.save_update(record)
+    let trouble = ""
+    let unsure = false
+    match try release.apply_if(mut stage, true) {
+        .Ok(.Applied) => {}
+        .Ok(.RolledBack { cause }) => { trouble = fault_words(cause) }
+        .Ok(.Deferred) => { trouble = "The update was put off." }
+        .Err(fault) => { trouble = fault_words(fault); unsure = fault is .Rollback }
+    }
+    if trouble.is_empty() {
+        if launch_update(plan, domain, "") {
+            drop_stage(move stage)
+            shatter.engine.note("update.swap", "ok")
+            reopen(page)
+            return 0
+        }
+        stop_update(plan, domain)
+        record = shatter.engine.update_record()
+        let restored = put_back(plan, folder, original, replacement)
+        drop_stage(move stage)
+        trouble = match restored {
+            .Back => "Shatter ${plan.version} didn’t start, so ${shatter.VERSION} is back.",
+            .Replaced => "Shatter ${plan.version} didn’t start, and another copy was installed meanwhile.",
+            .Unsure => "Shatter ${plan.version} didn’t start. The other copy is kept in $folder.",
+        }
+        unsure = restored is .Unsure
+        if !unsure { std.sys.Fs.remove_tree(folder) ?? () }
+        plist = if domain.is_empty() { "" } else { plist.clone() }
+    } else {
+        if unsure { trouble = "$trouble The other copy is in $folder." }
+        drop_stage(move stage)
+        plist = ""
+    }
+    record.next_version = ""
+    record.next_sha256 = ""
+    record.problem = trouble
+    record.keep = unsure
+    let _ = shatter.engine.save_update(record)
+    shatter.engine.note("update.swap", "failed")
+    let _ = launch_update(old, domain, plist)
+    reopen(page)
+    1
+}
+
+priv fn reopen(page: str) needs { World } {
+    if page.is_empty() { return }
+    let _ = talk(door(), "{\"ask\":\"window.show\",\"page\":${shatter.quote(page)},\"front\":false}", 30_000_000_000)
+}
+
+priv fn stage_update(plan: shatter.engine.UpdatePlan, cfg: release.Config, offer: updates.Offer) -> u8 needs { Helper } {
+    let .Install { download, .. } = offer.decision else {
+        tell_failure("This update is no longer offered. Check again.")
+        return 1
+    }
+    if download.version() != plan.version || download.target().sha256 != plan.digest {
+        tell_failure("The available version changed. Check again.")
+        return 1
+    }
+    let stage = release.download_and_stage(cfg, download, plan.bundle, plan.scratch) catch {
+        fault => {
+            tell_failure(fault_words(fault))
+            return 1
+        }
+    }
+    tell("{\"event\":\"staged\",\"stage\":${shatter.quote(stage.stage_dir())}}")
+    let order = read_order()
+    if !shatter.flag(order, "apply") {
+        drop_stage(move stage)
+        return 0
+    }
+    if !resident_gone(plan.pid, 12) {
+        drop_stage(move stage)
+        tell_failure("Shatter couldn’t quit. Check again.")
+        return 1
+    }
+    finish_update(plan, move stage, shatter.text(order, "page"))
+}
+
+priv fn update_helper(raw: str) -> u8 needs { Helper } {
+    let plan = std.json.decode<shatter.engine.UpdatePlan>(raw) ?? return 2
+    if plan.running != shatter.VERSION {
+        tell_failure("Shatter changed on disk. Restart it and check again.")
+        return 1
+    }
+    if plan.bucket >= 100 || !plan.scratch.starts_with("/") || plan.scratch != shatter.engine.update_folder() { return 2 }
+    let cfg = updates.config("shatter", "stable", plan.running) ?? return 2
+    if plan.feed != shatter.engine.UPDATE_FEED {
+        if shatter.native.Apple.installed() || !plan.feed.starts_with("http://127.0.0.1:") { return 2 }
+        cfg.base_url = plan.feed.clone()
+        cfg.allow_insecure_loopback = true
+    }
+    let install = cfg.install(plan.method, plan.bucket.to_u8())
+    if !plan.sha256.is_empty() { install.sha256 = .Some(plan.sha256.clone()) }
+    let previous = (try std.json.decode<updates.Receipt>(plan.receipt.encode())).ok()
+    let offer = updates.check(cfg, install, plan.scratch, previous) catch {
+        fault => {
+            tell_failure(fault_words(fault))
+            return 1
+        }
+    }
+    if plan.mode == "stage" { return stage_update(plan, cfg, offer) }
+    let status = release.Status.from_decision(offer.decision)
+    let decision = offer.decision.value()
+    let link = (decision.get("notes_url") ?? .Null).as_str() ?? ""
+    let version = (decision.get("version") ?? .Null).as_str() ?? ""
+    if link.is_empty() && !version.is_empty() { link = "https://github.com/wlkr-si/shatter/releases/tag/v$version" }
+    tell("{\"event\":\"checked\",\"receipt\":${std.json.encode(offer.receipt)},\"decision\":${decision.encode()},\"notes_url\":${shatter.quote(link)},\"note\":${shatter.quote(updates.note(status, plan.running))},\"menu\":${shatter.quote(updates.menu(status))},\"button\":${shatter.quote(updates.action(status))}}")
+    0
+}

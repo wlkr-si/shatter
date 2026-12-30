@@ -515,6 +515,10 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         }
         let next = history.next
         let grow = action == "add" || action == "apply" || action == "duplicate" || action == "move" || action == "align" || action == "set"
+        if grow && (doc.preserve_alpha ?? false) && !doc.marks.is_empty() && !shatter.flag(shatter.field(request, "edit").encode(), "preserve_alpha") {
+            let target = shatter.field(read_json("$dir/meta.json") ?? "", "target")
+            if (target.get("areas") ?? .Null).len() > 1 { doc.preserve_alpha = .None }
+        }
         let fit = shatter.fit_target(doc, request, action)?
         report = prepare_edit(mut doc, mut history, item, grow, saved, client, action == "add", fit)?
         if (action == "crop" || action == "apply") && !doc.crop_masks.is_empty() && doc.crop is .Some(crop) {

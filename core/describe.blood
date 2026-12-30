@@ -209,7 +209,7 @@ pub fn commands() -> Vec<Command> {
         entry("overlay key space|1..9|tilde", "overlay.act", "Capture all displays, a numbered display or the pointer display. Once you select an area, numbers switch areas instead. Space moves a selection during a drag.", true),
         entry("overlay shape rectangle|ellipse|freehand", "overlay.act", "Choose the outline of the next area", true),
         entry("overlay area add|undo|N", "overlay.act", "Add another area, remove the active area or revisit one by number starting at 1", true),
-        entry("overlay combine joined|separate", "overlay.act", "Keep positions with transparent gaps or make individual captures", true),
+        entry("overlay combine joined|separate", "overlay.act", "Keep positions and draw across transparent gaps in the editor, or make individual captures", true),
         entry("overlay size W H|lock|save|saved|off", "overlay.act", "Fix or remember an area size in points", true),
         entry("overlay wheel STEPS [--option|--shift]", "overlay.act", "Scroll to resize the loupe, Option to change magnification, Shift to dim the area outside the selection. In ruler mode change tolerance. Use signed steps from -100 to 100 except zero", true),
         entry("overlay press crosshair|loupe", "overlay.act", "C extends the crosshair. Slash toggles the loupe separately in capture and picker modes", true),

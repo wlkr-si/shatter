@@ -219,7 +219,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
         captures.push(kept)
     }
     if !problem.is_empty() { last.sources.clear() }
-    remember_area(last)
+    remember_area(mut last)
     if groups.len() == 1 { return captures[0].clone() }
     let reply = if problem.is_empty() { "{\"changed\":true,\"combine\":\"separate\"}" } else { problem.clone() }
     shatter.put(reply, "captures", "[${std.text.join(captures, ",")}]")
@@ -268,8 +268,7 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, target: str, front: 
     let rect = std.json.encode(group.rect)
     let meta = shatter.put(rect, "scale", "$scale")
     let input = shatter.put_text(shatter.put_text(meta, "source", "overlay"), "name", "Selection.png")
-    let masked = group.areas.len() > 1 || group.areas[0].shape != "rectangle"
-    let document = if masked { "{\"marks\":$marks,\"preserve_alpha\":true}" } else if marks != "[]" { "{\"marks\":$marks}" } else { "" }
+    let document = area_document(group.areas, marks)
     let receipt = ingest_target(group.out, input, target, [], document)
     if !shatter.text(receipt, "error").is_empty() { return receipt }
     let id = shatter.text(receipt, "id")
@@ -368,7 +367,8 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     let brief = shatter.text(request,"action") == "move" && shatter.flag(request,"brief")
     let update = "{\"session\":${shatter.quote(state.session)},\"revision\":${state.revision},\"input_event\":$input_event,\"native_text\":$native_text"
     update.push(",\"draft_only\":${state.draft_only},\"track_draft\":$track_draft,\"brief\":$brief")
-    update.push(",\"marks\":$marks,\"pending\":${state.selection.draft.visible()},\"replacing\":${state.selection.replacing()},\"extent\":${std.json.encode(extent)}")
+    let clip_marks = state.selection.areas.is_empty() || state.selection.combine == "separate"
+    update.push(",\"clip_marks\":$clip_marks,\"marks\":$marks,\"pending\":${state.selection.draft.visible()},\"replacing\":${state.selection.replacing()},\"extent\":${std.json.encode(extent)}")
     let value = ""
     if state.selection.selected > 0 {
         let guides = state.selection.guides()

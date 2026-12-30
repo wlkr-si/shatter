@@ -9,15 +9,29 @@ priv struct LastArea {
     areas: Vec<shatter.PickArea> = []
     separate: bool = false
     sources: Vec<SourceRevision> = []
+    anchors: Vec<str> = []
 }
 
 priv fn last_area() -> Option<LastArea> needs { std.sys.Fs, std.sys.Env } {
-    saved_area(read_json("${home()}/run/overlay-last.json") ?? "")
+    let .Some(last) = saved_area(read_json("${home()}/run/overlay-last.json") ?? "") else { return .None }
+    if last.anchors.len() == last.sources.len() {
+        for i in 0..last.sources.len() {
+            if last.anchors[i].is_empty() { continue }
+            let current = captured_area(last.sources[i].id)
+            if !current.stamp.is_empty() && current.stamp != last.sources[i].stamp &&
+                area_anchor("${home()}/captures/${current.id}") == last.anchors[i] {
+                last.sources[i] = current
+            }
+        }
+    }
+    .Some(last)
 }
 
 priv fn saved_area(raw: str) -> Option<LastArea> {
     let .Ok(last) = try std.json.decode<LastArea>(raw) else { return .None }
     if !last.rect.valid() || last.areas.is_empty() || last.areas.len() > 16 || last.file_scale < 0 || last.file_scale > 8 || last.sources.is_empty() { return .None }
+    let count = if last.separate { last.areas.len() } else { 1 }
+    if last.sources.len() != count || (last.sources.any { source => !shatter.capture_id(source.id) }) { return .None }
     let extent = shatter.PickBox {}
     for area in last.areas {
         if !area.rect.valid() { return .None }
@@ -39,9 +53,31 @@ priv fn captured_area(id: str) -> SourceRevision needs { std.sys.Fs, std.sys.Env
     SourceRevision { id: id.clone(), stamp: words_stamp(dir), original, identity: reading_identity(original) }
 }
 
-priv fn remember_area(last: LastArea) needs { std.sys.Fs, std.sys.Env } {
+priv fn area_anchor(dir: str) -> str needs { std.sys.Fs } {
+    let .Ok(original) = try std.sys.Fs.lstat("$dir/original.png") else { return "" }
+    if !(original.kind is .File) { return "" }
+    let doc = shatter.EditDocument {}
+    if has_edit(dir) {
+        let .Ok(saved) = try read_json("$dir/edit.json") else { return "" }
+        let .Ok(edit) = try shatter.edit_decode(saved) else { return "" }
+        doc = edit
+    }
+    if doc.crop.is_some() || doc.outset.is_some() || doc.backdrop.is_some() || !doc.crop_masks.is_empty() || !doc.effects.is_empty() { return "" }
+    let fixed: Vec<str> = ["redact", "pixelate", "blur", "erase", "cut"]
+    let marks = doc.marks.filter { mark => fixed.contains(shatter.mark_text(mark, "kind")) }
+    let digest = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(std.json.encode(marks))))
+    "${watch_key(original)}:${original.len}:${original.modified.ns}:$digest:${reading_identity("$dir/move-revision")}"
+}
+
+priv fn remember_area(mut current: LastArea) needs { std.sys.Fs, std.sys.Env } {
+    current.anchors.clear()
+    for source in current.sources {
+        let dir = "${home()}/captures/${source.id}"
+        let anchor = area_anchor(dir)
+        current.anchors.push(if words_stamp(dir) == source.stamp { anchor } else { "" })
+    }
     let path = "${home()}/run/overlay-last.json"
-    let result = if last.sources.is_empty() { "{}" } else { std.json.encode(last) }
+    let result = if current.sources.is_empty() { "{}" } else { std.json.encode(current) }
     if (try std.sys.Fs.write_atomic(path, result)) is .Err(_) { std.sys.Fs.remove(path) ?? () }
 }
 
@@ -102,6 +138,12 @@ priv fn pick_target(group: PickGroup, last: LastArea, frame: shatter.PickFrame) 
     target
 }
 
+priv fn area_issue(last: LastArea) -> str needs { std.sys.Fs, std.sys.Env } {
+    let issue = check_sources(last.sources)
+    if shatter.text(issue, "code") == "conflict" { return shatter.refuse("conflict", "The picture or its covers changed. Select the area again.") }
+    issue
+}
+
 priv fn last_input(request: str) -> str needs { World } {
     let .Some(last) = last_area() else { return shatter.refuse("not-found", "Capture an area first.") }
     if (last.file_scale > 0) != !shatter.text(request, "from").is_empty() {
@@ -110,7 +152,7 @@ priv fn last_input(request: str) -> str needs { World } {
     if last.separate && last.areas.len() > 1 {
         return shatter.refuse("refused", "Open the selection and press L to repeat separate pictures.")
     }
-    let issue = check_sources(last.sources)
+    let issue = area_issue(last)
     if !issue.is_empty() { return issue }
     let input = shatter.put(shatter.put_text(request, "kind", "region"), "rect", std.json.encode(last.rect))
     if last.file_scale > 0 {
@@ -126,7 +168,7 @@ priv fn restore_area(mut state: PickState, marking: bool) -> str needs { World }
         return shatter.refuse("busy", "Finish or cancel this selection before recalling the last one.")
     }
     let .Some(last) = last_area() else { return shatter.refuse("not-found", "Capture an area first.") }
-    let issue = check_sources(last.sources)
+    let issue = area_issue(last)
     if !issue.is_empty() { return issue }
     if !marking && !plain_area(last) { return shatter.refuse("refused", "Choose a rectangular area for this action.") }
     if state.file_scale != last.file_scale || last.canvas.valid() && (last.canvas != s.bounds || last.file_size != state.file_size) || s.bounds.union(last.rect) != s.bounds {
@@ -144,11 +186,15 @@ priv fn last_edit(input: str, frame: str) -> str {
     let .Ok(bounds) = try std.json.decode<shatter.PickBox>(shatter.field(input, "rect").encode()) else { return shatter.refuse("refused", "Choose the area again.") }
     let scale = shatter.field(frame, "scale").as_i64() ?? 0
     if scale < 1 || scale > 8 || areas.is_empty() { return shatter.refuse("refused", "Choose the area again.") }
-    let masked = areas.len() > 1 || areas[0].shape != "rectangle"
     let selection = shatter.Selection { bounds, areas }
     let projection = bounds.project(scale)
     if (try std.json.decode<shatter.PickBox>(shatter.field(input, "file_pixels").encode())) is .Ok(pixels) { projection.pixels = pixels }
-    "{\"marks\":${selection.marks(projection)},\"preserve_alpha\":$masked}"
+    area_document(selection.areas, selection.marks(projection))
+}
+
+priv fn area_document(areas: Vec<shatter.PickArea>, marks: str) -> str {
+    if areas.len() == 1 && areas[0].shape != "rectangle" { return "{\"marks\":$marks,\"preserve_alpha\":true}" }
+    if marks == "[]" { "" } else { "{\"marks\":$marks}" }
 }
 
 priv fn remember_frame(input: str, id: str) needs { World } {
@@ -163,5 +209,5 @@ priv fn remember_frame(input: str, id: str) needs { World } {
         LastArea { rect, file_scale: scale, areas: [shatter.PickArea { rect }] }
     }
     next.sources = [captured_area(id)]
-    remember_area(next)
+    remember_area(mut next)
 }

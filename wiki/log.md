@@ -68,3 +68,4 @@
 - 2026-12-29 In 0.0.12, fit labels, callouts, emoji and steps before capture. Double-click words in Select to fix them in place. Preserve the layer order, pointer and exact position through Copy, Undo and Redo. [Try it offscreen](capture-trials.md#what-ran-in-0012).
 - 2026-12-29 In 0.0.13, selecting a second picture puts Compare in its final position immediately. Trash stays at the far end. Pressing a button by name uses its key even when the toolbar is changing. See [capture trials](capture-trials.md).
 - 2026-12-29 In 0.0.14, click a previous area to work on it, or use its number. Joined steps follow drawing order. Swipe to highlight and hold Control for a block. Canceling a freehand correction restores the previous marks. See [capture trials](capture-trials.md).
+- 2026-12-29 In 0.0.15, draw arrows, labels and steps across gaps in joined captures. L and Capture Last Area work after adding marks or undoing edits. [Capture trials](capture-trials.md)

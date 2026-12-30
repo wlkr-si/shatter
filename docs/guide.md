@@ -36,11 +36,11 @@ Hold **Command** as you release to adjust the outline. Drag inside to move it or
 
 To capture two parts of the screen, hold **Command** as you finish the first. Press **+** and draw the second. Press **V** and click inside either area to adjust it. Use **1** through **9** to reach an area hidden behind another. The number beside the dimensions shows which area is active. Press **−** to remove that area.
 
-Press **J** to keep the areas together with transparent gaps. Step numbers follow the order you drew them in. Press **K** to make separate pictures in the order you selected the areas. Steps start at 1 in each picture. Press **Return** to finish.
+Press **J** to keep the areas together with transparent gaps. In the editor, draw an arrow between areas or put a label in a gap. Step numbers follow the order you drew them in. Press **K** to make separate pictures in the order you selected the areas. Steps start at 1 in each picture. Press **Return** to finish.
 
 To redraw an existing selection by hand, press **F** and trace the new outline. **Escape** or **Delete** during the drag restores the previous selection and marks.
 
-Press **L** in the next selection to bring the areas back for adjustment. **Capture Last Area** repeats a single or joined selection, including its solid covers and pixelation. Use **L** for separate pictures. Check the covers before sharing if the content moved.
+Press **L** in the next selection to bring the areas back for adjustment. **Capture Last Area** repeats a single or joined selection, including its solid covers and pixelation. Use **L** for separate pictures. Adding a label, arrow or step in the editor leaves the selection available. If you crop the picture or change a cover, undo that edit or select again. Check the covers before sharing if the content moved.
 
 ![Grouped selection buttons under a selected part of the example chat](pictures/overlay.png)
 

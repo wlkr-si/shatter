@@ -147,7 +147,7 @@ priv fn take_picture(request: str, path: str, keep_edit: bool = false) -> str ne
     if keep_edit || !shatter.text(frame, "error").is_empty() || !shatter.field(request, "areas").is_array() { return frame }
     let doc = last_edit(request, frame)
     if !shatter.text(doc, "error").is_empty() { return doc }
-    if shatter.field(doc, "marks").encode() == "[]" { return frame }
+    if doc.is_empty() || shatter.field(doc, "marks").encode() == "[]" { return frame }
     let out = "$path-covered.png"
     defer { std.sys.Fs.remove(out) ?? () }
     let painted = shatter.native.call("render", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"edit\":$doc}")

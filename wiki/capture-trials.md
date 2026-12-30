@@ -2,6 +2,16 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.15
+
+On the dashboard, draw from (40, 200) to (412, 380), add (788, 200) to (1160, 380), and press Return. Open that picture in the 1120 × 760 editor at Fit. Press T at (416, 403) and enter “Sales per order”. In 0.0.14 the label existed in the layer list and changed zero pixels. Now it paints 3,386 pixels. Draw an arrow from (228, 440) to (663, 407). The shaft crosses every column of the 376-pixel gap. The label alone and both marks together matched exports on a named offscreen pasteboard. Undo to the bare image left all gap channels at zero. Both cards matched the selected source pixels exactly.
+
+Try the same two areas as an ellipse and a freehand shape. A spotlight left the gap transparent. An arrow and a step appeared in the gap. Separate preserved the silhouettes. Drawing across a single cutout changed no opacity values. Repeating each selection reproduced the original shape pixel for pixel.
+
+On the right card, add a step and an arrow before capturing. Press L in another selection, close it, draw an arrow in the editor, undo it and press L again. Both recalls returned (788, 200), 372 × 180. Adding a label also allowed a repeat. Changing a crop, adding or moving a solid cover or removing pixelation stopped recall and direct repeat. Undoing each change restored both. A direct repeat and an L confirmation of the two covered cards each matched the covered export exactly.
+
+Seven signed trials and 144 guide commands ran offscreen. Across 1,166 observations there were no desktop windows or activations. The panel, overlapping windows, thin selection, locked size, marker, area switching and freehand checks used the same setups below.
+
 ## What ran in 0.0.14
 
 - On the sample dashboard, trace (37, 211) to (411, 380). Add an area from (788, 211) to (1160, 380). Draw an arrow in the second, press V and click (153, 271). Undo and redo the arrow, then press Return. The old build kept only the first card. This one exported a 1123 × 169 PNG containing both cards and the arrow. Clicking empty space, a two-point slip, a collapsed drag and a canceled replacement also kept the previous marks.

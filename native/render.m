@@ -680,6 +680,7 @@ static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
 static void Spotlights(CGContextRef c, NSArray *spots) {
   CGFloat dim = 0;
   for (NSDictionary *m in spots) dim = MAX(dim, Number(m, @"dim", 0.55) * Number(m, @"opacity", 1));
+  CGContextSetBlendMode(c, kCGBlendModeSourceAtop);
   CGContextBeginTransparencyLayer(c, NULL);
   CGContextSetRGBFillColor(c, 0, 0, 0, dim);
   CGContextFillRect(c, CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c)));

@@ -97,6 +97,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSArray *regionHandles;
 @property NSArray *controlRows;
 @property BOOL trackDraft;
+@property BOOL clipMarks;
 @property BOOL pending;
 @property NSUInteger replacing;
 @property NSValue *barPointer;
@@ -880,7 +881,7 @@ static void DrawMarks(SHFrozen *f, NSRect r, NSBezierPath *mask, BOOL editingTex
   if (!NSEqualRects(f.previewRect,r) || !sameMask || ![done isEqual:f.drawn]) {
     CGImageRef crop = SelectedImage(f,r,mask);
     if (!crop) return;
-    f.preview = CFBridgingRelease(ShatterMarkedImage(crop,CGImageGetWidth(crop),CGImageGetHeight(crop),done,mask != nil));
+    f.preview = CFBridgingRelease(ShatterMarkedImage(crop,CGImageGetWidth(crop),CGImageGetHeight(crop),done,mask && f.clipMarks));
     CGImageRelease(crop);
     f.previewRect = r;
     f.previewMask = mask;
@@ -892,7 +893,7 @@ static void DrawMarks(SHFrozen *f, NSRect r, NSBezierPath *mask, BOOL editingTex
   CGContextClipToRect(c,r);
   Paint((__bridge CGImageRef)f.preview,r);
   if (last && !editingText) {
-    if (mask) [mask addClip];
+    if (mask && f.clipMarks) [mask addClip];
     CGContextTranslateCTM(c,r.origin.x,r.origin.y);
     CGContextScaleCTM(c,1/scale,1/scale);
     ShatterDrawDraft((__bridge CGImageRef)f.preview,f.marks.lastObject);
@@ -2500,6 +2501,10 @@ void ShatterOpenOverlay(void) {
       frozen.ruler = input[@"ruler"];
       NSPoint at = NSMakePoint([model[@"x"] doubleValue],[model[@"y"] doubleValue]);
       frozen.hoverRun = [model[@"mode"] isEqual:@"ruler"] && [model[@"hovering"] boolValue] && NSPointInRect(at,frozen.bounds) ? [frozen runAt:at] : nil;
+      if (!partial && frozen.clipMarks != [input[@"clip_marks"] boolValue]) {
+        frozen.clipMarks = [input[@"clip_marks"] boolValue];
+        frozen.drawn = nil;
+      }
       frozen.pending = [input[@"pending"] boolValue];
       frozen.replacing = [input[@"replacing"] unsignedIntegerValue];
       if (!frozen.marks.count) { frozen.preview = nil; frozen.drawn = nil; frozen.previewMask = nil; }

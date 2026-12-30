@@ -9,7 +9,7 @@ priv fn join_problem(result: str) -> str {
     if pairs.is_empty() || pairs[0].len() != 2 { return result.clone() }
     let first = pairs[0][0]
     let second = pairs[0][1]
-    let message = "Pictures $first and $second do not line up. Change the order or choose Top to bottom."
+    let message = "Pictures $first and $second do not line up."
     shatter.put_text(result, "error", message)
 }
 

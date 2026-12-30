@@ -48,6 +48,173 @@ priv fn crop_intersects(outlines: Vec<CropOutline>, area: MarkBox) -> bool {
     outlines.all { outline => outline_intersects(outline, area) }
 }
 
+priv fn inside_outlines(outlines: Vec<CropOutline>, box: MarkBox) -> bool {
+    for outline in outlines {
+        if !contains(outline.area, box) { return false }
+        if outline.points.is_empty() {
+            let area = outline.area
+            let rx = (area.right - area.left) / 2.0
+            let ry = (area.bottom - area.top) / 2.0
+            let x = std.num.max(area.left + rx - box.left, box.right - area.left - rx) / rx
+            let y = std.num.max(area.top + ry - box.top, box.bottom - area.top - ry) / ry
+            if x * x + y * y > 1.0 { return false }
+        } else {
+            if !outline_intersects(outline, box) { return false }
+            let from = outline.points[outline.points.len() - 1]
+            for to in outline.points {
+                if crossing(from, to, box) > 0.0 { return false }
+                from = to
+            }
+        }
+    }
+    true
+}
+
+priv fn mark_body(mark: Map<str, std.json.Value>, labels: std.json.Value) -> MarkBox fails { EditError } {
+    if mark.contains("points") { return path_body(mark)? }
+    let x = alignment_axis(mark, labels, true, 0)?
+    let y = alignment_axis(mark, labels, false, 0)?
+    MarkBox { left: x.center - x.extent, top: y.center - y.extent, right: x.center + x.extent, bottom: y.center + y.extent }
+}
+
+priv fn including_tail(mark: Map<str, std.json.Value>, body: MarkBox) -> MarkBox {
+    if mark.lookup("tip") is .Some(tip) && (mark.get("tail") ?? .Null).as_bool() != .Some(false) {
+        let anchor = mark_box(mark)
+        let cx = (anchor.left + anchor.right) / 2.0
+        let cy = (anchor.top + anchor.bottom) / 2.0
+        let a = number(mark, "rotate") * 0.017453292519943295
+        let dx = (tip.get("x") ?? .Null).as_f64() ?? cx
+        let dy = (tip.get("y") ?? .Null).as_f64() ?? cy
+        let p = MarkPoint { x: cx + a.cos() * (dx - cx) - a.sin() * (dy - cy), y: cy + a.sin() * (dx - cx) + a.cos() * (dy - cy) }
+        return placement_union(body, segment_box(p, p))
+    }
+    body
+}
+
+priv fn fit_position(frame: MarkBox, body: MarkBox, outlines: Vec<CropOutline>, corners: Vec<MarkPoint>) -> Option<MarkPoint> {
+    let width = body.right - body.left
+    let height = body.bottom - body.top
+    let right = frame.right - width
+    let bottom = frame.bottom - height
+    if right < frame.left || bottom < frame.top { return .None }
+    let preferred = MarkPoint { x: std.num.clamp(body.left, frame.left, right), y: std.num.clamp(body.top, frame.top, bottom) }
+    let trial = MarkBox { left: preferred.x, top: preferred.y, right: preferred.x + width, bottom: preferred.y + height }
+    if perspective_contains(corners, trial) && inside_outlines(outlines, trial) { return .Some(preferred) }
+    let best: Option<MarkPoint> = .None
+    let distance = 0.0f64
+    let dx = (right - frame.left) / 8.0
+    let dy = (bottom - frame.top) / 8.0
+    for pass in 0..12 {
+        let prior = best ?? MarkPoint { x: frame.left, y: frame.top }
+        let count: u64 = if pass == 0 { 9 } else { 3 }
+        let left = if pass == 0 { frame.left } else { prior.x - dx }
+        let top = if pass == 0 { frame.top } else { prior.y - dy }
+        for row in 0..count {
+            let y = std.num.clamp(top + row.to_f64() * dy, frame.top, bottom)
+            for col in 0..count {
+                let x = std.num.clamp(left + col.to_f64() * dx, frame.left, right)
+                let cost = (x - body.left) * (x - body.left) + (y - body.top) * (y - body.top)
+                if best.is_some() && cost >= distance { continue }
+                let box = MarkBox { left: x, top: y, right: x + width, bottom: y + height }
+                if !perspective_contains(corners, box) || !inside_outlines(outlines, box) { continue }
+                best = .Some(MarkPoint { x, y })
+                distance = cost
+            }
+        }
+        if best.is_none() || (dx < 0.25 && dy < 0.25) { break }
+        dx /= 2.0
+        dy /= 2.0
+    }
+    best
+}
+
+@derive(Copy)
+pub struct MarkFit { index: u64, moving: bool = false }
+
+pub fn fit_target(doc: EditDocument, request: str, action: str) -> Option<MarkFit> fails { EditError } {
+    if !flag(request, "fit") { return .None }
+    let index = doc.marks.len()
+    if action == "add" && index > 0 {
+        index -= 1
+    } else if action == "set" || action == "move" {
+        let id = text(request, "mark_id")
+        if !id.is_empty() {
+            for i in 0..doc.marks.len() {
+                if mark_text(doc.marks[i], "id") == id { index = i; break }
+            }
+        }
+    }
+    if index == doc.marks.len() { fail EditError { message: "Fit one mark at a time with add, set or move." } }
+    let kind = mark_text(doc.marks[index], "kind")
+    if kind != "text" && kind != "callout" && kind != "step" && kind != "emoji" {
+        fail EditError { message: "Use fit with text, a callout, an emoji or a step." }
+    }
+    if doc.marks[index].contains("on") { fail EditError { message: "Use fit with coordinates. Word placement chooses its own position." } }
+    .Some(MarkFit { index, moving: action == "move" })
+}
+
+priv fn apply_fit(mut mark: Map<str, std.json.Value>, position: MarkPoint, box: MarkBox, moving: bool) {
+    let dx = position.x - box.left
+    let dy = position.y - box.top
+    if dx == 0.0 && dy == 0.0 { return }
+    if moving { shift_mark(mut mark, dx, dy) }
+    else { align_shift(mut mark, dx, dy) }
+}
+
+pub fn fit_mark(mut doc: EditDocument, fit: MarkFit, w: u64, h: u64, sizes: str, wrap: bool) -> bool fails { EditError } {
+    let index = fit.index
+    let mark = doc.marks[index]
+    let kind = mark_text(mark, "kind")
+    let label = kind == "text" || kind == "callout"
+    let frame = placement_word(review_frame(doc, w, h))
+    let outlines = crop_outlines(doc)
+    let corners = perspective_corners(doc)
+    let body = mark_body(mark, parse_json(sizes))?
+    if fit.moving { body = including_tail(mark, body) }
+    let pad = if kind == "step" { std.num.max(2.0, (number(mark, "size") * 0.023).ceil() + 1.0) } else { 1.0 }
+    let padded = margin(body, pad)
+    if fit_position(frame, padded, outlines, corners) is .Some(position) {
+        apply_fit(mut doc.marks[index], position, padded, fit.moving)
+        return false
+    }
+    if label && wrap && !fit.moving && number(mark, "rotate") == 0.0 {
+        let width = ((frame.right - frame.left - 2.0) * (if outlines.is_empty() { 1.0 } else { 0.70 })).floor()
+        if width >= number(mark, "size") * 2.0 && width < body.right - body.left {
+            place_number(mut doc.marks[index], "w", width)
+            return true
+        }
+    }
+    if fit_position(frame, body, outlines, corners) is .Some(position) {
+        apply_fit(mut doc.marks[index], position, body, fit.moving)
+        return false
+    }
+    fail EditError { code: "refused", message: if label { "This label needs more room. Shorten the text or enlarge the picture." } else { "This mark needs more room." } }
+}
+
+pub fn outside_crop(doc: EditDocument, w: u64, h: u64, sizes: str) -> Vec<str> {
+    let outside: Vec<str> = []
+    let .Some(crop) = doc.crop else { return outside }
+    if perspective_crop(crop) { return outside }
+    let frame = placement_word(review_frame(doc, w, h))
+    let outlines = crop_outlines(doc)
+    let labels = parse_json(sizes)
+    for mark in doc.marks {
+        let kind = mark_text(mark, "kind")
+        let box = if kind == "cut" {
+            let band = mark_box(mark)
+            if mark.contains("x") { band.top = frame.top; band.bottom = frame.bottom }
+            else { band.left = frame.left; band.right = frame.right }
+            band
+        } else {
+            let .Ok(body) = try mark_body(mark, labels) else { continue }
+            let edge = number(mark, "width") / 2.0
+            margin(including_tail(mark, body), edge)
+        }
+        if !intersects(frame, box) || !crop_intersects(outlines, clipped(frame, box)) { outside.push(mark_text(mark, "id")) }
+    }
+    outside
+}
+
 pub fn check_new_mark(doc: EditDocument, w: u64, h: u64) fails { EditError } {
     let .Some(crop) = doc.crop else { return }
     if doc.marks.is_empty() || (!crop.contains("shape") && doc.crop_masks.is_empty()) { return }

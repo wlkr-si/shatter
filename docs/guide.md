@@ -6,7 +6,7 @@ Press **Command–Shift–2**, let go of the keys and drag around what you need.
 
 ![Capture preview with its four actions](pictures/toast.png)
 
-For a whole window, press **Command–Shift–2** and move over it. Click once when its outline lights up. This works for a floating app panel too. Move just outside the panel to choose the window behind it. Drag to draw your own area.
+For a whole window, press **Command–Shift–2** and point at it. Click once when its outline lights up. A floating panel gets its own outline. To capture a window behind it, keep the pointer still and press **W**. Press **Shift–W** to go back. Click or press **Return** to capture the highlighted window. Drag to draw your own area.
 
 Hold **Command** as you release to adjust the selection or mark it up. Press **Return** when it’s ready. To keep selections open by default, set **When I let go** to **Let me adjust it** in Settings.
 
@@ -28,7 +28,7 @@ For an irregular shape, press **F** before dragging. Trace the outline and let g
 
 ![Freehand selection around three bars in the example chart](pictures/freehand.png)
 
-Hold **Command** as you release to adjust the outline. Drag inside to move it or pull a white handle to resize it. **Control** and the arrow keys adjust the lower right. **Option** and the arrow keys adjust the upper left. Hold **Shift** for ten points at a time. Press **Delete** during a drag to cancel that change. If the toolbar is in the way, press **Backslash** to hide or show it.
+Hold **Command** as you release to adjust the outline. Drag inside to move it or pull a white handle to resize it. A thin strip has four handles spaced away from its center, so you can still grab it. **Control** and the arrow keys adjust the lower right. **Option** and the arrow keys adjust the upper left. Hold **Shift** for ten points at a time. Press **Delete** during a drag to cancel that change. If the toolbar is in the way, press **Backslash** to hide or show it.
 
 To capture two parts of the screen, hold **Command** as you finish the first. Press **+** and draw the second. Press **J** to keep the areas together with transparent gaps, or **K** to make separate pictures. Press **Return** to finish.
 
@@ -42,7 +42,7 @@ For a long page, choose **Capture Scrolling Area**, select the area, scroll and 
 
 ## Find and read a capture
 
-Drag a picture or video onto the **Library** to import a copy. Drop a local folder to preview a picture and see how many are new. Use the arrows to browse, then choose **Import** or press **Escape** to cancel. Shatter skips unchanged files you already imported from that folder.
+Drag a picture or video onto the **Library** to import a copy. If you start dragging a capture out and change your mind, drop it back in the grid. Drop a local folder to preview a picture and see how many are new. Use the arrows to browse, then choose **Import** or press **Escape** to cancel. Shatter skips unchanged files you already imported from that folder.
 
 While typing in Search, use **↓** and **↑** to highlight a suggestion, **Return** to apply it or **Escape** to dismiss the list. If an edit takes the selected capture out of your results, it stays in view under **Just edited** until you change your search or filters.
 
@@ -76,6 +76,10 @@ Select pictures in the order you want. Choose **Join**, then **Top to bottom**, 
 
 ![Five overlapping captures assembled into one tall page](pictures/stitch.webp)
 
+If two pictures don’t line up, Shatter shows them side by side. A suggestion marked **Fits both pictures** overlaps both in order. Choose **Insert** to preview it between them. Use **×** to remove a picture from the join. **Cancel** brings back your original selection.
+
+![Shatter finds the missing third page between two views of a scrolling page](pictures/repair.webp)
+
 To show a change, select the earlier picture first. Choose **Join → Animated GIF**. Each picture contributes one frame, including its edits. The first sets the canvas size. Choose a frame time, press **Play** and step through the loop with the arrows. Click **Create GIF** when the order and pace feel right.
 
 ![Two versions of a dashboard set to alternate every 1.2 seconds](pictures/loop.webp)
@@ -100,13 +104,15 @@ Open a capture in the editor and choose a tool. Hover to see its shortcut. **Sha
 
 Arrow and Step stay active for as many marks as you need. Select a step to change its number or switch to letters or Roman numerals. **Command–D** makes a copy with the next number. Press **Escape** to go back to Select. **Command–C** copies the finished picture.
 
-To move a number and its arrow together, start in empty space and drag a box around both. **Command–click** adds or removes a mark. In **Layers**, **Shift–click** selects a range. **Command–A** selects all visible, unlocked marks. Drag any selected mark to move the group, or press the arrow keys to nudge it.
+To move a number and its arrow together, start in empty space and drag a box around both. **Command–click** adds or removes a mark. In **Layers**, **Shift–click** selects a range. **Command–A** selects visible, unlocked marks in the crop. To reach a mark outside it, select its row in **Layers**. Drag any selected mark to move the group, or press the arrow keys to nudge it.
 
 To line up the three numbers below, select them, click **Align horizontal centers**, then **Space centers evenly down**. Each action takes one **Command–Z** to undo.
 
 ![Three steps aligned with the switches in Sync preferences](pictures/align.webp)
 
 Choose **Text** or **Callout** and type. Check the words right on the picture. Press **Return** or pick the next tool to keep them. **Escape** cancels the draft. Use **Command–Z** to undo a whole label after placing it.
+
+Near an edge, Shatter moves the label just far enough to keep it readable. If the text won’t fit, shorten it in the open field. Hold **Option** as you start a drag to let part of a label or number hang over the edge.
 
 ![Shapes menu open beside the example chat](pictures/shapes.webp)
 

@@ -194,8 +194,9 @@ fn targets(m: &Value, frame: Frame, b: Bounds) -> Vec<Point> {
 }
 
 pub(super) fn mark_at(e: &Editor, p: Point, frame: Frame) -> Option<&Value> {
-    let find = |margin| e.marks().iter().rev().find(|m| hit(m, p, margin, frame.bounds(e, m)));
-    find(0.).or_else(|| find(5. / frame.scale)).or_else(|| e.marks().iter().rev().find(|m| fallback_hit(m, p, 0., frame.bounds(e, m))))
+    let candidates = || e.marks().iter().rev().filter(|m| e.on_canvas(m));
+    let find = |margin| candidates().find(|m| hit(m, p, margin, frame.bounds(e, m)));
+    find(0.).or_else(|| find(5. / frame.scale)).or_else(|| candidates().find(|m| fallback_hit(m, p, 0., frame.bounds(e, m))))
 }
 
 fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Option<Operation> {
@@ -271,7 +272,7 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
             let items = e
                 .marks()
                 .iter()
-                .filter(|m| Editor::editable(m))
+                .filter(|m| e.on_canvas(m) || extend && e.includes(field(m, "id")))
                 .map(|m| (field(m, "id").to_owned(), selection_bounds(m, frame.bounds(e, m))))
                 .collect();
             Some(Operation::Marquee { items, extend })
@@ -358,6 +359,20 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
             for i in 0..2 {
                 p[i] += offset[i];
                 delta[i] += offset[i];
+            }
+        }
+    }
+    let fit = snapping && matches!(&g.op, Operation::Move(m) if matches!(kind(m), "text" | "callout" | "step" | "emoji"))
+        && (e.doc["crop"].is_object() || !e.palette.on("auto_grow_canvas"));
+    if moved && fit && let Operation::Move(m) = &g.op {
+        let b = selection_bounds(m, frame.bounds(e, m)).grow(1.);
+        for i in 0..2 {
+            let low = frame.crop.0[i] - b.0[i];
+            let high = frame.crop.1[i] - b.1[i];
+            if low <= high && !(low..=high).contains(&delta[i]) {
+                delta[i] = delta[i].clamp(low, high);
+                p[i] = g.start[i] + delta[i];
+                g.guides[i] = None;
             }
         }
     }
@@ -468,7 +483,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
         }
     }
     let action = match g.op {
-        Operation::Move(m) if moved => json!({"ask":"edit.move","mark_id":m["id"],"dx":delta[0],"dy":delta[1]}),
+        Operation::Move(m) if moved => json!({"ask":"edit.move","mark_id":m["id"],"dx":delta[0],"dy":delta[1],"fit":fit}),
         Operation::Resize(m, i, _) if moved => json!({"ask":"edit.set","mark_id":m["id"],"mark":resize(&m,frame.bounds(e, &m),i,p)}),
         Operation::Draw => {
             let traced = g.path.iter().any(|[x, y]| (x - g.start[0]).hypot(y - g.start[1]) * frame.scale > 2.);
@@ -511,6 +526,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release:
                     }
                     return;
                 }
+                "step" => json!({"ask":"edit.add","mark":g.mark,"fit":true}),
                 _ => json!({"ask":"edit.add","mark":g.mark}),
             }
         }

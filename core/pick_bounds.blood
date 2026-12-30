@@ -1,0 +1,88 @@
+namespace shatter
+
+@derive(Copy, std.Json)
+pub struct PickWindow {
+    pub front: PickBox
+    pub index: u64
+    pub count: u64
+}
+
+pub fn Selection.cycle_window(mut s: Selection, candidates: Vec<PickBox>, previous: bool) -> str {
+    if s.fixed || s.dragging || s.size.valid() || s.shape == "freehand" || s.mode != "capture" {
+        return "Point at a window before starting a selection."
+    }
+    let windows: Vec<PickBox> = []
+    for box in candidates {
+        if box.valid() && box.contains(s.x, s.y) && !windows.contains(box) { windows.push(box) }
+    }
+    let count = windows.len()
+    if count == 0 { return "There is no window under the pointer." }
+    let index = if previous { count - 1 } else { 0u64 }
+    for i in 0..count {
+        if windows[i] == s.rect {
+            index = if previous { (i + count - 1) % count } else { (i + 1) % count }
+            break
+        }
+    }
+    s.rect = windows[index]
+    s.window = .Some(PickWindow { front: windows[0], index: index + 1, count })
+    ""
+}
+
+@derive(Copy, std.Json)
+priv struct AreaHandle {
+    x: i64
+    y: i64
+    dx: i64
+    dy: i64
+    active: bool = false
+}
+
+priv fn grip_position(start: i64, length: i64, side: i64, min: i64, max: i64) -> i64 {
+    let mid = start + (length + 1) / 2
+    if side < 0 { return std.num.max(min, std.num.min(start, mid - 7)) }
+    if side > 0 { return std.num.min(max, std.num.max(start + length, mid + 7)) }
+    mid
+}
+
+priv fn Selection.area_handles(s: Selection) -> Vec<AreaHandle> {
+    let r = s.rect
+    let b = s.bounds
+    let handles: Vec<AreaHandle> = []
+    if !s.fixed || s.size.valid() || !r.valid() || s.mode != "capture" || s.tool != "select" || s.selected != 0 { return handles }
+    let compact = r.w < 22 || r.h < 22
+    let distance = 51i64
+    let nearest = 0u64
+    for dy in [-1i64, 0, 1] {
+        for dx in [-1i64, 0, 1] {
+            if dx == 0 && dy == 0 || compact && dx != 0 && dy != 0 { continue }
+            let x = grip_position(r.x, r.w, dx, b.x, b.x + b.w)
+            let y = grip_position(r.y, r.h, dy, b.y, b.y + b.h)
+            let mx = span(x, s.x)
+            let my = span(y, s.y)
+            if mx <= 5 && my <= 5 && mx * mx + my * my < distance {
+                nearest = handles.len()
+                distance = mx * mx + my * my
+            }
+            handles.push(AreaHandle { x, y, dx, dy, active: s.dragging && !s.moving && s.start.valid() && s.edge_x == dx && s.edge_y == dy })
+        }
+    }
+    if !s.dragging && distance < 51 { handles[nearest].active = true }
+    handles
+}
+
+pub fn Selection.area_edge(s: Selection) -> (i64, i64) {
+    for h in s.area_handles() {
+        if h.active { return (h.dx, h.dy) }
+    }
+    (0, 0)
+}
+
+pub fn Selection.region_handles(s: Selection) -> str {
+    std.json.encode(s.area_handles())
+}
+
+priv fn drag_position(pointer: i64, offset: i64, min: i64, max: i64) -> i64 {
+    if pointer == min || pointer == max { return pointer }
+    std.num.clamp(pointer - offset, min, max)
+}

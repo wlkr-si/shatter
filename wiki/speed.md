@@ -536,3 +536,9 @@ Signed 0.0.8 and 0.0.9 release bundles on the same M1 Max, offscreen with separa
 For opening, seed 5,000 records with the example dashboard as the latest and copies of the receipt behind it. Time the preview's Edit command through the editor returning the requested ID. Check the ID after each swap. There were three runs on the old build and five on the new one. The direct command `window show editor --id ID` took 117.83 ms on the new build. It avoids building and searching the Library grid.
 
 For editing, use a 3840 × 2160 dashboard with a file-backed region capture. Time each edit and the final copy through the resident socket. Add those times within a run. Drop the first run of each set, leaving three runs in 0.0.8 and four in 0.0.9. A separate process reads all three representations after the reply. This last row includes reader startup and encoding, and is outside the edit total. The PNG, TIFF and saved file matched the export pixel for pixel. Neither trial times live screen acquisition or the next display refresh.
+
+## Reading a cropped drawing
+
+On an M1 Max in 0.0.11, reading three pen strokes through `edit.show` fell from a median of 66.91 ms to 52.59 ms. These are two signed development builds, one run each. This measures the 281,641-byte response on the resident socket, including opening the connection and reading the reply. It excludes parsing in the client. Each run made 18 requests and omitted the first three.
+
+Use the dashboard example. For each stroke, take 4096 points with x = 100 + 600i / 4096 and y = 140 + 150n + 39 sin(i / 97). Start both indexes at zero and round to three decimal places. Use width 3 and rotate the last stroke 12 degrees. Crop to (30, 238) at 800 × 432 and right-align the last two strokes. The first is outside the crop. The two exports matched exactly, including the rotated stroke. The new path reads the points once to measure both axes.

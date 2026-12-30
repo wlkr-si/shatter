@@ -37,6 +37,10 @@ A second crop can narrow an ellipse or a freehand outline. The earlier outlines 
 
 The `edit.crop` request takes `{"crop":{"shape":"ellipse","x":20,"y":30,"w":400,"h":280}}` or `{"crop":{"shape":"freehand","points":[[20,30],[420,30],[350,240],[70,310]]}}`. Keep the shape on a four-point freehand loop to distinguish it from perspective correction. Use `{"crop":null}` to clear it. Marks are applied before the mask. Effects and the backdrop follow it.
 
+To keep one mark inside the picture, use `edit ID add text --x 740 --y 480 --text "Review this" --fit`, `edit ID set m1 --text "Updated label" --fit` or `edit ID move m1 20 10 --fit`. The request field is `"fit":true`. It works with text, callouts, emoji and steps. Shatter measures the words, checks crop outlines and can wrap a wide label. Changing the words keeps a manually placed callout tip anchored. Moving the whole callout carries its tip along. If it cannot fit, the command returns `refused` and the editor keeps the draft open. Use `--fit` with coordinates. Word placement chooses its own position. Omit `--fit` for exact coordinates.
+
+For a rectangular, ellipse or freehand crop, `edit ID show` reports `outside_crop` when layer bounds fall entirely outside the crop. A callout or numbered step with a visible pointer stays selectable even when its label is outside. Canvas selection skips only the listed IDs. Layers and commands can still address them. Removing the crop restores their original positions.
+
 `settings set auto_grow_canvas true` lets new, moved, duplicated or changed marks extend an uncropped picture. The default is off. Shatter records the resulting margins in `outset` so reopening, sharing and undoing keep the same canvas. Each side can grow by up to 8192 pixels within the 128 megapixel limit. Moving back or clearing marks keeps that space. Undo restores the earlier size.
 
 `edit ID insert below FILE` or `edit ID insert right FILE` takes a picture at its natural size and adds it along the current bottom or right edge, aligned left or top. This is an ordinary image mark with its own copy of the file. Clear a crop first. The request is `edit.insert` with `side` and `path`.

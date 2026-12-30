@@ -111,28 +111,6 @@ priv fn duplicate_offsets(bounds: MarkBox, step: f64, group: bool) -> Vec<MarkPo
     offsets
 }
 
-priv fn step_fits(outlines: Vec<CropOutline>, box: MarkBox) -> bool {
-    for outline in outlines {
-        if !contains(outline.area, box) { return false }
-        if outline.points.is_empty() {
-            let area = outline.area
-            let rx = (area.right - area.left) / 2.0
-            let ry = (area.bottom - area.top) / 2.0
-            let x = std.num.max(area.left + rx - box.left, box.right - area.left - rx) / rx
-            let y = std.num.max(area.top + ry - box.top, box.bottom - area.top - ry) / ry
-            if x * x + y * y > 1.0 { return false }
-        } else {
-            if !outline_intersects(outline, box) { return false }
-            let from = outline.points[outline.points.len() - 1]
-            for to in outline.points {
-                if crossing(from, to, box) > 0.0 { return false }
-                from = to
-            }
-        }
-    }
-    true
-}
-
 priv fn duplicate_shift(doc: EditDocument, copies: Vec<Map<str, std.json.Value>>, area: Option<PickBox>) -> MarkPoint fails { EditError } {
     let usual = MarkPoint { x: 12.0, y: 12.0 }
     let .Some(view) = area else { return usual }
@@ -161,7 +139,7 @@ priv fn duplicate_shift(doc: EditDocument, copies: Vec<Map<str, std.json.Value>>
         for disc in moving {
             let p = MarkPoint { x: disc.center.x + delta.x, y: disc.center.y + delta.y }
             let box = margin(segment_box(p, p), disc.radius)
-            if !contains(frame, box) || !perspective_contains(corners, box) || !step_fits(masks, box) {
+            if !contains(frame, box) || !perspective_contains(corners, box) || !inside_outlines(masks, box) {
                 gap = -1.0e12
                 break
             }

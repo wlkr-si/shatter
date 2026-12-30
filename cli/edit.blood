@@ -11,7 +11,7 @@ priv fn edit_paths(json: str) -> str needs { std.sys.Env } {
     result
 }
 
-priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
+priv fn edit_options(args: Vec<str>, at: u64, initial: str, mut request: str) -> str {
     let mark = initial.clone()
     let i = at
     let selector: std.json.Value = .Null
@@ -20,6 +20,10 @@ priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
         if !flag.starts_with("--") || flag.len() <= 2 { return usage("Give mark fields as --field VALUE or a JSON object.") }
         let key = flag[2..flag.len()].clone()
         i += 1
+        if key == "fit" && (shatter.text(request, "ask") == "edit.add" || shatter.text(request, "ask") == "edit.set") {
+            request = shatter.put(request, "fit", "true")
+            continue
+        }
         let toggle = key == "vertical" || key == "shadow" || key == "bold" || key == "italic" || key == "underline" || key == "tail" || key == "locked" || key == "hidden" || key == "dash" || key == "outline"
         if toggle && (i == args.len() || args[i].starts_with("--")) {
             mark = shatter.put(mark, key, "true")
@@ -144,13 +148,14 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 mark = shatter.put_text(mark, "kind", args[i])
                 i += 1
             }
-            mark = edit_options(args, i, mark)
+            mark = edit_options(args, i, mark, mut request)
             if shatter.text(mark, "code") == "usage" { return mark }
             let path = shatter.text(mark, "path")
             if !path.is_empty() { mark = shatter.put_text(mark, "path", absolute(path)) }
             request = shatter.put(request, "mark", mark)
         }
-        "move" if count == 6 => {
+        "move" if count == 6 || (count == 7 && args[6] == "--fit") => {
+            if count == 7 { request = shatter.put(request, "fit", "true") }
             if !shatter.parse_json(args[4]).is_number() || !shatter.parse_json(args[5]).is_number() {
                 return usage("Give move a numeric dx and dy.")
             }

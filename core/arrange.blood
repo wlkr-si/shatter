@@ -15,6 +15,31 @@ priv fn alignment_issue(mode: str, count: u64) -> str {
     }
 }
 
+priv fn path_body(mark: Map<str, std.json.Value>) -> MarkBox fails { EditError } {
+    let .List { items } = mark.get("points") ?? .Null else { fail EditError { message: "Choose a path with points." } }
+    if items.len() == 0 { fail EditError { message: "Choose a path with points." } }
+    let angle = number(mark, "rotate") * 0.017453292519943295
+    let c = angle.cos()
+    let s = angle.sin()
+    let first = edit_point(items[0])
+    let bounds = segment_box(first, first)
+    let turned = MarkBox { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    for i in 0..items.len() {
+        let p = edit_point(items[i])
+        bounds = placement_union(bounds, segment_box(p, p))
+        if angle == 0.0 { continue }
+        let q = MarkPoint { x: c * p.x - s * p.y, y: s * p.x + c * p.y }
+        let at = segment_box(q, q)
+        turned = if i == 0 { at } else { placement_union(turned, at) }
+    }
+    if angle == 0.0 { return bounds }
+    let x = (bounds.left + bounds.right) / 2.0
+    let y = (bounds.top + bounds.bottom) / 2.0
+    let dx = x - c * x + s * y
+    let dy = y - s * x - c * y
+    MarkBox { left: turned.left + dx, top: turned.top + dy, right: turned.right + dx, bottom: turned.bottom + dy }
+}
+
 priv fn alignment_axis(mark: Map<str, std.json.Value>, labels: std.json.Value, x_axis: bool, index: u64) -> Alignment fails { EditError } {
     let kind = mark_text(mark, "kind")
     if kind == "cut" { fail EditError { code: "refused", message: "Leave cut layers out of the alignment." } }
@@ -27,29 +52,10 @@ priv fn alignment_axis(mark: Map<str, std.json.Value>, labels: std.json.Value, x
     let px = x + w / 2.0
     let py = y + h / 2.0
     let size = number(mark, "size")
-    let points = mark.get("points") ?? .Null
-    if points.is_array() {
-        let line = std.json.decode<Vec<Vec<f64>>>(points.encode()) ?? []
-        if line.is_empty() { fail EditError { message: "Choose a path with points." } }
-        let left = line[0][0]
-        let right = left
-        let top = line[0][1]
-        let bottom = top
-        let low = a * left + b * top
-        let high = low
-        for p in line {
-            left = std.num.min(left, p[0])
-            right = std.num.max(right, p[0])
-            top = std.num.min(top, p[1])
-            bottom = std.num.max(bottom, p[1])
-            let v = a * p[0] + b * p[1]
-            low = std.num.min(low, v)
-            high = std.num.max(high, v)
-        }
-        px = (left + right) / 2.0
-        py = (top + bottom) / 2.0
-        let offset = (if x_axis { px } else { py }) - a * px - b * py
-        return Alignment { index, center: (low + high) / 2.0 + offset, extent: (high - low) / 2.0 }
+    if mark.contains("points") {
+        let body = path_body(mark)?
+        let (lo, hi) = if x_axis { (body.left, body.right) } else { (body.top, body.bottom) }
+        return Alignment { index, center: (lo + hi) / 2.0, extent: (hi - lo) / 2.0 }
     }
     if kind == "arrow" || kind == "line" {
         let dx = number(mark, "x2") - x

@@ -29,7 +29,7 @@ impl Bounds {
         let [l, t, w, h] = self.rect();
         x >= l - gap && x <= l + w + gap && y >= t - gap && y <= t + h + gap
     }
-    fn grow(self, by: f32) -> Self {
+    pub(super) fn grow(self, by: f32) -> Self {
         let Self([x, y], [u, v]) = self.ordered();
         Self([x - by, y - by], [u + by, v + by])
     }

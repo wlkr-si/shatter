@@ -108,6 +108,7 @@ pub struct Editor {
     name: String,
     doc: Value,
     label_sizes: Value,
+    outside_crop: HashSet<String>,
     step_labels: Value,
     revision: Option<u64>,
     directory: Option<u64>,
@@ -279,6 +280,9 @@ impl Editor {
     }
     fn editable(m: &Value) -> bool {
         m["hidden"] != true && m["locked"] != true
+    }
+    fn on_canvas(&self, m: &Value) -> bool {
+        Self::editable(m) && m["opacity"].as_f64() != Some(0.) && !self.outside_crop.contains(field(m, "id"))
     }
     fn includes(&self, id: &str) -> bool {
         self.selected == id || self.others.contains(id)
@@ -692,6 +696,7 @@ impl Editor {
         }
         self.review = self.review.at_reply(reply);
         self.doc = reply["edit"].clone();
+        self.outside_crop = line::items(reply, "outside_crop").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
         self.reconcile_selection();
         self.label_sizes = reply["label_sizes"].clone();
         self.step_labels = reply["step_labels"].clone();
@@ -1100,7 +1105,10 @@ impl Window {
         {
             e.pending_mark = Some(preview(m, changes.clone()));
         }
-        self.edit(self.editor.for_selection(json!({"ask":"edit.set","mark":changes})))
+        let fit = !e.multiple()
+            && e.current().is_some_and(|m| matches!(kind(m), "text" | "callout" | "emoji" | "step") && e.on_canvas(m))
+            && ["size", "font", "bold", "italic", "vertical", "outline", "fill", "rotate"].iter().any(|&key| changes.get(key).is_some());
+        self.edit(self.editor.for_selection(json!({"ask":"edit.set","mark":changes,"fit":fit})))
     }
     fn choose(&mut self, tool: &'static str, tx: &mut Tx) {
         if !self.finish_text() {

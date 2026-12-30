@@ -54,7 +54,7 @@ impl Palette {
     pub fn load(&mut self, reply: &Value) {
         for item in line::items(reply, "settings") {
             let key = field(item, "key");
-            if key.starts_with("editor_") {
+            if key.starts_with("editor_") || key == "auto_grow_canvas" {
                 self.defaults[key] = item["initial"].clone();
                 self.values[key] = item["value"].clone();
             }
@@ -283,7 +283,7 @@ impl Window {
             "shortcuts" => self.show_menu(Panel::Keys, tx),
             "clear" if !e.marks().is_empty() => self.edit(json!({"ask":"edit.clear"})),
             "select-all" => {
-                let ids = e.marks().iter().filter(|m| Editor::editable(m)).map(|m| field(m, "id").to_owned()).collect();
+                let ids = e.marks().iter().filter(|m| e.on_canvas(m)).map(|m| field(m, "id").to_owned()).collect();
                 e.select_marks(ids);
                 tx.blur();
                 tx.scroll_to_instant("inspector", 0., 0.);

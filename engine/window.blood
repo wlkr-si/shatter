@@ -27,7 +27,7 @@ priv struct Part {
 @derive(std.Json)
 priv struct EditorImage { id: str, pixels: Vec<f64>, rect: Vec<f64>, viewport: Vec<f64> }
 
-priv struct Screen { page: str, width: u64, height: u64, parts: Vec<Part>, image: Option<EditorImage> = .None }
+priv struct Screen { page: str, revision: u64, width: u64, height: u64, parts: Vec<Part>, image: Option<EditorImage> = .None }
 
 @derive(std.Json)
 priv struct Window {
@@ -172,7 +172,7 @@ priv fn rune(door: str, method: str, params: str, deadline: u64 = std.u64.MAX) -
     let v = std.json.Value.parse(reply) ?? std.json.Value.Null
     if v.get_view("error") is .Some(bad) {
         let code = if bad.get_view("code") is .Some(n) { n.as_i64() ?? 0 } else { 0 }
-        fail WindowError { why: read(bad.to_owned(), "message"), code: match code { -32601 | -32602 => "usage", -32001 => "not-running", -32008 | -32009 | -32010 => "refused", _ => "failed" } }
+        fail WindowError { why: read(bad.to_owned(), "message"), code: match code { -32601 | -32602 => "usage", -32001 => "not-running", -32007 => "conflict", -32008 | -32009 | -32010 => "refused", _ => "failed" } }
     }
     let .Some(result) = v.get_view("result") else { fail WindowError { why: "The window gave an answer that could not be read.", code: "failed" } }
     result.to_owned()
@@ -180,7 +180,7 @@ priv fn rune(door: str, method: str, params: str, deadline: u64 = std.u64.MAX) -
 
 priv fn screen(door: str, deadline: u64 = std.u64.MAX) -> Screen needs { World } fails { WindowError } {
     let v = rune(door, "tree", "{}", deadline)?
-    let out = Screen { page: "", width: 0, height: 0, parts: [] }
+    let out = Screen { page: "", revision: count(v, "revision"), width: 0, height: 0, parts: [] }
     let .Some(tree) = v.get_view("tree") else { return out }
     if tree.get_view("viewport") is .Some(size) {
         if size.at_view(0) is .Some(w) { out.width = (w.as_f64() ?? 0.0).to_u64() }
@@ -288,21 +288,48 @@ priv fn settle(door: str, idle: bool = true) needs { World } fails { WindowError
     }
 }
 
-priv fn input(door: str, event: str) needs { World } fails { WindowError } {
+priv fn dispatch_control(door: str, method: str, params: str) needs { World } fails { WindowError } {
     if door == window_door() {
         try {
             let lock = std.sys.Fs.open("${home()}/run/window-input.lock", .ReadWriteCreateNoFollow)?
             defer { std.sys.Fs.close(move lock) ?? () }
             std.sys.Fs.lock(lock, .SharedNonBlocking)?
-            let _ = rune(door, "input", "{\"events\":[$event]}")?
+            let _ = rune(door, method, params)?
         } catch {
             std.sys.IoError { .. } => fail WindowError { why: "Try the window action again.", code: "busy" },
             other => fail other,
         }
     } else {
-        let _ = rune(door, "input", "{\"events\":[$event]}")?
+        let _ = rune(door, method, params)?
     }
+}
+
+priv fn input(door: str, event: str) needs { World } fails { WindowError } {
+    dispatch_control(door, "input", "{\"events\":[$event]}")?
     settle(door, door != window_door())?
+}
+
+priv fn activate_control(door: str, part: Part, revision: u64) needs { World } fails { WindowError } {
+    let current = revision
+    for attempt in 0..3 {
+        let params = "{\"action\":\"click\",\"key\":${shatter.quote(part.key)},\"revision\":$current}"
+        let sent = try {
+            dispatch_control(door, "action", params)?
+            true
+        } catch {
+            WindowError { code, why } => {
+                if code != "conflict" { fail WindowError { code, why } }
+                false
+            }
+        }
+        if sent { return settle(door, door != window_door())? }
+        if attempt == 2 { break }
+        let updated = screen(door)?
+        let found = updated.seek(part.key)?
+        if found.disabled || found.path != part.path || found.name != part.name || found.key != part.key { break }
+        current = updated.revision
+    }
+    fail WindowError { code: "conflict", why: "The control changed before it could be pressed. Check the window and try again." }
 }
 
 priv fn modified_input(event: str, modifiers: str, release: f64) -> str {
@@ -322,6 +349,12 @@ priv fn scroll_part(door: str, s: Screen, target: str, by: f64) needs { World } 
 priv fn press(door: str, s: Screen, target: str, modifiers: str = "") needs { World } fails { WindowError } {
     let p = s.seek(target)?
     if p.disabled { fail WindowError { why: "The control '$target' is disabled.", code: "refused" } }
+    let duplicate = s.parts.any({ other => other.key == p.key && other.path != p.path })
+    let inspector = p.path.contains("/inspector/") || p.path.contains("/layer-list/")
+    if inspector && !duplicate && modifiers.is_empty() && !p.key.is_empty() && p.role == "button" {
+        activate_control(door, p, s.revision)?
+        return
+    }
     for group in ["layer-list", "inspector"] {
         if !p.path.contains("/$group/") || p.height <= 0.0 { continue }
         for pane in s.parts {
@@ -333,7 +366,6 @@ priv fn press(door: str, s: Screen, target: str, modifiers: str = "") needs { Wo
             break
         }
     }
-    let duplicate = s.parts.any({ other => other.key == p.key && other.path != p.path })
     let key = if p.key.is_empty() || duplicate { p.path } else { p.key }
     let event = "{\"type\":\"click\",\"key\":${std.json.encode(key)},\"hold\":0.01}"
     input(door, modified_input(event, modifiers, 0.02))?

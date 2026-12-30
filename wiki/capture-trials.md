@@ -2,6 +2,17 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.11
+
+- Start with the [floating panels](#what-ran-in-009). Put another window behind the small panel and try **W**, **Shift–W** and **Return**. Include a second panel with identical bounds, a transparent panel and a control. The cycle visits each visible rectangle once. A one-point drift keeps the chosen window. Dragging across the edge still draws a new rectangle. Try **Command** on release, add a second window and confirm.
+- On the dashboard, choose Adjust and drag from (360, 279) to (819, 288). Pull the right handle, then the top and bottom handles. The center stays available for moving the strip. Repeat with **Shift–A** for aspect lock and pull the right handle back to x = 385. Return keeps a 25 × 1 picture. The vertical version keeps 1 × 25. Try a one-point strip, a 2× display, a narrow oval and a freehand outline with a notch. Use `overlay state` to see the exact handle positions in `region_handles`.
+- Open the settings example in the 1120 × 760 editor. Press **T** and type at (784, 412) and (421, 669). Put a step at (845, 508). Check all three in the export, undo three times and redo. Try a wider revision, a larger font and dragging the label past the edge with and without Option. Test an oval crop and a 155 × 84 crop. When the replacement needs more room, the draft stays editable and the last export still matches.
+- Crop a picture so only the pointers of a callout and a step reach inside. Click each pointer. Try Select All, Delete and Undo. The original export returns pixel for pixel. Add a completely hidden mark and repeat with an oval and a freehand crop. The hidden layer stays in Layers and out of the canvas selection.
+- On the chat example add text, a step and an arrow. Run `window key cmd+a`, `window press layer-m1` and `window press change-text` consecutively. The text editor opens and the layer stays unlocked. Changing selection and entering the editor leave the edit revision alone.
+- Drag one picture and then two pictures back onto their own grid. Two library entries stay two. Drop the code example from outside and the count becomes three. Export the first two as drag files and compare each with its source.
+
+See [repeated rows and Join repair](scroll.md#repeated-rows-and-join-repair) for the scroll trials. The signed release ran eight offscreen sessions and the 140-command guide. All 20 guide pictures matched the development run byte for byte. The observer recorded 1,889 samples with no visible development windows or activations. A real hotkey, window enumeration with the panels open and physical display changes still need a live session.
+
 ## What ran in 0.0.10
 
 - Open the dashboard with `overlay open examples/dashboard.png --after-select adjust`. Press **F** and outline a large shape with a two-pixel notch. Drag the right handle to shrink the shape until the notch disappears. Start a new shape outside the first one, press **Delete** during the drag, then expand the old shape. Compare the result with the original outline. Add and undo a second area and repeat. Try Shift with the arrow keys and check the transparent pixels after `capture last --from examples/dashboard.png`.

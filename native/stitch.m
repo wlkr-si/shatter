@@ -3,6 +3,7 @@
 #import <Accelerate/Accelerate.h>
 #import <CoreText/CoreText.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <zlib.h>
 
 enum { Columns = 64, Gutter = 40 };
 
@@ -43,11 +44,12 @@ static CGContextRef ReadFrame(NSString *path, int w, int h, ShatterError error) 
   return context;
 }
 
-static NSMutableData *Signature(Frame f) {
+static NSMutableData *Signature(Frame f, uint32_t *checks) {
   NSMutableData *data = [NSMutableData dataWithLength:f.h * Columns * sizeof(float)];
   float *row = data.mutableBytes;
   for (int y = 0; y < f.h; y++, row += Columns) {
     const uint8_t *p = (const uint8_t *)(f.pixels + y * f.w);
+    checks[y] = (uint32_t)crc32(0,p,f.w*sizeof(uint32_t));
     for (int i = 0; i < Columns; i++) {
       int start = i * f.w / Columns, end = MAX(start + 1, (i + 1) * f.w / Columns);
       int sum = 0;
@@ -758,10 +760,88 @@ static BOOL FixedSideStrip(NSArray<NSData *> *strips, int top, int end, int x) {
   return detail >= 12;
 }
 
+typedef struct {
+  const float *value;
+  int y;
+  int frame;
+} MeasuredRow;
+
+static NSDictionary *SharedRows(NSData *one, NSData *two, int top, int rows, int first, int columns, int shift) {
+  if (columns < 1 || rows <= 0 || abs(shift) >= rows) return @{};
+  const float *a = (const float *)one.bytes + top*Columns + first;
+  const float *b = (const float *)two.bytes + top*Columns + first;
+  NSMutableData *memory = [NSMutableData dataWithLength:2*rows*(sizeof(MeasuredRow)+sizeof(int))];
+  MeasuredRow *table = memory.mutableBytes;
+  int *votes = (int *)(table+2*rows) + rows;
+  for (int y = 0; y < rows; y++) {
+    table[y] = (MeasuredRow){a+y*Columns, y, 0};
+    table[y+rows] = (MeasuredRow){b+y*Columns, y, 1};
+  }
+  size_t bytes = columns*sizeof(float);
+  qsort_b(table, 2*rows, sizeof *table, ^int(const void *l, const void *r) {
+    return memcmp(((const MeasuredRow *)l)->value, ((const MeasuredRow *)r)->value, bytes);
+  });
+  int unique = 0;
+  for (int i = 0, j; i < 2*rows; i = j) {
+    for (j = i+1; j < 2*rows && !memcmp(table[i].value,table[j].value,bytes); j++) {}
+    if (j == i+1 && !table[i].frame && table[i].y >= shift && table[i].y < rows+shift) unique++;
+    if (j != i+2 || table[i].frame == table[i+1].frame) continue;
+    int dy = table[i].frame ? table[i+1].y-table[i].y : table[i].y-table[i+1].y;
+    votes[dy]++;
+  }
+  int exact = 0, evidence = 0, runner = 0;
+  for (int dy = 1-rows; dy < rows; dy++) {
+    if (!votes[dy]) continue;
+    int n = rows-abs(dy), left = MAX(0,dy), right = MAX(0,-dy), y = 0;
+    while (y < n && !memcmp(a+(left+y)*Columns,b+(right+y)*Columns,bytes)) y++;
+    if (y != n) continue;
+    if (votes[dy] > evidence) { runner = evidence; evidence = votes[dy]; exact = dy; }
+    else runner = MAX(runner,votes[dy]);
+  }
+  int start = rows, end = -1, left = columns, right = -1, changes = 0;
+  int overlap = rows-abs(shift);
+  for (int y = 0; y < overlap; y++) {
+    const float *u = a+(y+MAX(0,shift))*Columns, *v = b+(y+MAX(0,-shift))*Columns;
+    if (!memcmp(u,v,bytes)) continue;
+    for (int x = 0; x < columns; x++) {
+      if (fabsf(u[x]-v[x]) <= 2) continue;
+      left = MIN(left,x);
+      right = MAX(right,x);
+      start = MIN(start,y);
+      if (end != y) changes++;
+      end = y;
+    }
+  }
+  return @{@"shift":@(exact), @"distinct":@(evidence), @"runner":@(runner), @"columns":@(MAX(0,right-left+1)),
+           @"unique":@(unique), @"agreed":@(votes[shift]), @"changed":@(changes), @"span":@(MAX(0,end-start+1))};
+}
+
+static BOOL SameOverlap(NSArray *files, NSUInteger index, Frame first, int top, int bottom, int left, int right, int shift, ShatterError error) {
+  int w = first.w, h = first.h, rows = h-top-bottom-abs(shift);
+  if (rows <= 0 || w <= left+right) return NO;
+  CGContextRef before = index ? ReadFrame(files[index],w,h,error) : NULL;
+  if (index && !before) return NO;
+  CGContextRef after = ReadFrame(files[index+1],w,h,error);
+  BOOL same = NO;
+  if (after) {
+    const uint32_t *a = before ? CGBitmapContextGetData(before) : first.pixels;
+    const uint32_t *b = CGBitmapContextGetData(after);
+    a += (top + MAX(0,shift))*w + left;
+    b += (top + MAX(0,-shift))*w + left;
+    int y = 0;
+    while (y < rows && !memcmp(a+y*w,b+y*w,(w-left-right)*sizeof(uint32_t))) y++;
+    same = y == rows;
+    CGContextRelease(after);
+  }
+  if (before) CGContextRelease(before);
+  return same;
+}
+
 static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, ShatterError error) {
   NSMutableArray<NSMutableData *> *strips = [NSMutableArray array];
   int w = 0, h = 0, top = 0, bottom = 0, right = 0, leading = 0, trailing = 0;
   NSData *reference = nil;
+  NSMutableData *checks = nil;
   NSMutableArray<NSData *> *margins = [NSMutableArray array];
   for (NSString *path in files) @autoreleasepool {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
@@ -775,10 +855,11 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
         return ShatterFail(error, @"refused", @"Use fewer frames or a smaller scroll area.");
       }
       leading = trailing = w / 2;
+      checks = [NSMutableData dataWithLength:files.count*h*sizeof(uint32_t)];
       reference = [NSData dataWithBytes:CGBitmapContextGetData(context) length:w*h*sizeof(uint32_t)];
     }
     Frame current = {w, h, CGBitmapContextGetData(context)};
-    NSMutableData *strip = Signature(current);
+    NSMutableData *strip = Signature(current, (uint32_t *)checks.mutableBytes + strips.count*h);
     NSData *margin = Margin(current);
     if (strips.count) {
       NSData *firstMargin = margins.firstObject;
@@ -958,10 +1039,41 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
       if (clear.count) pairs[i] = clear;
     }
   }
+  NSMutableArray *details = [NSMutableArray array];
+  NSMutableArray *different = [NSMutableArray array];
+  for (NSUInteger i = 0; i < pairs.count; i++) @autoreleasepool {
+    NSDictionary *best = pairs[i].firstObject;
+    if ((changingSidebar && !i) || [covered[i] count] ||
+        [covered[i+1] count] || [best[@"between"] boolValue] || [best[@"masked"] boolValue]) continue;
+    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
+    if (best && ![best[@"error"] doubleValue]) {
+      if (i && [pairs[i-1].firstObject[@"between"] boolValue]) continue;
+      int dy = [best[@"dy"] intValue], overlap = h-top-bottom-2*inset-abs(dy);
+      const uint32_t *a = (const uint32_t *)checks.bytes + i*h + top + inset, *b = a+h;
+      if (overlap <= 0 || !memcmp(a+MAX(0,dy),b+MAX(0,-dy),overlap*sizeof(uint32_t))) continue;
+      if ((leading || trailing || right) && SameOverlap(files,i,first,top+inset,bottom+inset,leading,MAX(right,trailing),dy,error)) continue;
+      if (*error) return nil;
+      [different addObject:@(i)];
+      continue;
+    }
+    int bar = ScrollBar(margins[i],margins[i+1],h,top,bottom,0,patches[i],patches[i+1]);
+    int left = (leading*Columns+w-1)/w, stop = (w-MAX(MAX(right,bar),trailing))*Columns/w;
+    NSDictionary *rows = SharedRows(strips[i],strips[i+1],top,h-top-bottom,left,stop-left,[best[@"dy"] intValue]);
+    if (!rows.count) continue;
+    int shift = [rows[@"shift"] intValue];
+    BOOL same = NO;
+    if (shift) {
+      bar = ScrollBar(margins[i],margins[i+1],h,top,bottom,shift,patches[i],patches[i+1]);
+      same = SameOverlap(files,i,first,top,bottom,leading,MAX(bar,trailing),shift,error);
+      if (*error) return nil;
+    }
+    [details addObject:@{@"index":@(i), @"bar":@(bar), @"rows":rows, @"same":@(same)}];
+  }
   leading = FixedWidth(first, top, bottom, 0, leading, pairs);
   trailing = FixedWidth(first, top, bottom, w-trailing, MAX(0, trailing-right), pairs);
   return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"ignored": @(ignored),
-           @"left_sidebar": @(leading), @"right_sidebar": @(trailing), @"pairs": pairs, @"covered":covered};
+           @"left_sidebar": @(leading), @"right_sidebar": @(trailing), @"pairs": pairs, @"covered":covered, @"details":details,
+           @"different":different};
 }
 
 static void DrawGap(CGContextRef canvas, int y, int width, int total, NSString *label) {

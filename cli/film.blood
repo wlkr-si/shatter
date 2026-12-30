@@ -54,7 +54,7 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
     }
     if initial != "{}" || !fields.is_empty() {
-        let mark = edit_options(fields,0,initial)
+        let mark = edit_options(fields,0,initial,mut request)
         if !shatter.text(mark,"error").is_empty() { return mark }
         marks.push(mark)
     }

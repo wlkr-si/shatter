@@ -21,6 +21,7 @@ priv struct PickState {
     after_select: str = ""
     front: bool = false
     snap: shatter.PickBox = shatter.PickBox {}
+    stack: Vec<shatter.PickBox> = []
     pointer_x: Option<i64> = .None
     pointer_y: Option<i64> = .None
 }
@@ -175,7 +176,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
     let s = state.selection
     let bounds = s.extent()
     let areas = s.areas.clone()
-    if s.fixed || areas.is_empty() { areas.push(s.area()) }
+    if s.fixed || s.window.is_some() || areas.is_empty() { areas.push(s.area()) }
     let groups: Vec<PickGroup> = []
     let root = "${home()}/run/outbox/transfer-pick-${state.session}-${std.sys.Clock.now()}"
     if s.combine == "separate" && areas.len() > 1 {
@@ -323,6 +324,9 @@ priv fn pick_measure(line: shatter.PickStroke, fallback: i64) -> str {
 }
 
 priv fn pick_update(mut state: PickState, current: str, request: str, token: str, copy: bool, close: bool) -> str needs { World } {
+    if state.selection.fixed || state.selection.shape == "freehand" || state.selection.mode != "capture" {
+        state.selection.window = .None
+    }
     let extent = state.selection.extent()
     let scale = if state.displays.is_empty() { state.selection_scale } else { 1 }
     for display in state.displays {
@@ -344,6 +348,9 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     if state.selection.selected > 0 {
         let guides = state.selection.guides()
         update.push(",\"guides\":$guides")
+    } else if state.selection.fixed && state.selection.mode == "capture" {
+        let handles = state.selection.region_handles()
+        if handles != "[]" { update.push(",\"region_handles\":$handles") }
     }
     if !state.selection.dragging && state.selection.mode == "capture" {
         let style = state.selection.style()
@@ -525,8 +532,13 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             return shatter.refuse("usage", "Give x and y in whole points.")
         }
     }
-    let fit = action == "key" && (shatter.text(request, "key") == "q" || shatter.text(request, "key") == "fit-content")
-    let current = shatter.native.call("overlay.state", if pointing { request.clone() } else if fit { r#"{"fit":true}"# } else { "{}" })
+    let letter = if action == "key" { std.text.ascii_lower_str(shatter.text(request, "key")) } else { "" }
+    let fit = letter == "q" || letter == "fit-content"
+    let query = if pointing { request.clone() }
+        else if fit { r#"{"fit":true}"# }
+        else if letter == "w" || letter == "window-next" || letter == "window-previous" { r#"{"stack":true}"# }
+        else { "{}" }
+    let current = shatter.native.call("overlay.state", query)
     let state = try { std.json.decode<PickState>(current)? } catch {
         std.json.Bad { .. } => return shatter.refuse("not-running", "Open the overlay first.")
     }
@@ -743,6 +755,9 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         }
         if state.selection.mode == "ruler" && action == "up" { state.selection.set_run(shatter.field(current, "run")) }
         copy = state.selection.mode == "picker" && (action == "pick" || action == "up" && state.front)
+    } else if action == "key" && (key == "window-next" || key == "window-previous") {
+        let problem = state.selection.cycle_window(state.stack, key == "window-previous")
+        if !problem.is_empty() { return shatter.refuse(if state.stack.is_empty() { "not-found" } else { "busy" }, problem) }
     } else if action == "key" && key == "tab" && state.selection.release_gesture(state.after_select) {
         state.selection.next_tool = ""
         state.selection.release_tab = !state.selection.release_tab

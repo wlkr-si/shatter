@@ -7,9 +7,49 @@ struct Plan {
     delay_ms: u64,
 }
 
+struct Gap {
+    at: usize,
+    choices: Vec<Picture>,
+    checking: Option<Arc<line::Pending>>,
+    matched: bool,
+}
+
+impl Gap {
+    fn from_reply(l: &Library, plan: &Plan, reply: &Value) -> Option<Self> {
+        let pair = reply["failed_pairs"].get(0)?;
+        let at = pair[0].as_u64()? as usize;
+        if at == 0 || at >= plan.pictures.len() || pair[1].as_u64()? != (at + 1) as u64 {
+            return None;
+        }
+        let before = l.index(&plan.pictures[at - 1].id)?;
+        let after = l.index(&plan.pictures[at].id)?;
+        let frame = &l.items[before];
+        let mut choices = Vec::new();
+        if plan.pictures.len() < 128 {
+            let present: BTreeSet<_> = plan.pictures.iter().map(|p| p.id.as_str()).collect();
+            for &i in &l.visible {
+                let item = &l.items[i];
+                let version = field(&item.meta, "image_version");
+                if version.is_empty() || item.modified.is_none() || present.contains(item.id()) || item.meta["kind"] == "video" {
+                    continue;
+                }
+                if !item.edited && !frame.edited && (item.meta["w"] != frame.meta["w"] || item.meta["h"] != frame.meta["h"]) {
+                    continue;
+                }
+                let distance = i.abs_diff(before) + i.abs_diff(after);
+                choices.push((distance, Picture { id: item.id().to_owned(), version: version.to_owned() }));
+            }
+            choices.sort_by_key(|(distance, _)| *distance);
+        }
+        Some(Self { at, choices: choices.into_iter().map(|(_, picture)| picture).collect(), checking: None, matched: false })
+    }
+}
+
 pub(super) struct Join {
     plan: Plan,
+    gap: Option<Gap>,
     active: Option<Arc<Plan>>,
+    pending: Option<Arc<line::Pending>>,
     preview: Option<Reply<Value>>,
     applying: bool,
     viewport: [f32; 2],
@@ -63,7 +103,9 @@ pub(super) fn open(s: &mut Window, tx: &mut Tx) {
     let Some(pictures) = l.picked_pictures() else { return s.fail(SELECTION_CHANGED.into()) };
     l.join = Some(Join {
         plan: Plan { pictures, mode: "vertical", delay_ms: 800 },
+        gap: None,
         active: None,
+        pending: None,
         preview: None,
         applying: false,
         viewport: [0.; 2],
@@ -82,6 +124,8 @@ fn request(s: &mut Window, dry: bool) {
     }
     if dry {
         j.preview = None;
+        j.gap = None;
+        j.pending = None;
     } else {
         j.next_frame = None;
     }
@@ -89,6 +133,7 @@ fn request(s: &mut Window, dry: bool) {
         return;
     }
     let plan = Arc::new(j.plan.clone());
+    let pending = dry.then(|| Arc::downgrade(j.pending.insert(Arc::default())));
     j.active = Some(plan.clone());
     j.applying = !dry;
     let ids: Vec<_> = plan.pictures.iter().map(|p| &p.id).collect();
@@ -100,44 +145,105 @@ fn request(s: &mut Window, dry: bool) {
         payload["dry"] = json!(false);
         payload["preview"] = json!(true);
     }
-    s.request(payload, move |s, result| {
-        let l = &mut s.library;
-        let Some(j) = l.join.as_mut().filter(|j| j.active.as_ref().is_some_and(|active| Arc::ptr_eq(active, &plan))) else { return };
-        j.active = None;
-        j.applying = false;
-        if j.plan != *plan {
-            return request(s, true);
-        }
-        match result {
-            Err(why) => {
-                j.next_frame = None;
-                j.preview = Some(Err(why));
-                s.failed_at("join-error");
+    s.notice.clear();
+    s.error = false;
+    s.dispatch(
+        move || line::response_while(payload, pending.as_ref()),
+        move |s, result| {
+            let l = &mut s.library;
+            let gap = result
+                .as_ref()
+                .ok()
+                .filter(|reply| plan.mode == "stitch" && reply["error"].is_string())
+                .and_then(|reply| Gap::from_reply(l, &plan, reply));
+            let Some(j) = l.join.as_mut().filter(|j| j.active.as_ref().is_some_and(|active| Arc::ptr_eq(active, &plan))) else { return };
+            j.active = None;
+            j.applying = false;
+            if dry && j.pending.take().is_none() || j.plan != *plan {
+                return request(s, true);
             }
-            Ok(reply) if dry => {
-                j.preview = Some(Ok(reply));
-                if j.next_frame.is_some() {
-                    j.next_frame = j.timing().map(|delay| Instant::now() + delay);
+            match result.and_then(line::checked) {
+                Err(why) => {
+                    j.next_frame = None;
+                    j.gap = gap;
+                    j.preview = Some(Err(why));
+                    s.failed_at("join-error");
+                    find_match(s);
+                }
+                Ok(reply) if dry => {
+                    j.preview = Some(Ok(reply));
+                    if j.next_frame.is_some() {
+                        j.next_frame = j.timing().map(|delay| Instant::now() + delay);
+                    }
+                }
+                Ok(reply) => {
+                    let warning = field(&reply, "warning");
+                    let done = if plan.mode == "gif" { "GIF created" } else { "Joined" };
+                    if warning.is_empty() {
+                        l.confirm(&mut s.notice, done.into());
+                    } else {
+                        s.notice = format!("{done}. {warning}");
+                    }
+                    l.join = None;
+                    l.anchor = field(&reply, "id").to_owned();
+                    l.select_in_order(vec![l.anchor.clone()]);
+                    l.selected = Some(reply);
+                    l.details = false;
+                    l.reveal_import();
+                    s.search();
                 }
             }
-            Ok(reply) => {
-                let warning = field(&reply, "warning");
-                let done = if plan.mode == "gif" { "GIF created" } else { "Joined" };
-                if warning.is_empty() {
-                    l.confirm(&mut s.notice, done.into());
-                } else {
-                    s.notice = format!("{done}. {warning}");
+        },
+    )
+}
+
+fn find_match(s: &mut Window) {
+    let Some(j) = s.library.join.as_mut() else { return };
+    let Some(gap) = j.gap.as_mut().filter(|gap| !gap.choices.is_empty()) else { return };
+    let before = j.plan.pictures[gap.at - 1].clone();
+    let after = j.plan.pictures[gap.at].clone();
+    let candidates: Vec<_> = gap.choices.iter().take(24).cloned().collect();
+    let pending = gap.checking.insert(Arc::default());
+    let ticket = Arc::downgrade(pending);
+    let check = ticket.clone();
+    s.dispatch(
+        move || {
+            let limit = Instant::now() + Duration::from_millis(900);
+            let end = line::deadline().map_or(limit, |deadline| limit.min(deadline));
+            line::with_deadline(Some(end), || {
+                for (i, candidate) in candidates.iter().enumerate() {
+                    if check.strong_count() == 0 || Instant::now() >= end {
+                        break;
+                    }
+                    let reply = line::response_while(
+                        json!({
+                            "ask":"history.join", "mode":"stitch", "dry":true,
+                            "ids":[before.id, candidate.id, after.id],
+                            "if_unchanged":[before.version, candidate.version, after.version]
+                        }),
+                        Some(&check),
+                    )
+                    .ok()?;
+                    if reply["stitch"]["middle_matches"] == true {
+                        return Some(i);
+                    }
                 }
-                l.join = None;
-                l.anchor = field(&reply, "id").to_owned();
-                l.select_in_order(vec![l.anchor.clone()]);
-                l.selected = Some(reply);
-                l.details = false;
-                l.reveal_import();
-                s.search();
+                None
+            })
+        },
+        move |s, index| {
+            let Some(token) = ticket.upgrade() else { return };
+            let Some(gap) = s.library.join.as_mut().and_then(|j| j.gap.as_mut()) else { return };
+            if !gap.checking.as_ref().is_some_and(|check| Arc::ptr_eq(&token, check)) {
+                return;
             }
-        }
-    })
+            gap.checking = None;
+            if let Some(i) = index {
+                gap.choices[..=i].rotate_right(1);
+                gap.matched = true;
+            }
+        },
+    )
 }
 
 fn cancel(s: &mut Window, tx: &mut Tx) {
@@ -210,6 +316,28 @@ fn reorder(s: &mut Window, tx: &mut Tx, id: &str, up: bool) {
     request(s, true);
 }
 
+fn insert(s: &mut Window, tx: &mut Tx, choice: &Picture) {
+    if s.library.unchanged_picture(choice).is_none() {
+        return s.fail(SELECTION_CHANGED.into());
+    }
+    let Some(j) = s.library.join.as_mut().filter(|j| !j.applying && j.active.is_none()) else { return };
+    let Some(gap) = j.gap.as_ref().filter(|gap| gap.choices.contains(choice)) else { return };
+    j.plan.pictures.insert(gap.at, choice.clone());
+    tx.focus_when_shown(format!("join-remove-{}", choice.id), tx.by_keys());
+    tx.scroll_into_view(format!("join-rows/{}", choice.id));
+    request(s, true);
+}
+
+fn remove(s: &mut Window, tx: &mut Tx, id: &str) {
+    let Some(j) = s.library.join.as_mut().filter(|j| !j.applying && j.plan.mode == "stitch" && j.plan.pictures.len() > 2) else { return };
+    let Some(at) = j.plan.pictures.iter().position(|p| p.id == id) else { return };
+    j.plan.pictures.remove(at);
+    let next = &j.plan.pictures[at.min(j.plan.pictures.len() - 1)].id;
+    tx.focus_when_shown(if j.plan.pictures.len() > 2 { format!("join-remove-{next}") } else { "join-stitch".into() }, tx.by_keys());
+    tx.scroll_into_view(format!("join-rows/{next}"));
+    request(s, true);
+}
+
 fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
     let l = &s.library;
     let Some(j) = &l.join else { return el() };
@@ -219,6 +347,7 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
     let title = item.map(|item| display_text(name(&item.meta))).unwrap_or_else(|| "Picture changed".into());
     let gif = j.plan.mode == "gif";
     let current = gif && i == j.frame;
+    let broken = j.gap.as_ref().is_some_and(|g| g.at == i || g.at == i + 1);
     let mut thumb =
         el().size(if compact { 48. } else { 64. }, height - 16.).shrink_by(0.).clip_rounded(4.).fill(k.mat).role("image").label(title.clone());
     if let (Some(cache), Some(item)) = (&s.cache, item) {
@@ -247,7 +376,18 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
             });
     }
     let number = k
-        .label(&(i + 1).to_string(), if current { k.focus } else { k.soft }, 13., 500.)
+        .label(
+            &(i + 1).to_string(),
+            if broken {
+                k.danger
+            } else if current {
+                k.focus
+            } else {
+                k.soft
+            },
+            13.,
+            500.,
+        )
         .font(k.text(13., 500.).mono())
         .w(if j.plan.pictures.len() > 99 { 26. } else { 18. } * k.scale)
         .shrink_by(0.);
@@ -266,7 +406,7 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
         .py(2.)
         .pr(4.)
         .radius(6.)
-        .fill(k.focus.alpha(if current { 0.12 } else { 0. }))
+        .fill(if broken { k.danger.alpha(0.10) } else { k.focus.alpha(if current { 0.12 } else { 0. }) })
         .child(source);
     for (direction, label, art, up) in [("up", "Move up", &icons::CHEVRONUP, true), ("down", "Move down", &icons::CHEVRONDOWN, false)] {
         let target = id.to_owned();
@@ -278,6 +418,16 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
             .opacity(if disabled { 0.32 } else { 1. })
             .disabled(disabled);
         line = line.child(action);
+    }
+    if j.plan.mode == "stitch" && j.plan.pictures.len() > 2 {
+        let target = id.to_owned();
+        line = line.child(
+            glyph(k, &format!("join-remove-{id}"), "Remove from join", &icons::X, move |s, tx| remove(s, tx, &target))
+                .label(format!("Remove from join · {} · {title}", i + 1))
+                .tab_always(true)
+                .shrink_by(0.)
+                .disabled(j.applying),
+        );
     }
     line
 }
@@ -358,6 +508,84 @@ fn canvas(s: &Window, k: Look, j: &Join, plan: &Value) -> Result<El, &'static st
     Ok(canvas)
 }
 
+fn candidate(s: &Window, k: Look, i: usize) -> El {
+    let l = &s.library;
+    let Some(gap) = l.join.as_ref().and_then(|j| j.gap.as_ref()) else { return el() };
+    let Some(choice) = gap.choices.get(i) else { return el() };
+    let Some(item) = l.unchanged_picture(choice) else { return k.status(SELECTION_CHANGED, 13.) };
+    let title = display_text(name(&item.meta));
+    let mut tile = el().w(72.).h(48.).clip_rounded(4.).shrink_by(0.).role("image").label(&title);
+    if let Some(cache) = &s.cache {
+        let image = l.image(cache, item, &item.path, 260);
+        tile = tile.pixels_fit(image.pixels(), SurfaceFit::Fit);
+    }
+    let target = choice.clone();
+    let matched = gap.matched && i == 0;
+    let mut name =
+        col().min_w(0.).grow(1.).gap(3.).child(k.label(&title, k.ink, 13., 500.).w_full().truncate_middle().help_when_truncated(title.clone()));
+    if matched {
+        name = name.child(k.label("Fits both pictures", k.focus, 12., 500.).key("join-match"));
+    }
+    row().w_full().h(60.).gap(12.).center_y().pr(8.).child(tile).child(name).child(
+        button(k, &format!("join-insert-{}", choice.id), "Insert", matched, move |s, tx| insert(s, tx, &target))
+            .label(format!("Insert {title} between {} and {}", gap.at, gap.at + 1))
+            .tab_always(true)
+            .shrink_by(0.),
+    )
+}
+
+fn repair(s: &Window, k: Look, j: &Join, gap: &Gap, message: &str) -> El {
+    let images = &mut *j.images.borrow_mut();
+    images.clear();
+    let height = if gap.choices.is_empty() { j.viewport[1] - 92. } else { (j.viewport[1] * 0.39).clamp(72., 244.) };
+    let mut pair = row().w_full().h(height.max(48.)).gap(12.);
+    for at in [gap.at - 1, gap.at] {
+        let p = &j.plan.pictures[at];
+        let title = s.library.unchanged_picture(p).map_or_else(|| p.id.clone(), |item| display_text(name(&item.meta)));
+        let mut thumb = el().w_full().grow(1.).min_h(0.).role("image").label(title.clone());
+        if let (Some(cache), Some(path)) = (&s.cache, picture_file(&s.library, p)) {
+            let image = surface(cache, path, j.viewport[0] / 2., height);
+            thumb = thumb.pixels_fit(image.pixels(), SurfaceFit::Fit);
+            images.push(image);
+        }
+        let caption = format!("{}   {title}", at + 1);
+        pair = pair.child(
+            col()
+                .h_full()
+                .min_w(0.)
+                .grow(1.)
+                .gap(6.)
+                .child(thumb)
+                .child(k.label(&caption, k.ink, 13., 500.).w_full().truncate_middle().help_when_truncated(title)),
+        );
+    }
+    let mut body = col().key("join-repair").w_full().h_full().padding(16.).gap(12.).child(k.failure(message).key("join-error").wrap()).child(pair);
+    if gap.checking.is_some() {
+        return body.child(row().center_y().gap(8.).child(k.working()).child(k.status("Checking overlaps…", 13.).key("join-checking")));
+    }
+    if !gap.choices.is_empty() {
+        let choices = col()
+            .key("join-choices")
+            .growth(rune::GrowthSpec { spring: motion::ENTER, ..Default::default() })
+            .w_full()
+            .virtual_rows(
+                gap.choices.len(),
+                60.,
+                |s: &Window, i| {
+                    std::borrow::Cow::Borrowed(
+                        s.library.join.as_ref().and_then(|j| j.gap.as_ref()).and_then(|g| g.choices.get(i)).map_or("", |p| p.id.as_str()),
+                    )
+                },
+                move |s: &Window, i| candidate(s, k, i),
+            )
+            .virtual_rows_version((s.library.version(), &j.plan.pictures, gap.at, gap.choices.len(), gap.matched));
+        body = body
+            .child(k.label(&format!("Add between {} and {}", gap.at, gap.at + 1), k.ink, 14., 600.).role("heading"))
+            .child(scroll("join-choices-scroll").w_full().min_h(0.).grow(1.).child(choices));
+    }
+    body
+}
+
 fn stage(s: &Window, k: Look, j: &Join) -> El {
     let area = el().key("join-preview").w_full().min_h(0.).grow(1.).fill(k.mat).clip_rounded(6.).on_layout(|s: &mut Window, [_, _, w, h]| {
         if let Some(j) = &mut s.library.join {
@@ -369,7 +597,10 @@ fn stage(s: &Window, k: Look, j: &Join) -> El {
             Ok(face) => area.role("image").label("Join preview").child(face),
             Err(message) => area.center().padding(16.).child(k.status(message, 13.).key("join-preview-error").wrap()),
         },
-        Some(Err(message)) => area.center().padding(16.).child(k.failure(message).key("join-error").wrap()),
+        Some(Err(message)) => match &j.gap {
+            Some(gap) => area.child(repair(s, k, j, gap, message)),
+            None => area.center().padding(16.).child(k.failure(message).key("join-error").wrap()),
+        },
         None => area.center().child(k.working()),
     }
 }
@@ -441,7 +672,7 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
     let gif = j.plan.mode == "gif";
     let compact = width < 880.;
     let height = if compact { 56. } else { 62. } + k.space();
-    let list_width = ((width - 48.) / 3.).clamp(248., 340.);
+    let list_width = ((width - 48.) / 3.).clamp(if j.plan.mode == "stitch" { 280. } else { 248. }, 340.);
     let controls = picture_choices(
         k,
         "join",
@@ -457,18 +688,36 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
             request(s, true)
         },
     );
-    let rows = col()
-        .key("join-rows")
-        .growth(rune::GrowthSpec { spring: motion::ENTER, ..Default::default() })
-        .w_full()
-        .virtual_rows(
-            n,
-            height,
-            |s: &Window, i| std::borrow::Cow::Borrowed(s.library.join.as_ref().and_then(|j| j.plan.pictures.get(i)).map_or("", |p| p.id.as_str())),
-            move |s: &Window, i| picture(s, k, i, height, compact),
-        )
-        .virtual_rows_version((&j.plan.pictures, s.library.version(), height.to_bits(), j.applying, gif, j.frame))
-        .virtual_overscan(0.25, 0.10);
+    let rows = if j.gap.as_ref().is_some_and(|gap| !gap.choices.is_empty()) {
+        let mut rows = col().key("join-reorder").w_full();
+        for i in 0..n {
+            rows = rows.child(picture(s, k, i, height, compact));
+        }
+        rows
+    } else {
+        col()
+            .key("join-rows")
+            .growth(rune::GrowthSpec { spring: motion::ENTER, ..Default::default() })
+            .w_full()
+            .virtual_rows(
+                n,
+                height,
+                |s: &Window, i| {
+                    std::borrow::Cow::Borrowed(s.library.join.as_ref().and_then(|j| j.plan.pictures.get(i)).map_or("", |p| p.id.as_str()))
+                },
+                move |s: &Window, i| picture(s, k, i, height, compact),
+            )
+            .virtual_rows_version((
+                &j.plan.pictures,
+                s.library.version(),
+                height.to_bits(),
+                j.applying,
+                j.plan.mode,
+                j.frame,
+                j.gap.as_ref().map(|gap| gap.at),
+            ))
+            .virtual_overscan(0.25, 0.10)
+    };
     let mut body = col()
         .key("join-view")
         .on_key_preview(preview_key)

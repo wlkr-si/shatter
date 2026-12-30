@@ -18,17 +18,18 @@ static NSDictionary *Coordinates(NSRect r) {
   return @{@"x": @(r.origin.x), @"y": @(r.origin.y), @"w": @(r.size.width), @"h": @(r.size.height)};
 }
 
-static NSArray *SelectionTargets(NSArray *windows) {
-  if (![windows isKindOfClass:NSArray.class]) return @[];
-  NSMutableArray *targets = [NSMutableArray array];
+static void SelectionTargets(NSArray *windows, NSRect bounds, NSMutableArray *targets, NSMutableArray *controls) {
+  if (![windows isKindOfClass:NSArray.class]) return;
   for (NSDictionary *item in windows) {
     if (![item isKindOfClass:NSDictionary.class]) continue;
     if (item[@"onscreen"] && ![item[@"onscreen"] isEqual:@YES]) continue;
     if (item[@"layer"] && (!Coordinate(item[@"layer"]) || !ShatterWindowLevel([item[@"layer"] integerValue]))) continue;
     if (item[@"alpha"] && (!Coordinate(item[@"alpha"]) || [item[@"alpha"] doubleValue] <= 0)) continue;
-    [targets addObject:item];
+    NSRect rect = NSIntersectionRect(bounds, NSIntegralRect(Box(item[@"bounds"] ?: item)));
+    if (NSIsEmptyRect(rect)) continue;
+    NSMutableArray *list = [item[@"kind"] isEqual:@"control"] ? controls : targets;
+    [list addObject:[NSValue valueWithRect:rect]];
   }
-  return targets;
 }
 
 static NSRect ImagePixels(CGImageRef image) {
@@ -61,6 +62,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSRect extent;
 @property CGFloat scale;
 @property NSArray *targets;
+@property NSArray *controls;
 @property NSDictionary *selection;
 @property NSArray<NSPanel *> *panels;
 @property NSArray<NSScreen *> *screens;
@@ -89,6 +91,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSDictionary *picker;
 @property NSDictionary *style;
 @property NSDictionary *guides;
+@property NSArray *regionHandles;
 @property BOOL trackDraft;
 @property BOOL pending;
 @property NSValue *barPointer;
@@ -255,9 +258,8 @@ static NSUInteger displayGeneration;
 }
 
 - (NSRect)targetAt:(NSPoint)p control:(BOOL)control {
-  for (NSDictionary *item in _targets) {
-    if ([item[@"kind"] isEqual:@"control"] != control) continue;
-    NSRect r = NSIntersectionRect(_bounds, NSIntegralRect(Box(item[@"bounds"] ?: item)));
+  for (NSValue *item in control ? _controls : _targets) {
+    NSRect r = item.rectValue;
     if (NSPointInRect(p, r)) return r;
   }
   return control ? NSIntersectionRect(_bounds, [self controlAt:p]) : NSZeroRect;
@@ -356,6 +358,15 @@ static NSUInteger displayGeneration;
   if (_ruler) reply[@"ruler"] = _ruler;
   if (_style) reply[@"style"] = _style;
   if (_guides) reply[@"guides"] = _guides;
+  if (!brief && _regionHandles.count) reply[@"region_handles"] = _regionHandles;
+  if ([input[@"stack"] boolValue]) {
+    NSMutableArray *stack = [NSMutableArray array];
+    for (NSValue *item in _targets) {
+      NSRect r = item.rectValue;
+      if (NSPointInRect(p,r)) [stack addObject:Coordinates(r)];
+    }
+    reply[@"stack"] = stack;
+  }
   if (_hoverRun) reply[@"hover"] = _hoverRun;
   if (_picker) {
     reply[@"picker"] = _picker;
@@ -1113,6 +1124,28 @@ static void DrawGrips(NSDictionary *guides, NSColor *accent) {
   }
 }
 
+static NSPoint LoupeOrigin(NSRect frame, NSRect room, NSPoint point, NSRect region, NSRect badge) {
+  if (NSIsEmptyRect(region) || !NSIntersectsRect(frame,region)) return frame.origin;
+  CGFloat w = NSWidth(frame), h = NSHeight(frame);
+  CGFloat x = NSMinX(frame), y = NSMinY(frame);
+  NSPoint choices[] = {
+    {NSMinX(region)-w-10,y}, {NSMaxX(region)+10,y}, {x,NSMinY(region)-h-10}, {x,NSMaxY(region)+10},
+    {point.x-w-24,point.y+24}, {point.x+24,point.y-24-h}, {point.x-w-24,point.y-24-h},
+    {point.x+24,point.y+24}
+  };
+  NSPoint best = frame.origin;
+  CGFloat cost = MAX(w,h)*2;
+  for (NSUInteger i = 0; i < sizeof choices / sizeof *choices; i++) {
+    NSRect candidate = NSMakeRect(choices[i].x,choices[i].y,w,h);
+    if (!NSContainsRect(room,candidate) || NSIntersectsRect(candidate,NSInsetRect(region,-7,-7))) continue;
+    if (!NSIsEmptyRect(badge) && NSIntersectsRect(candidate,NSInsetRect(badge,-6,-6))) continue;
+    if (NSPointInRect(point,NSInsetRect(candidate,-18,-18))) continue;
+    CGFloat distance = fabs(NSMidX(candidate)-point.x) + fabs(NSMidY(candidate)-point.y) - (w+h)/2;
+    if (distance < cost) { best = choices[i]; cost = distance; }
+  }
+  return best;
+}
+
 static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSDictionary *s = f.selection;
   NSRect r = Box(s[@"rect"]);
@@ -1124,6 +1157,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSPoint p = DisplayPointer(f);
   NSRect badge = measuring ? DrawRuler(f,screen,accent,bar) : NSZeroRect;
   NSString *size = nil;
+  NSCursor *cursor = nil;
   if (picking && buttons.count) DrawSample(f,screen,bar);
   if (!measuring && !picking) {
     DrawAreas(f,screen,accent,editingText);
@@ -1137,19 +1171,24 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       NSRectFill(caret);
     }
     if (!NSIsEmptyRect(r)) {
-      if (!f.guides && [s[@"fixed"] boolValue] && NSIsEmptyRect(Box(s[@"size"])) &&
-          NSWidth(r) >= 16 && NSHeight(r) >= 16) {
-        for (int i=0; i<3; i++) for (int j=0; j<3; j++) {
-          if (i == 1 && j == 1) continue;
-          NSRect handle = NSMakeRect(round(r.origin.x + r.size.width*i/2)-3, round(r.origin.y + r.size.height*j/2)-3,6,6);
-          [NSColor.blackColor setFill];
-          NSRectFill(NSInsetRect(handle,-1,-1));
-          [NSColor.whiteColor setFill];
-          NSRectFill(handle);
+      for (NSDictionary *item in f.regionHandles) {
+        NSRect handle = NSMakeRect([item[@"x"] doubleValue]-3,[item[@"y"] doubleValue]-3,6,6);
+        BOOL active = [item[@"active"] boolValue];
+        [NSColor.blackColor setFill];
+        NSRectFill(NSInsetRect(handle,-1,-1));
+        [(active ? accent : NSColor.whiteColor) setFill];
+        NSRectFill(handle);
+        if (active) {
+          NSInteger dx = [item[@"dx"] integerValue], dy = [item[@"dy"] integerValue];
+          NSCursorFrameResizePosition position = dx < 0 ? NSCursorFrameResizePositionLeft : dx > 0 ? NSCursorFrameResizePositionRight : 0;
+          if (dy) position |= dy < 0 ? NSCursorFrameResizePositionTop : NSCursorFrameResizePositionBottom;
+          cursor = [NSCursor frameResizeCursorFromPosition:position inDirections:NSCursorFrameResizeDirectionsAll];
         }
       }
       CGFloat scale = [f scaleFor:r];
       size = [NSString stringWithFormat:@"%.0f × %.0f", r.size.width*scale, r.size.height*scale];
+      if ([s[@"window"][@"count"] integerValue] > 1)
+        size = [NSString stringWithFormat:@"%@ of %@   %@",s[@"window"][@"index"],s[@"window"][@"count"],size];
       if ([s[@"next_tool"] length]) {
         NSArray *next = DrawingChoice(s[@"next_tool"]);
         if (next) size = [NSString stringWithFormat:@"%@   %@",next[1],size];
@@ -1192,10 +1231,11 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSRect sample = picking ? SamplePlate(f,screen,bar) : NSZeroRect;
   DrawBar(buttons,p,accent,screen,picking ? sample : badge,!NSIsEmptyRect(r) && NSMinY(bar) > NSMaxY(r));
   if (!NSPointInRect(p, screen)) return;
-  if (NSPointInRect(p,bar) || NSPointInRect(p,sample)) {
-    NSImage *arrow = NSCursor.arrowCursor.image;
-    NSPoint hot = NSCursor.arrowCursor.hotSpot;
-    [arrow drawInRect:(NSRect){{p.x-hot.x,p.y-hot.y},arrow.size} fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+  if (NSPointInRect(p,bar) || NSPointInRect(p,sample)) cursor = NSCursor.arrowCursor;
+  if (cursor) {
+    NSImage *image = cursor.image;
+    NSPoint hot = cursor.hotSpot;
+    [image drawInRect:(NSRect){{p.x-hot.x,p.y-hot.y},image.size} fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     return;
   }
   for (int i=0; i<2; i++) {
@@ -1225,6 +1265,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     if (NSMaxY(badge)+6+h <= bottom) ly = NSMaxY(badge)+6;
     else if (NSMinY(badge)-h-6 >= NSMinY(screen)+4) ly = NSMinY(badge)-h-6;
     else lx = NSMidX(badge) < NSMidX(screen) ? NSMaxX(screen)-4-w : NSMinX(screen)+4;
+  }
+  if (!picking) {
+    NSRect room = NSMakeRect(NSMinX(screen)+4,NSMinY(screen)+4,NSWidth(screen)-8,bottom-NSMinY(screen)-4);
+    NSPoint origin = LoupeOrigin(NSMakeRect(lx,ly,w,h),room,p,r,badge);
+    lx = origin.x;
+    ly = origin.y;
   }
   Plate(NSMakeRect(lx,ly,w,h));
   NSPoint q = [f pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
@@ -1824,7 +1870,10 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
     }
     f.displays = displays;
   }
-  f.targets = SelectionTargets(input[@"windows"]);
+  NSMutableArray *targets = [NSMutableArray array], *controls = [NSMutableArray array];
+  SelectionTargets(input[@"windows"],f.bounds,targets,controls);
+  f.targets = targets;
+  f.controls = controls;
   f.source = path;
   f.token = NSUUID.UUID.UUIDString;
   f.purpose = [input[@"purpose"] isKindOfClass:NSString.class] ? input[@"purpose"] : @"";
@@ -2212,6 +2261,7 @@ void ShatterOpenOverlay(void) {
       frozen.picker = input[@"picker"];
       frozen.style = input[@"style"];
       frozen.guides = input[@"guides"];
+      frozen.regionHandles = input[@"region_handles"];
       frozen.ruler = input[@"ruler"];
       NSPoint at = NSMakePoint([model[@"x"] doubleValue],[model[@"y"] doubleValue]);
       frozen.hoverRun = [model[@"mode"] isEqual:@"ruler"] && [model[@"hovering"] boolValue] && NSPointInRect(at,frozen.bounds) ? [frozen runAt:at] : nil;

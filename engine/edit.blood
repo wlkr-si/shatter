@@ -92,7 +92,7 @@ priv fn label_sizes(doc: shatter.EditDocument) -> str needs { World } {
     shatter.native.call("render.measure", "{\"bodies\":true,\"marks\":${std.json.encode(labels)}}")
 }
 
-priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture, grow: bool = false, saved: str = "", client: i32 = -1, adding: bool = false) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
+priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture, grow: bool = false, saved: str = "", client: i32 = -1, adding: bool = false, fit: Option<shatter.MarkFit> = .None) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
     let report = shatter.EditPlacement {}
     let targeted = doc.marks.any { mark => mark.contains("on") }
     if targeted {
@@ -122,8 +122,16 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     let expand = grow && doc.crop.is_none() && (setting_value("auto_grow_canvas").as_bool() ?? false)
+    let keep_inside: Option<shatter.MarkFit> = if expand || targeted { .None } else { fit }
+    let sizes = if automatic_tip || keep_inside.is_some() { label_sizes(doc) } else { "{}" }
+    if keep_inside is .Some(target) {
+        if shatter.fit_mark(mut doc, target, item.w, item.h, sizes, true)? {
+            sizes = label_sizes(doc)
+            let _ = shatter.fit_mark(mut doc, target, item.w, item.h, sizes, false)?
+        }
+        shatter.edit_validate(mut doc, mut history, item.w, item.h)?
+    }
     if automatic_tip {
-        let sizes = label_sizes(doc)
         shatter.place_callout_tips(mut doc, item.w, item.h, first, sizes, expand)?
         shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     }
@@ -507,7 +515,8 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         }
         let next = history.next
         let grow = action == "add" || action == "apply" || action == "duplicate" || action == "move" || action == "align" || action == "set"
-        report = prepare_edit(mut doc, mut history, item, grow, saved, client, action == "add")?
+        let fit = shatter.fit_target(doc, request, action)?
+        report = prepare_edit(mut doc, mut history, item, grow, saved, client, action == "add", fit)?
         if (action == "crop" || action == "apply") && !doc.crop_masks.is_empty() && doc.crop is .Some(crop) {
             let masks = std.json.encode(doc.crop_masks)
             let visible = shatter.native.call("image.crop-bounds", "{\"w\":${item.w},\"h\":${item.h},\"crop\":${std.json.encode(crop)},\"masks\":$masks}")
@@ -553,6 +562,8 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
     if labels != "{}" { reply = shatter.put(reply, "step_labels", labels) }
     let sizes = label_sizes(doc)
     if sizes != "{}" && shatter.reply_text(sizes, "error").is_empty() { reply = shatter.put(reply, "label_sizes", sizes) }
+    let outside = shatter.outside_crop(doc, item.w, item.h, sizes)
+    if !outside.is_empty() { reply = shatter.put(reply, "outside_crop", std.json.encode(outside)) }
     if shatter.edit_redacted(doc) { reply = shatter.put(reply, "redacted", "true") }
     if !doc.review.is_empty() {
         let pending = shatter.remaining_review(doc, item.w, item.h)

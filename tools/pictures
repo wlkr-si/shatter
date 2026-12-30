@@ -164,6 +164,8 @@ class Demo:
         parts = [self.import_picture(frame, f"Page {i + 1}.png") for i, frame in enumerate(frames)]
         self.shoot("stitch", "library", *(f"press select-{part}" for part in parts),
                    "press join", "press join-stitch", "wait-key join-size")
+        self.shoot("repair", "library", *(f"press select-{part}" for part in parts if part != parts[2]),
+                   "press join", "press join-stitch", "wait-key join-match")
 
     def video(self):
         self.ask("record", "setup", "--sample", "--labels", "--no-timer")
@@ -208,7 +210,7 @@ class Demo:
         guide.mkdir()
         for name in ("freehand", "overlay", "markup", "move-arrow"):
             self.ask("metadata", "strip", self.png(name), "--out", guide / f"{name}.png")
-        for name in ("changes", "redaction", "player", "workflow", "editor", "align", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "shapes", "finishes"):
+        for name in ("changes", "redaction", "player", "workflow", "editor", "align", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "repair", "shapes", "finishes"):
             small = self.output / f"{name}-small.png"
             self.ask("image", "thumb", self.png(name), "--max", 1120, "--out", small)
             self.ask("image", "convert", small, "--quality", 91, "--out", guide / f"{name}.webp")

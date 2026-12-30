@@ -233,6 +233,7 @@ pub struct Library {
     pub(super) prefs: Value,
     prefs_generation: u64,
     drop_files: RefCell<Option<DropFiles>>,
+    outgoing_folder: RefCell<Option<PathBuf>>,
     drag_press: Cell<bool>,
     press_start: Option<(f32, f32)>,
     compare: Option<compare::Compare>,
@@ -1494,6 +1495,7 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
         s.worker.as_ref()?.0.update(|s, _| s.fail("The selection changed. Drag again.".into()));
         return None;
     }
+    l.outgoing_folder.replace(Some(folder.to_owned()));
     Some(paths.into_iter().fold(DragItem::new().text(""), |item, path| item.file(path)))
 }
 
@@ -2058,7 +2060,13 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     }
     let mut page = col().key("library").grow(1.).min_h(0.).w_full();
     if accepts_files(s) {
-        page = page.on_drop_files(import_files).drop_feedback(|_: &Window, _| rune::DropFeedback::copy());
+        page = page
+            .on_drop_files(import_files)
+            .accepts_drag(|s: &Window, paths| {
+                let outgoing = s.library.outgoing_folder.borrow();
+                outgoing.as_deref().is_none_or(|folder| paths.iter().all(|path| path.parent() != Some(folder)))
+            })
+            .drop_feedback(|_: &Window, _| rune::DropFeedback::copy());
     }
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {
         let page = library_alerts(page, l, k, leading);

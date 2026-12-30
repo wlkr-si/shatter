@@ -45,11 +45,11 @@ impl Editor {
         let value = input.edit.text.trim();
         if let Some(mut mark) = input.draft.clone() {
             mark["text"] = json!(value);
-            Some(json!({"ask":"edit.add","mark":mark}))
+            Some(json!({"ask":"edit.add","mark":mark,"fit":true}))
         } else if self.current().is_some_and(|m| m["text"] == value) {
             None
         } else {
-            Some(json!({"ask":"edit.set","mark_id":self.selected,"mark":{"text":value}}))
+            Some(json!({"ask":"edit.set","mark_id":self.selected,"mark":{"text":value},"fit":true}))
         }
     }
 

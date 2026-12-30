@@ -1,5 +1,17 @@
 # Joining a scrolling page
 
+## Repeated rows and Join repair
+
+In 0.0.11, start with the dashboard header and column titles in the top 144 pixels of a 1200 × 800 view. Stack 76 orders, each 36 pixels tall. Change only the order number and alternate the other fields between two values. Take the 656-pixel body at offsets 0, 454, 930, 1548 and 2080. The last 38 pixels of the third view start the fourth. A plausible 546-pixel step used to drop two rows. The measured step is 618. The result matches the 1200 × 2880 page pixel for pixel.
+
+Repeat backwards and with a 12-pixel moving scrollbar. Try an extra view at 1311. Remove the view at 930 to create a real gap. Each complete page matched, including the 1188-pixel-wide one without its scrollbar. All six gaps, in short pairs and longer sequences, were flagged. The [49-page set](#repeat-the-measurement) still gave 43 exact pictures and six refusals.
+
+To distinguish brightness from color, make two 512 × 160 views with a 26-pixel overlap. Use a different pattern of eight-pixel blocks for each row. In the second view, increase red by 150 and decrease green by 90 without clipping. Also try reversing the pixels inside each block of a textured picture. Both changes keep the old brightness averages. Shatter flagged both pairs, including at longer overlaps of 28, 33 and 121 rows. With the original pixels back, give the rightmost 32 columns a single dark-to-light change at page row 120. The whole strip stays in the result in both directions.
+
+To try the repair, make a 1370 × 2922 table with a 170-pixel sidebar, 144-pixel header and 42-pixel footer. Use 842-pixel views at 0, 500, 1650 and 2080. Keep an extra view at 1080 in the same Library among other pictures. **Join → Stitch overlaps** shows the gap between the second and third views. In a trial with 13 choices the 1080 view moved from last to first. **Insert** puts it in the preview. **Cancel** brings back the four original selections. Try it again and save. All 4,003,140 pixels matched, including in reverse order.
+
+To try cancellation, select seven 4096 × 2048 views spaced 1280 pixels apart. Press Escape 120 ms after choosing Stitch overlaps. The Library appeared at once in both trials. Before the change the window reported ready 1388 ms later and left a 2.3 MiB preview. With the change, the Library and ready replies arrived in the same millisecond and the preview folder was empty. This measures a single offscreen run, excluding editor startup.
+
 ## Independent review of #80
 
 | 30 new pages | Choice | Exact | Usable with a named gap | Refused | Wrong |

@@ -7,6 +7,26 @@ priv struct Shift {
     between: bool = false
 }
 
+@derive(Copy, std.Json)
+priv struct SharedRows {
+    shift: i64
+    distinct: i64
+    runner: i64
+    unique: i64
+    agreed: i64
+    columns: i64
+    changed: i64
+    span: i64
+}
+
+@derive(Copy, std.Json)
+priv struct PairDetail {
+    index: u64
+    bar: i64
+    rows: SharedRows
+    same: bool
+}
+
 @derive(std.Json)
 priv struct Measurements {
     w: i64
@@ -19,6 +39,30 @@ priv struct Measurements {
     right_sidebar: i64
     pairs: Vec<Vec<Shift>>
     covered: Vec<Vec<i64>> = []
+    details: Vec<PairDetail> = []
+    different: Vec<u64> = []
+}
+
+priv fn check_rows(mut m: Measurements) {
+    let height = m.h - m.top - m.bottom
+    for i in m.different {
+        if i < m.pairs.len() { let _ = m.pairs.replace(i, []) ?? [] }
+    }
+    for detail in m.details {
+        let i = detail.index
+        let rows = detail.rows
+        if i >= m.pairs.len() { continue }
+        if detail.same && rows.shift != 0 && height - rows.shift.abs() >= 24 && rows.distinct >= 6 && rows.runner == 0 {
+            let _ = m.pairs.replace(i, [Shift { dy: rows.shift, error: 0.0 }]) ?? []
+            m.right = std.num.max(m.right, detail.bar)
+        } else if !m.pairs[i].is_empty() {
+            let overlap = height - m.pairs[i][0].dy.abs()
+            if rows.columns > 0 && rows.columns <= 4 && rows.changed >= 8 && rows.span * 2 >= overlap &&
+                rows.unique > rows.agreed * 2 {
+                let _ = m.pairs.replace(i, []) ?? []
+            }
+        }
+    }
 }
 
 @derive(Copy, std.Json)
@@ -114,6 +158,7 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
     let m = std.json.decode<Measurements>(measured) catch {
         std.json.Bad { .. } => return refuse("failed", "Could not read the frame measurements.")
     }
+    check_rows(mut m)
     let usable = m.h - m.top - m.bottom
     let hint = if overlap > 0 { usable - overlap } else { step }
     if (overlap > 0 && hint <= 0) || (hint != 0 && hint.abs() >= usable) {
@@ -230,7 +275,7 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
     } else if height <= 0 || height > 131072 || height * (m.w - m.right) > 134217728 {
         refuse("refused", "Choose a smaller area or a shorter page.")
     } else {
-        let result = without_fields(measured, ["pairs"])
+        let result = put(without_fields(measured, ["pairs", "details", "different"]), "right", "${m.right}")
         result = put(put(result, "height", "$height"), "width", "${m.w - m.right}")
         put(put(result, "offsets", std.json.encode(offsets)), "ambiguous", "$ambiguous")
     }
@@ -243,6 +288,11 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
         plan = put(plan, "covered", std.json.encode(m.covered))
         if !mode.is_empty() { plan = put_text(plan, "partial", mode) }
         if gaps_blocked { plan = put(plan, "gaps_blocked", "true") }
+    }
+    if offsets.len() == 3 && missing.is_empty() && ambiguous == 0 && states.all({ state => state == "joined" }) {
+        let middle = offsets[1]
+        let ordered = (offsets[0] < middle && middle < offsets[2]) || (offsets[0] > middle && middle > offsets[2])
+        plan = put(plan, "middle_matches", "$ordered")
     }
     plan = put(plan, "failed_pairs", std.json.encode(failures))
     plan = put(plan, "frame_states", std.json.encode(states))

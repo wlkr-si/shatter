@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 static HOME: OnceLock<(PathBuf, bool)> = OnceLock::new();
@@ -115,7 +115,26 @@ pub fn connect(name: &str) -> std::io::Result<UnixStream> {
     Ok(socket)
 }
 
-pub fn ask(mut request: Value) -> Reply<Value> {
+pub fn ask(request: Value) -> Reply<Value> {
+    response(request).and_then(checked)
+}
+
+pub fn response(request: Value) -> Reply<Value> {
+    response_while(request, None)
+}
+
+#[derive(Default)]
+pub struct Pending(Mutex<Option<UnixStream>>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Ok(Some(socket)) = self.0.get_mut() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+pub fn response_while(mut request: Value, pending: Option<&Weak<Pending>>) -> Reply<Value> {
     if request["ask"] == "clipboard.write" {
         if let Some(board) = tools::offscreen_board() {
             if request["pasteboard"].is_null() {
@@ -126,7 +145,7 @@ pub fn ask(mut request: Value) -> Reply<Value> {
         }
     }
     let timeout = Duration::from_secs(match field(&request, "ask") {
-        "render" | "video.edit" | "video.frame" | "clipboard.write" | "clipboard.drag" => 150,
+        "render" | "video.edit" | "video.frame" | "clipboard.write" | "clipboard.drag" | "history.join" => 150,
         "text.view" | "text.read" => 60,
         _ => 12,
     });
@@ -135,13 +154,25 @@ pub fn ask(mut request: Value) -> Reply<Value> {
         return Err("Shatter did not answer.".into());
     }
     let socket = connect("shatter.sock").map_err(|error| {
-        if error.kind() == std::io::ErrorKind::PermissionDenied { "Use a separate Shatter home for this build.".to_owned() }
-        else { "Shatter is not running. Open it and try again.".to_owned() }
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            "Use a separate Shatter home for this build.".to_owned()
+        } else {
+            "Shatter is not running. Open it and try again.".to_owned()
+        }
     })?;
-    ask_on(socket, request, timeout)
+    if let Some(token) = pending {
+        let interrupted = || "The preview was canceled.".to_owned();
+        let task = token.upgrade().ok_or_else(interrupted)?;
+        *task.0.lock().map_err(|_| interrupted())? = Some(socket.try_clone().map_err(|_| interrupted())?);
+    }
+    exchange(socket, request, timeout)
 }
 
-pub fn ask_on(mut socket: UnixStream, request: Value, timeout: Duration) -> Reply<Value> {
+pub fn ask_on(socket: UnixStream, request: Value, timeout: Duration) -> Reply<Value> {
+    exchange(socket, request, timeout).and_then(checked)
+}
+
+fn exchange(mut socket: UnixStream, request: Value, timeout: Duration) -> Reply<Value> {
     if rune::is_headless() && request["front"] == true {
         return Err("This action needs a desktop window.".into());
     }
@@ -158,13 +189,20 @@ pub fn ask_on(mut socket: UnixStream, request: Value, timeout: Duration) -> Repl
 pub fn file_command(args: &[&str]) -> Reply<Value> {
     let exe = std::env::current_exe().map_err(|_| "Cannot locate the window.")?;
     let app = exe.ancestors().nth(5).ok_or("Cannot locate the application.")?;
-    let result =
-        std::process::Command::new(app.join("MacOS/Shatter")).args(args).arg("--json").env("SHATTER_HOME", home()).output().map_err(|_| "Cannot run the Shatter command.")?;
-    decode(&result.stdout)
+    let result = std::process::Command::new(app.join("MacOS/Shatter"))
+        .args(args)
+        .arg("--json")
+        .env("SHATTER_HOME", home())
+        .output()
+        .map_err(|_| "Cannot run the Shatter command.")?;
+    decode(&result.stdout).and_then(checked)
 }
 
 fn decode(bytes: &[u8]) -> Reply<Value> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| "Unreadable reply from Shatter.")?;
+    serde_json::from_slice(bytes).map_err(|_| "Unreadable reply from Shatter.".to_owned())
+}
+
+pub fn checked(value: Value) -> Reply<Value> {
     if let Some(why) = value["error"].as_str() {
         return Err(why.to_owned());
     }

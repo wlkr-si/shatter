@@ -1388,7 +1388,11 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
             for _ in 0..s.editor.turns {
                 (dx, dy) = (dy, -dx);
             }
-            s.edit(s.editor.for_selection(json!({"ask":"edit.move","dx":dx,"dy":dy})))
+            let mut action = s.editor.for_selection(json!({"ask":"edit.move","dx":dx,"dy":dy}));
+            if !s.editor.multiple() && s.editor.current().is_some_and(anchored) {
+                action["keep_tip"] = json!(true);
+            }
+            s.edit(action)
         }
         _ => return false,
     }

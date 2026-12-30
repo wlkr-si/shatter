@@ -547,7 +547,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Middle-click axis | Ran | `overlay press axis` switched the preview from horizontal (331 px) to vertical (182 px). The middle button sends that action. Hardware input is unverified. |
 | Mouse wheel tolerance | Ran | `overlay mode ruler` and `overlay wheel 2` set tolerance to two percent. Hardware input is unverified. |
 | Right-click individual line | Ran | `overlay remove-line 85 80` removed the earlier horizontal reading and kept the 182 px vertical line. A second attempt returned `not-found`. Physical right-click is unverified. |
-| Snap dragged area to content | Ran | `overlay press fit-content` (Q) tightened a 330 × 150 point rectangle to 166 × 91 at 2×. Q again restored it. Requires a plain margin on all four sides before marking. |
+| Snap dragged area to content | Ran | `overlay press fit-content` (Shift-Q) tightened a 423 × 95 point rectangle to 284 × 33. Shift-Q again restored it. Requires a plain margin on all four sides before marking. |
 | Pointer highlight preview | Ran | `highlight start --out highlight.png --pressed` wrote a file. |
 | Radius | Ran | `highlight start --radius 32 --out halo.png` rendered a 72 × 72 halo with four points of padding. |
 | Per-button colors | Ran | `--button left`, `right` and `middle` produced the configured #FF3300, #217EFF and #10EF40 strokes in three file previews. |

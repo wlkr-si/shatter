@@ -76,7 +76,7 @@ pub fn Selection.label_document(s: Selection, n: u64, frame: PickFrame) -> EditD
 pub fn pick_label_fit(mut doc: EditDocument, frame: PickFrame, sizes: str, wrap: bool) -> bool fails { EditError } {
     let w = frame.pixels.w.to_u64()
     let h = frame.pixels.h.to_u64()
-    let fit = MarkFit { index: 0 }
+    let fit = MarkFit { index: 0, aimed: doc.marks[0].contains("tip") }
     if mark_text(doc.marks[0], "kind") == "step" && doc.crop.is_some() {
         let minimum = 12.0 * frame.scale.to_f64()
         while number(doc.marks[0], "size") > minimum {
@@ -101,7 +101,7 @@ priv fn PickStroke.place_label(mut m: PickStroke, frame: PickFrame, shape: str, 
     let origin = PickPoint { x: m.x, y: m.y }
     m.x = x.round().to_i64()
     m.y = y.round().to_i64()
-    if m.kind != "callout" { m.x2 = m.x; m.y2 = m.y }
+    if !m.aimed() { m.x2 = m.x; m.y2 = m.y }
     m.layout = .Some(PickLabel { body, origin, area: frame.rect, shape: shape.clone(), at: PickPoint { x: m.x, y: m.y },
         size: number(mark, "size") / scale, wrap: number(mark, "w") / scale, scale: frame.scale,
         dx: x - m.x.to_f64(), dy: y - m.y.to_f64(), weight: m.weight.clone(), problem: problem.clone() })

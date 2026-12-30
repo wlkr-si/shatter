@@ -53,6 +53,7 @@ pub struct PickStroke {
     pub points: Vec<PickPoint> = []
     pub n: u64 = 0
     @std.Json(omit_empty: true) pub step_order: Option<u64> = .None
+    pub pointed: bool = false
     pub run_pixels: u64 = 0
     pub run_scale: u64 = 1
     pub path: str = ""
@@ -388,10 +389,14 @@ priv fn ruler_distance(line: PickStroke, x: i64, y: i64) -> f64 {
     (px - dx*t)*(px - dx*t) + (py - dy*t)*(py - dy*t)
 }
 
+pub fn PickStroke.aimed(m: PickStroke) -> bool {
+    m.kind == "callout" || m.kind == "step" && m.pointed
+}
+
 pub fn PickStroke.hit(m: PickStroke, x: i64, y: i64) -> bool {
     if m.layout is .Some(layout) {
         if layout.body.contains(x,y) { return true }
-        if m.kind != "callout" { return false }
+        if !m.aimed() { return false }
         let line = PickStroke { x: layout.body.x + layout.body.w / 2, y: layout.body.y + layout.body.h / 2, x2: m.x2, y2: m.y2 }
         return ruler_distance(line,x,y) <= 36.0
     }
@@ -638,6 +643,17 @@ priv fn Selection.point(mut s: Selection, action: str, x: i64, y: i64, snap: Pic
             s.draft.x2 = std.num.clamp(s.x, r.x, r.x + r.w)
             s.draft.y2 = std.num.clamp(s.y, r.y, r.y + r.h)
             if mods.shift { s.draft.constrain(r) }
+            if s.tool == "step" {
+                let start = if s.draft.layout is .Some(label) { label.origin } else { PickPoint { x: s.draft.x, y: s.draft.y } }
+                let dx = start.x - s.draft.x2
+                let dy = start.y - s.draft.y2
+                s.draft.pointed = dx*dx + dy*dy > 9
+                if action == "up" && s.draft.pointed {
+                    s.draft.x = start.x
+                    s.draft.y = start.y
+                    s.draft.layout = .None
+                }
+            }
             if s.tool == "pen" || !s.draft.points.is_empty() {
                 if s.tool == "marker" && mods.shift { s.draft.points = [PickPoint { x: s.draft.x, y: s.draft.y }] }
                 let last = s.draft.points.len()
@@ -791,7 +807,7 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
         }
         "space" => s.space = true,
         "space-up" => s.space = false,
-        "square" | "s" => s.square = !s.square,
+        "square" => s.square = !s.square,
         "aspect" => {
             s.aspect = !s.aspect
             s.ratio = if s.rect.valid() { s.rect } else { s.bounds }
@@ -834,6 +850,7 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
 pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
     if mods.shift {
         if key == "w" { return "window-previous" }
+        if key == "q" { return "fit-content" }
         if key == "cmd+z" { return "redo" }
         if key == "a" { return "aspect" }
         if key == "m" { return "ruler" }
@@ -876,11 +893,14 @@ pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
         "v" => "select",
         "a" => "arrow",
         "r" if shape => "rectangle",
-        "r" => "rect",
-        "b" | "box" => "rect",
+        "r" | "box" => "rect",
+        "b" => "blur",
+        "q" => "callout",
+        "s" => "step",
         "t" => "text",
         "m" | "h" | "highlight" => "marker",
-        "i" | "p" => "pixelate",
+        "i" => "pixelate",
+        "p" => "pen",
         "x" | "cover" => "redact",
         "z" | "cmd+z" => "undo",
         "cmd+shift+z" => "redo",
@@ -1024,7 +1044,7 @@ pub fn check_pick_bindings(name: str, value: std.json.Value) -> str {
                 return "Use a different lowercase letter or shift+letter for each tool."
             }
             let mods = PickModifiers { shift }
-            let reserved: Vec<str> = ["c","l","q","s"]
+            let reserved: Vec<str> = ["c","l"]
             if pick_key(letter, mods, false) != letter || pick_key(letter, mods, true) != letter || reserved.contains(letter) {
                 return "Choose a shortcut that does not already have a selection action."
             }
@@ -1094,10 +1114,7 @@ priv fn stroke_fields(m: PickStroke, frame: PickFrame, area: PickBox) -> Map<str
         "line" | "arrow" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2",
         "pen" | "marker" if !m.points.is_empty() => "",
         "emoji" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 14, 36 * scale.to_u64())}",
-        "text" | "callout" => {
-            let tip = if m.kind == "callout" { ",\"tip\":{\"x\":$x2,\"y\":$y2}" } else { "" }
-            "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)}$tip"
-        }
+        "text" | "callout" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)}",
         _ => {
             let extra = if m.kind == "image" { ",\"path\":${quote(m.path)}" } else { "" }
             "\"x\":${std.num.min(x,x2)},\"y\":${std.num.min(y,y2)},\"w\":${span(x,x2)},\"h\":${span(y,y2)}$extra"
@@ -1116,6 +1133,7 @@ priv fn stroke_fields(m: PickStroke, frame: PickFrame, area: PickBox) -> Map<str
         line.insert("points", .List { items: move points })
         line
     } else { std.json.decode<Map<str, std.json.Value>>("{\"kind\":${quote(kind)},$fields}") ?? Map.new<str, std.json.Value>() }
+    if m.aimed() { mark.insert("tip", parse_json("{\"x\":$x2,\"y\":$y2}")) }
     new_mark_defaults(mut mark, kind, short, unit)
     mark_defaults(mut mark, kind, unit, m.n)
     if kind == "marker" && !m.points.is_empty() {

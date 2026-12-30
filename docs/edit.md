@@ -37,7 +37,9 @@ A second crop can narrow an ellipse or a freehand outline. The earlier outlines 
 
 The `edit.crop` request takes `{"crop":{"shape":"ellipse","x":20,"y":30,"w":400,"h":280}}` or `{"crop":{"shape":"freehand","points":[[20,30],[420,30],[350,240],[70,310]]}}`. Keep the shape on a four-point freehand loop to distinguish it from perspective correction. Use `{"crop":null}` to clear it. Marks are applied before the mask. Effects and the backdrop follow it.
 
-To keep one mark inside the picture, use `edit ID add text --x 740 --y 480 --text "Review this" --fit`, `edit ID set m1 --text "Updated label" --fit` or `edit ID move m1 20 10 --fit`. The request field is `"fit":true`. It works with text, callouts, emoji and steps. Shatter measures the words, checks crop outlines and can wrap a wide label. Changing the words keeps a manually placed callout tip anchored. Moving the whole callout carries its tip along. If it cannot fit, the command returns `refused` and the editor keeps the draft open. Use `--fit` with coordinates. Word placement chooses its own position. Omit `--fit` for exact coordinates.
+To keep one mark inside the picture, use `edit ID add text --x 740 --y 480 --text "Review this" --fit`, `edit ID set m1 --text "Updated label" --fit` or `edit ID move m1 20 10 --fit`. The request field is `"fit":true`. It works with text, callouts, emoji and steps. Shatter measures the words, checks crop outlines and can wrap a wide label. When a short drag leaves the label on top of its tip, Shatter looks for room beside the tip. Changing the words keeps the tip anchored. If it cannot fit, the command returns `refused` and the editor keeps the draft open. Use `--fit` with coordinates. Word placement chooses its own position. Omit `--fit` for exact coordinates.
+
+Use `edit ID move m1 20 10 --keep-tip --fit` to shift the words or number and keep the pointer on the same pixel. The request uses `"keep_tip":true` with one callout or step that has a tip. The default `edit.move` moves the whole mark. Moving a group carries its pointers along.
 
 For a rectangular, ellipse or freehand crop, `edit ID show` reports `outside_crop` when layer bounds fall entirely outside the crop. A callout or numbered step with a visible pointer stays selectable even when its label is outside. Canvas selection skips only the listed IDs. Layers and commands can still address them. Removing the crop restores their original positions.
 
@@ -282,6 +284,8 @@ shatter shot arranged.png --page editor --id latest --tree \
 Use `window scroll 200 layer-list` to scroll the layer list separately. Put `--command`, `--shift`, `--option` or `--control` before a press, drag, trace, click or double-click target to hold modifiers just for that gesture.
 
 ### Draw and edit
+
+Press Q for Callout or S for Step. Drag from the words or number to the target. Click to place a callout with an automatic tip in the editor or to place a step without a tip. With Select active, drag the label to move it, pull the tip to redirect it or drag the line between them to move both. Arrow keys on a single label keep its tip fixed.
 
 To change words before capture, double-click them with Select or use `overlay edit-text N`. Return applies a change to the existing mark. Escape leaves the original in place. A text field has its own typing undo history. After Return, one Undo restores the previous words, style and position. A row of emoji is measured and resized as a whole.
 

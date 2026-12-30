@@ -194,7 +194,7 @@ W in Window or a rectangular Area reveals one isolated picture. Moving inside th
 
 The Library stays in place during still capture. The display filter already excludes Shatter. Recording and scrolling capture keep their own handoff.
 
-The selector projects each label or step into the same pixel space and crop outline used by the editor. Blood keeps the preferred click, fitted position, wrap width and hit box together. A change of text, weight, outline or scale triggers a fresh fit. A move inside a rectangle can translate the last box. A callout keeps its tip when the words move to fit. Reopening a mark keeps its layer index and stores a single replacement for Undo.
+The selector projects each label or step into the same pixel space and crop outline used by the editor. Blood keeps the preferred click, fitted position, wrap width and hit box together. A change of text, weight, outline or scale triggers a fresh fit. A move inside a rectangle can translate the last box. A callout or step stores its tip separately. The capture controls and editor agree on dragging a label, pulling its tip and translating the whole mark. Moving a label uses the same rotation correction as alignment. A short drag tries the nearest space beside the tip, respecting the crop. Reopening a mark keeps its layer index and stores a single replacement for Undo.
 
 AppKit draws the label with the export renderer. Its text field owns selection, typing undo and marked input until composition ends. On a background picture, `overlay type --field` and `--compose` use the same field without a desktop window. Switching labels starts a new typing undo history even when both strings are identical.
 

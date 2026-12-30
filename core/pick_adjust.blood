@@ -236,15 +236,15 @@ priv fn PickStroke.anchor_only(m: PickStroke) -> bool {
     m.kind == "step" || m.kind == "cursor" || m.kind == "text" || m.kind == "emoji"
 }
 
-priv fn PickStroke.limits(m: PickStroke) -> PickBox {
+priv fn PickStroke.limits(m: PickStroke, label_only: bool = false) -> PickBox {
     if m.layout is .Some(layout) {
         let box = layout.body
-        if m.kind != "callout" { return box }
+        if label_only || !m.aimed() { return box }
         let x = std.num.min(box.x, m.x2)
         let y = std.num.min(box.y, m.y2)
         return PickBox { x, y, w: std.num.max(box.x + box.w, m.x2) - x, h: std.num.max(box.y + box.h, m.y2) - y }
     }
-    if m.anchor_only() { return PickBox { x: m.x, y: m.y } }
+    if m.anchor_only() && !m.aimed() { return PickBox { x: m.x, y: m.y } }
     let x = std.num.min(m.x, m.x2)
     let y = std.num.min(m.y, m.y2)
     let right = std.num.max(m.x, m.x2)
@@ -258,21 +258,24 @@ priv fn PickStroke.limits(m: PickStroke) -> PickBox {
     PickBox { x, y, w: right-x, h: bottom-y }
 }
 
-priv fn PickStroke.translate(mut m: PickStroke, dx: i64, dy: i64, r: PickBox) {
-    let b = m.limits()
+priv fn PickStroke.translate(mut m: PickStroke, dx: i64, dy: i64, r: PickBox, label_only: bool) {
+    let b = m.limits(label_only)
     let inset = if m.anchor_only() && m.layout.is_none() { 1 } else { 0 }
     let mx = std.num.clamp(dx, std.num.min(0, r.x-b.x), std.num.max(0, r.x+r.w-b.x-b.w-inset))
     let my = std.num.clamp(dy, std.num.min(0, r.y-b.y), std.num.max(0, r.y+r.h-b.y-b.h-inset))
     m.x += mx
     m.y += my
-    m.x2 += mx
-    m.y2 += my
+    if !label_only {
+        m.x2 += mx
+        m.y2 += my
+    }
     m.shift_label(mx,my)
     for p in mut m.points { p.x += mx; p.y += my }
 }
 
 priv fn PickStroke.handles(m: PickStroke) -> Vec<PickPoint> {
-    if m.kind == "arrow" || m.kind == "line" || m.kind == "callout" || m.kind == "magnify" || m.kind == "clone" {
+    if m.kind == "step" && m.aimed() { return [PickPoint { x: m.x2, y: m.y2 }] }
+    if m.kind == "arrow" || m.kind == "line" || m.aimed() || m.kind == "magnify" || m.kind == "clone" {
         return [PickPoint { x: m.x, y: m.y }, PickPoint { x: m.x2, y: m.y2 }]
     }
     if m.anchor_only() || !m.points.is_empty() { return [] }
@@ -312,6 +315,7 @@ priv fn grip_at(m: PickStroke, x: i64, y: i64) -> str {
         if d < best { best = d; index = i }
     }
     if index == handles.len() { return "" }
+    if m.kind == "step" { return "to" }
     match index { 0 => "from", 1 => "to", 2 => "across", _ => "opposite" }
 }
 
@@ -323,7 +327,7 @@ priv fn PickStroke.pull(mut m: PickStroke, grip: str, x: i64, y: i64, r: PickBox
         x2: std.num.clamp(x,r.x,r.x+r.w), y2: std.num.clamp(y,r.y,r.y+r.h)
     }
     if shift { adjusted.constrain(r) }
-    if !adjusted.visible() && m.kind != "callout" { return }
+    if !adjusted.visible() && !m.aimed() { return }
     if from_x { m.x = adjusted.x2 } else { m.x2 = adjusted.x2 }
     if from_y { m.y = adjusted.y2 } else { m.y2 = adjusted.y2 }
 }
@@ -349,7 +353,7 @@ pub fn Selection.cancel_adjust(mut s: Selection) {
 pub fn Selection.adjust_mark(mut s: Selection, action: str, inside: bool, mods: PickModifiers) -> bool {
     if s.grab is .Some(original) {
         let i = s.selected-1
-        if s.grip.is_empty() {
+        if s.grip.is_empty() || s.grip == "label" {
             let dx = s.x - s.anchor_x
             let dy = s.y - s.anchor_y
             if mods.shift {
@@ -357,7 +361,7 @@ pub fn Selection.adjust_mark(mut s: Selection, action: str, inside: bool, mods: 
             }
             dx += original.x - s.strokes[i].x
             dy += original.y - s.strokes[i].y
-            s.strokes[i].translate(dx,dy,s.rect)
+            s.strokes[i].translate(dx,dy,s.rect,s.grip == "label")
         } else if s.x != s.anchor_x || s.y != s.anchor_y {
             s.strokes[i].pull(s.grip, s.x, s.y, s.rect, mods.shift)
         } else { s.strokes[i].restore_pose(original) }
@@ -380,7 +384,8 @@ pub fn Selection.adjust_mark(mut s: Selection, action: str, inside: bool, mods: 
     if n == 0 { return false }
     let _ = s.select_stroke(n)
     let m = s.strokes[n-1]
-    let grip = if n == picked || m.kind == "arrow" || m.kind == "line" { grip_at(m,s.x,s.y) } else { "" }
+    let grip = if n == picked || m.kind == "arrow" || m.kind == "line" || m.aimed() { grip_at(m,s.x,s.y) } else { "" }
+    if grip.is_empty() && m.aimed() && m.layout is .Some(layout) && layout.body.contains(s.x,s.y) { grip = "label" }
     let prior = m.pose()
     s.grip = grip
     s.grab = .Some(prior)
@@ -393,6 +398,7 @@ pub fn Selection.adjust_mark(mut s: Selection, action: str, inside: bool, mods: 
 pub fn Selection.nudge_mark(mut s: Selection, dx: i64, dy: i64) {
     let index = s.selected - 1
     let before = s.strokes[index].pose()
-    s.strokes[index].translate(dx,dy,s.rect)
+    let label = s.strokes[index].aimed()
+    s.strokes[index].translate(dx,dy,s.rect,label)
     s.revised(index, before)
 }

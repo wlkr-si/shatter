@@ -632,7 +632,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         }
     }
     let letter = if action == "key" { std.text.ascii_lower_str(shatter.text(request, "key")) } else { "" }
-    let fit = letter == "q" || letter == "fit-content"
+    let fit = letter == "q" && mods.shift || letter == "fit-content"
     let query = if pointing { request.clone() }
         else if fit { r#"{"fit":true}"# }
         else if letter == "w" || letter == "window-next" || letter == "window-previous" { r#"{"stack":true}"# }
@@ -697,7 +697,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             pointing = action == "remove-line"
         }
     }
-    let shape = action == "key" && (!state.selection.fixed && !state.selection.dragging || state.selection.more)
+    let shape = action == "key" && state.selection.panel != "tools" && (!state.selection.fixed && !state.selection.dragging || state.selection.more)
     let key = shatter.pick_key(std.text.ascii_lower_str(raw), if action == "key" { mods } else { shatter.PickModifiers {} }, shape)
     if state.purpose == "window" {
         return pick_window(mut state, current, request, token, human, action, key)

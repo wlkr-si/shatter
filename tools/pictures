@@ -67,12 +67,13 @@ class Demo:
         self.ask("overlay", "trace", "[[718,148],[565,302]]")
         self.ask("overlay", "tool", "highlight")
         self.ask("overlay", "trace", "[[65,283],[236,332]]", "--control")
-        self.ask("overlay", "tool", "callout")
+        self.ask("overlay", "key", "q")
         self.ask("overlay", "style", "#135A70", "regular")
-        self.ask("overlay", "trace", "[[693,415],[912,504]]")
+        self.ask("overlay", "trace", "[[618,385],[912,504]]")
         self.ask("overlay", "type", "Peak day", "--field")
         self.ask("overlay", "key", "return")
         self.ask("overlay", "tool", "select")
+        self.ask("overlay", "trace", "[[644,399],[719,429]]")
         self.ask("overlay", "trace", "[[719,429],[719,429]]", "--double")
         self.ask("overlay", "type", "Busiest", "--range", "0", "4")
         self.ask("overlay", "key", "return")
@@ -199,10 +200,9 @@ class Demo:
         self.ask("effects", "add", dashboard, "--effects", '[{"kind":"border","size":12,"color":"#15483d"}]')
         self.open_editor("finishes", dashboard, "press Effects")
         switches = self.import_picture("examples/settings.png", "Sync preferences.png")
-        marks = [{"kind": "step", "x": x, "y": y} for x, y in ((813, 424), (873, 473), (830, 600))]
-        marks.extend({"kind": "arrow", "x": 883, "x2": 1033, "y": y, "y2": y} for y in (424, 512, 600))
-        self.ask("edit", switches, "apply", json.dumps({"version": 1, "marks": marks}))
-        self.shoot("align", "editor", "press Fit", "press layer-m3", "press --shift layer-m1",
+        self.shoot("align", "editor", "press Fit", "key s",
+                   "trace image [[877,424],[1033,424]]", "trace image [[920,492],[1033,512]]",
+                   "trace image [[893,600],[1033,600]]", "key escape", "press layer-m3", "press --shift layer-m1",
                    "press align-center-x", "press align-space-y", capture=switches)
         self.shoot("tools", "tools", "press tool-patterns", "wait Color bars")
         self.shoot("settings", "settings", "press settings-search", "type Library")

@@ -28,17 +28,23 @@ Press **A** before or during the drag. When you let go, the selection stays open
 
 ![The Mark up menu over a dashboard](pictures/markup.png)
 
-Press **T** and click to write. For a callout, press **Shift–T** and drag from the words to the point you want to show. Press **Shift–Return** for a new line, **Return** to place the words or **Escape** to cancel the edit. Press **Shift–S** for numbered steps.
+Press **Q** and drag from an empty spot to the detail you want to explain. Type the words and press **Return**. To number a sequence, press **S** and drag from each number to its target. Click for a number on its own. These gestures work during capture and in the editor.
+
+Press **V** and drag the words or number to move it without losing the target. Drag the tip to point somewhere else, or drag the line between them to move both together.
+
+For plain text, press **T** and click to write. **Shift–Return** starts a new line. **Return** places the words and **Escape** cancels the edit. Use **P** for Pen, **B** for Blur and **I** for Pixelate.
 
 To fix a typo, press **V** and double-click the words. You can also select a label and press **T**. Type to replace it or click inside to change one word. The label stays in its layer and a callout keeps pointing to the same spot.
 
-Press **V** and drag a mark to move it. You can also hold **Option** and drag it while drawing. Pull an end to redirect an arrow. Press the **comma** key to change the selected mark’s color or weight. The highlighter remembers its own color and weight.
+Hold **Option** and drag to move a mark while another drawing tool is active. Pull an end to redirect an arrow. Press the **comma** key to change the selected mark’s color or weight. The highlighter remembers its own color and weight.
 
 ![An arrow selected by its endpoints with the color and weight controls open](pictures/move-arrow.png)
 
 The arrow keys nudge a selected mark. Hold **Shift** for ten points. **Delete** removes it. **Command–Z** undoes the change and **Shift–Command–Z** brings it back. Press **Return** to take the picture. You can keep editing the marks in the Library.
 
 ### Capture a shape or several areas
+
+To trim empty space, select a rectangle with a plain margin on every side. Before drawing on it, press **Shift–Q** to fit the selection to its contents. Press it again to restore the rectangle.
 
 For an irregular shape, press **F** before dragging. Trace the outline and let go to close it. Use **O** for an ellipse or **D** for a rectangle. PNG keeps the space outside the outline transparent.
 
@@ -138,9 +144,9 @@ Open a capture in the editor and choose a tool. Hover to see its shortcut. **Sha
 
 Arrow and Step stay active for as many marks as you need. Select a step to change its number or switch to letters or Roman numerals. **Command–D** makes a copy with the next number. Press **Escape** to go back to Select. **Command–C** copies the finished picture.
 
-To move a number and its arrow together, start in empty space and drag a box around both. **Command–click** adds or removes a mark. In **Layers**, **Shift–click** selects a range. **Command–A** selects visible, unlocked marks in the crop. To reach a mark outside it, select its row in **Layers**. Drag any selected mark to move the group, or press the arrow keys to nudge it.
+To move several marks together, start in empty space and drag a box around them. **Command–click** adds or removes a mark. In **Layers**, **Shift–click** selects a range. **Command–A** selects visible, unlocked marks in the crop. To reach a mark outside it, select its row in **Layers**. Drag any selected mark to move the group, or press the arrow keys to nudge it.
 
-To line up the three numbers below, select them, click **Align horizontal centers**, then **Space centers evenly down**. Each action takes one **Command–Z** to undo.
+To line up the three numbers below, select them, click **Align horizontal centers**, then **Space centers evenly down**. The tips stay on the switches. Each action takes one **Command–Z** to undo.
 
 ![Three steps aligned with the switches in Sync preferences](pictures/align.webp)
 

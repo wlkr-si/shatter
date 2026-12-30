@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.22
+
+On the dashboard example, lasso the Average order card. Drag a callout from (850, 340) to (1040, 316). In Select, drag its text from (885, 353) to (985, 262). The label moved 100 points right and 91 up. Its tip stayed on (1040, 316) through Undo and Redo. Dragging the tail moved both ends. A short drag left space between the text and the tip. After a crop, the editor kept the target through a move and placed a new tip at the release point. Reading the pasted picture back on a private board matched the export.
+
+In the Sync preferences example, press S. Drag three numbers towards the switches, ending at x 1033 and y 424, 512 and 600. Align the numbers and space their centers evenly. Undo twice, then redo twice. The three targets never moved. A click without a drag made a number without a pointer.
+
+Check Q, S, P, I, B and R after selecting and in the editor. Shift-Q fitted a 423 × 95 rectangle around the dashboard heading to 284 × 33 and restored the selection on the next press.
+
 ## What ran in 0.0.21
 
 Select four settings screenshots in order 7, 5, 4, 0. Choose Animated GIF and 0.4 seconds. Move the pictures into 0, 4, 5, 7. On picture 5, use Replace to pick 6. Undo, redo, play, then open Replace and cancel. The copied GIF matched the export. Decoding it showed 0, 4, 6, 7 at 400 ms each. Choosing GIF kept the rows under the same pointer positions.

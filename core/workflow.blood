@@ -80,7 +80,7 @@ priv fn workflow_arguments(op: str) -> str {
         "edit.apply" => "edit",
         "edit.set" => "mark_id mark_ids mark",
         "edit.remove" | "edit.duplicate" => "mark_id mark_ids",
-        "edit.move" => "mark_id mark_ids dx dy",
+        "edit.move" => "mark_id mark_ids dx dy fit keep_tip",
         "edit.order" => "mark_id mark_ids index",
         "edit.align" => "mark_ids alignment",
         "edit.insert" => "side path",
@@ -244,7 +244,13 @@ priv fn workflow_input_issue(op: str, item: std.json.Value) -> str {
             let (keys, _) = edit_targets(item) catch { EditError { message, .. } => return message }
             if op == "edit.align" { return alignment_issue((item.get("alignment") ?? .Null).as_str() ?? "", keys.len()) }
             if op == "edit.set" && !(item.get("mark") ?? .Null).is_object() { return "Give the changes to the mark as an object." }
-            if op == "edit.move" && (!coordinate(item.get("dx") ?? .Null) || !coordinate(item.get("dy") ?? .Null)) { return "Give both horizontal and vertical offsets." }
+            if op == "edit.move" {
+                if !coordinate(item.get("dx") ?? .Null) || !coordinate(item.get("dy") ?? .Null) { return "Give both horizontal and vertical offsets." }
+                for key in ["fit", "keep_tip"] {
+                    let value = item.get(key) ?? .Null
+                    if !value.is_null() && (!value.is_bool() || keys.len() != 1) { return "Use $key with true or false on one mark." }
+                }
+            }
             if op == "edit.order" {
                 let index = item.get("index") ?? .Null
                 let direction = index.as_str() ?? ""

@@ -166,6 +166,10 @@ priv fn change_marks(mut doc: EditDocument, action: str, request: str, area: Opt
     if action == "move" && (!coordinate(dx) || !coordinate(dy)) {
         fail EditError { message: "Give move a finite dx and dy within 1000000 pixels." }
     }
+    let anchor = field(request, "keep_tip")
+    if !anchor.is_null() && (action != "move" || !anchor.is_bool() || ids.len() != 1) {
+        fail EditError { message: "Use keep_tip with one callout or step." }
+    }
     let fields = if action == "set" { fields_from(field(request, "mark"), "set")? } else { Map.new<str, std.json.Value>() }
     if fields.contains("id") || fields.contains("kind") { fail EditError { message: "A mark keeps its id and kind." } }
     if fields.contains("path") && !field(request, "mark_ids").is_null() { fail EditError { message: "Use mark_id to change a picture path." } }
@@ -192,6 +196,10 @@ priv fn change_marks(mut doc: EditDocument, action: str, request: str, area: Opt
                 if mark_text(copy, "kind") == "step" { let _ = copy.remove("n") }
                 if !copy.contains("drawing") { copy.insert("drawing", std.json.Value.from_u64(1)) }
                 copies.push(move copy)
+            }
+            "move" if anchor.as_bool() ?? false => {
+                if !m.contains("tip") { fail EditError { message: "Choose a callout or step with a pointer." } }
+                align_shift(mut m, dx.as_f64() ?? 0.0, dy.as_f64() ?? 0.0)
             }
             "move" => shift_mark(mut m, dx.as_f64() ?? 0.0, dy.as_f64() ?? 0.0),
             _ => {}

@@ -532,12 +532,12 @@ static NSArray *DrawingChoices(void) {
   dispatch_once(&once, ^{
     choices = @[
       @[@"select",@"Select",@"select",@"V"], @[@"arrow",@"Arrow",@"arrow",@"A"],
-      @[@"line",@"Line",@"line",@"⇧L"], @[@"box",@"Rectangle",@"rect",@"B"], @[@"oval",@"Ellipse",@"ellipse",@"⇧O"],
-      @[@"pen",@"Pen",@"pen",@"⇧F"], @[@"highlight",@"Highlighter",@"marker",@"M"],
-      @[@"text",@"Text",@"text",@"T"], @[@"callout",@"Callout",@"callout",@"⇧T"], @[@"step",@"Step",@"step",@"⇧S"],
+      @[@"line",@"Line",@"line",@"⇧L"], @[@"box",@"Rectangle",@"rect",@"R"], @[@"oval",@"Ellipse",@"ellipse",@"⇧O"],
+      @[@"pen",@"Pen",@"pen",@"P"], @[@"highlight",@"Highlighter",@"marker",@"M"],
+      @[@"text",@"Text",@"text",@"T"], @[@"callout",@"Callout",@"callout",@"Q"], @[@"step",@"Step",@"step",@"S"],
       @[@"cursor",@"Pointer",@"cursor",@"⇧C"], @[@"emoji",@"Emoji",@"emoji",@"⇧J"],
       @[@"spotlight",@"Spotlight",@"spotlight",@"⇧P"], @[@"magnify",@"Magnify",@"magnify",@"⇧G"],
-      @[@"clone",@"Clone",@"clone",@"⇧D"], @[@"blur",@"Blur",@"blur",@"⇧B"],
+      @[@"clone",@"Clone",@"clone",@"⇧D"], @[@"blur",@"Blur",@"blur",@"B"],
       @[@"pixelate",@"Pixelate",@"pixelate",@"I"], @[@"cover",@"Redact",@"redact",@"X"],
       @[@"erase",@"Erase",@"erase",@"⇧E"], @[@"tools",@"Back",@"chevron.left",@"Esc"]
     ];
@@ -606,11 +606,9 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   NSArray *menu = choice ? @[@"tools",choice[1],choice[2],choice[3]] : @[@"tools",@"Mark up",@"markup",@""];
   NSArray *style = @[@"style",@"Color and weight",@"palette",@","];
   NSArray *tools = @[
-    @[@"select",@"Select",@"select",@"V"], @[@"arrow",@"Arrow",@"arrow",@"A"],
-    @[@"box",@"Rectangle",@"rect",@"R"], @[@"text",@"Text",@"text",@"T"],
-    @[@"step",@"Step",@"step",@"⇧S"], @[@"pen",@"Pen",@"pen",@"⇧F"],
-    @[@"highlight",@"Highlighter",@"marker",@"M"], @[@"pixelate",@"Pixelate",@"pixelate",@"I"],
-    @[@"cover",@"Redact",@"redact",@"X"], menu, style, @[@"undo",@"Undo",@"undo",@"⌘Z"], @[@"redo",@"Redo",@"redo",@"⇧⌘Z"],
+    DrawingChoice(@"select"), DrawingChoice(@"arrow"), DrawingChoice(@"box"), DrawingChoice(@"text"),
+    DrawingChoice(@"step"), DrawingChoice(@"pen"), DrawingChoice(@"highlight"), DrawingChoice(@"pixelate"),
+    DrawingChoice(@"cover"), menu, style, @[@"undo",@"Undo",@"undo",@"⌘Z"], @[@"redo",@"Redo",@"redo",@"⇧⌘Z"],
     @[@"copy",@"Copy",@"copy",@"⌘C"], @[@"save",@"Save",@"save",@"⌘S"],
     @[@"pin",@"Pin",@"pin",@"N"], @[@"share",@"Share",@"share",@"U"],
     @[@"edit",@"Edit",@"edit",@"E"],
@@ -636,7 +634,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
       @[@"remove-area",@"Remove area",@"area-remove",@"-"], @[@"joined",@"Join areas",@"area-join",@"J"],
       @[@"separate",@"Separate captures",@"area-separate",@"K"],
       @[@"crosshair",@"Extend crosshair",@"crosshair",@"C"], @[@"loupe",@"Loupe",@"magnify",@"/"],
-      @[@"geometry",@"Copy coordinates",@"coordinates",@"⇧⌘C"], @[@"fit-content",@"Fit to content",@"fit-content",@"Q"],
+      @[@"geometry",@"Copy coordinates",@"coordinates",@"⇧⌘C"], @[@"fit-content",@"Fit to content",@"fit-content",@"⇧Q"],
       @[@"toolbar",@"Toolbar size",@"toolbar-size",@"`"],
       @[@"aspect",@"Lock aspect ratio",@"aspect",@"⇧A"], @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"unlock",@"]"],
       @[@"save-size",@"Save size",@"size-save",@"G"], @[@"saved",@"Use saved size",@"size-saved",@"Y"],

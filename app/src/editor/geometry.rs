@@ -142,6 +142,7 @@ pub fn shaft(m: &Value, b: Bounds) -> Vec<Point> {
 pub fn handles(m: &Value, b: Bounds) -> Vec<Point> {
     let points = match kind(m) {
         "line" | "arrow" => vec![b.0, b.1, midpoint(m, b)],
+        "step" if anchored(m) => vec![b.1, [n(&m["tip"], "x"), n(&m["tip"], "y")]],
         "step" | "cursor" | "emoji" => vec![b.1],
         "cut" => {
             let [x, y, w, h] = b.rect();
@@ -502,6 +503,10 @@ pub fn strip(columns: bool, a: Point, b: Point) -> Value {
     if columns { json!({"x":start,"w":length}) } else { json!({"y":start,"h":length}) }
 }
 
+pub fn tip_handle(m: &Value, index: usize) -> bool {
+    matches!((kind(m), index), ("callout", 4) | ("step", 1))
+}
+
 pub fn resize(m: &Value, b: Bounds, index: usize, p: Point) -> Value {
     let rotation = Rotation::new(m, b);
     if matches!(kind(m), "line" | "arrow") && index == 2 {
@@ -517,9 +522,11 @@ pub fn resize(m: &Value, b: Bounds, index: usize, p: Point) -> Value {
     }
     let p = rotation.inverse(p);
     let [x, y] = p;
+    if tip_handle(m, index) {
+        return json!({"tip":{"x":x,"y":y}});
+    }
     if index == 4 {
-        let key = if kind(m) == "callout" { "tip" } else { "to" };
-        return json!({key:{"x":x,"y":y}});
+        return json!({"to":{"x":x,"y":y}});
     }
     match kind(m) {
         "line" | "arrow" => return if index == 0 { json!({"x":x,"y":y}) } else { json!({"x2":x,"y2":y}) },
@@ -582,7 +589,11 @@ pub fn preview(m: &Value, patch: Value) -> Value {
     updated
 }
 
-pub fn shift(m: &Value, [dx, dy]: Point) -> Value {
+pub fn anchored(m: &Value) -> bool {
+    matches!(kind(m), "callout" | "step") && m["tip"].is_object() && m["tail"] != false
+}
+
+pub fn shift(m: &Value, [dx, dy]: Point, keep_tip: bool) -> Value {
     let mut updated = m.clone();
     for item in ["x", "x2", "y", "y2"] {
         if m[item].is_number() {
@@ -593,6 +604,12 @@ pub fn shift(m: &Value, [dx, dy]: Point) -> Value {
         if m[item].is_object() {
             updated[item] = json!({"x":n(&m[item],"x")+dx,"y":n(&m[item],"y")+dy});
         }
+    }
+    if keep_tip {
+        let tip = [n(&m["tip"], "x"), n(&m["tip"], "y")];
+        let fixed = Rotation::new(m, bounds(m)).apply(tip);
+        let [x, y] = Rotation::new(&updated, bounds(&updated)).inverse(fixed);
+        updated["tip"] = json!({"x":x,"y":y});
     }
     if m["points"].is_array() {
         updated["points"] = json!(points(m).iter().map(|p| [p[0] + dx, p[1] + dy]).collect::<Vec<_>>());

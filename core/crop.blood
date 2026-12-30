@@ -77,7 +77,7 @@ priv fn mark_body(mark: Map<str, std.json.Value>, labels: std.json.Value) -> Mar
     MarkBox { left: x.center - x.extent, top: y.center - y.extent, right: x.center + x.extent, bottom: y.center + y.extent }
 }
 
-priv fn including_tail(mark: Map<str, std.json.Value>, body: MarkBox) -> MarkBox {
+priv fn mark_tip(mark: Map<str, std.json.Value>) -> Option<MarkPoint> {
     if mark.lookup("tip") is .Some(tip) && (mark.get("tail") ?? .Null).as_bool() != .Some(false) {
         let anchor = mark_box(mark)
         let cx = (anchor.left + anchor.right) / 2.0
@@ -86,9 +86,13 @@ priv fn including_tail(mark: Map<str, std.json.Value>, body: MarkBox) -> MarkBox
         let dx = (tip.get("x") ?? .Null).as_f64() ?? cx
         let dy = (tip.get("y") ?? .Null).as_f64() ?? cy
         let p = MarkPoint { x: cx + a.cos() * (dx - cx) - a.sin() * (dy - cy), y: cy + a.sin() * (dx - cx) + a.cos() * (dy - cy) }
-        return placement_union(body, segment_box(p, p))
+        return .Some(p)
     }
-    body
+    .None
+}
+
+priv fn including_tail(mark: Map<str, std.json.Value>, body: MarkBox) -> MarkBox {
+    if mark_tip(mark) is .Some(p) { placement_union(body, segment_box(p, p)) } else { body }
 }
 
 priv fn fit_position(frame: MarkBox, body: MarkBox, outlines: Vec<CropOutline>, corners: Vec<MarkPoint>) -> Option<MarkPoint> {
@@ -128,8 +132,28 @@ priv fn fit_position(frame: MarkBox, body: MarkBox, outlines: Vec<CropOutline>, 
     best
 }
 
+priv fn place_beside_tip(position: MarkPoint, body: MarkBox, frame: MarkBox, target: MarkBox, outlines: Vec<CropOutline>, corners: Vec<MarkPoint>) -> MarkPoint {
+    let placed = MarkBox { left: position.x, top: position.y, right: position.x + body.right - body.left, bottom: position.y + body.bottom - body.top }
+    if !intersects(placed, target) { return position }
+    let best = position
+    let cost: f64 = -1.0
+    for side in 0..4 {
+        let room = frame
+        match side {
+            0 => room.bottom = std.num.min(room.bottom, target.top),
+            1 => room.top = std.num.max(room.top, target.bottom),
+            2 => room.right = std.num.min(room.right, target.left),
+            _ => room.left = std.num.max(room.left, target.right),
+        }
+        let .Some(p) = fit_position(room, body, outlines, corners) else { continue }
+        let score = (p.x - body.left) * (p.x - body.left) + (p.y - body.top) * (p.y - body.top)
+        if cost < 0.0 || score < cost { best = p; cost = score }
+    }
+    best
+}
+
 @derive(Copy)
-pub struct MarkFit { index: u64, moving: bool = false }
+pub struct MarkFit { index: u64, moving: bool = false, aimed: bool = false }
 
 pub fn fit_target(doc: EditDocument, request: str, action: str) -> Option<MarkFit> fails { EditError } {
     if !flag(request, "fit") { return .None }
@@ -150,7 +174,8 @@ pub fn fit_target(doc: EditDocument, request: str, action: str) -> Option<MarkFi
         fail EditError { message: "Use fit with text, a callout, an emoji or a step." }
     }
     if doc.marks[index].contains("on") { fail EditError { message: "Use fit with coordinates. Word placement chooses its own position." } }
-    .Some(MarkFit { index, moving: action == "move" })
+    let aimed = action != "move" && doc.marks[index].contains("tip")
+    .Some(MarkFit { index, moving: action == "move" && !flag(request, "keep_tip"), aimed })
 }
 
 priv fn apply_fit(mut mark: Map<str, std.json.Value>, position: MarkPoint, box: MarkBox, moving: bool) {
@@ -174,7 +199,12 @@ pub fn fit_mark(mut doc: EditDocument, fit: MarkFit, w: u64, h: u64, sizes: str,
     let pad = if kind == "step" { std.num.max(2.0, (number(mark, "size") * 0.023).ceil() + 1.0) } else { 1.0 }
     let padded = margin(body, pad)
     if fit_position(frame, padded, outlines, corners) is .Some(position) {
-        apply_fit(mut doc.marks[index], position, padded, fit.moving)
+        let next = position
+        if fit.aimed && mark_tip(mark) is .Some(p) {
+            let gap = std.num.max(6.0, (number(mark, "size") * (if kind == "step" { 0.4 } else { 0.7 })).ceil())
+            next = place_beside_tip(position, padded, frame, margin(segment_box(p, p), gap), outlines, corners)
+        }
+        apply_fit(mut doc.marks[index], next, padded, fit.moving)
         return false
     }
     if label && wrap && !fit.moving && number(mark, "rotate") == 0.0 {

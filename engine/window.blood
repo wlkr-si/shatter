@@ -39,6 +39,19 @@ priv struct Comparison {
 }
 
 @derive(std.Json)
+priv struct JoinState {
+    mode: str
+    ids: Vec<str>
+    ready: bool
+    undo: bool
+    redo: bool
+    frame: u64 = 0
+    delay_ms: u64 = 0
+    playing: bool = false
+    @std.Json(omit_empty: true) problem: str = ""
+}
+
+@derive(std.Json)
 priv struct Window {
     open: bool
     page: str = ""
@@ -54,6 +67,7 @@ priv struct Window {
     @std.Json(omit_empty: true) alert_id: str = ""
     @std.Json(omit_empty: true) image: Option<EditorImage> = .None
     @std.Json(omit_empty: true) comparison: Option<Comparison> = .None
+    @std.Json(omit_empty: true) join: Option<JoinState> = .None
     changed: bool = false
 }
 
@@ -240,7 +254,7 @@ priv fn Screen.outline(s: Screen) -> str {
     if s.image is .Some(image) { out.push("image ${image.pixels[0]}x${image.pixels[1]} at ${std.json.encode(image.rect)}\n") }
     let named: str = ""
     for p in s.parts {
-        if p.path == "window" || p.key.starts_with("window-failure-") || (p.name.is_empty() && p.words.is_empty()) { continue }
+        if p.path == "window" || p.key == "join-state" || p.key.starts_with("window-failure-") || (p.name.is_empty() && p.words.is_empty()) { continue }
         if !named.is_empty() && p.path.starts_with(named) { continue }
         out.push("${p.line()}\n")
         named = if p.can && !p.name.is_empty() { "${p.path}/" } else { "" }
@@ -729,7 +743,11 @@ priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowErro
     let offscreen = s.parts.any({ p => p.key == "window-offscreen" })
     let id = s.editor_id()
     let comparison = s.comparison()
-    Window { open: true, id, comparison, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id, image: s.image }
+    let join: Option<JoinState> = .None
+    for p in s.parts {
+        if p.key == "join-state" { join = (try std.json.decode<JoinState>(p.name)).ok(); break }
+    }
+    Window { open: true, id, comparison, join, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id, image: s.image }
 }
 
 priv fn page_named(page: str) -> str fails { WindowError } {

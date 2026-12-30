@@ -43,7 +43,7 @@ struct Item {
     modified: Option<(u64, i64, i64)>,
     directory: Option<u64>,
     edited: bool,
-    from_editor: bool,
+    outside_query: bool,
     animated: OnceCell<bool>,
     day: String,
     time: String,
@@ -115,7 +115,7 @@ impl Item {
         };
         let modified = preview_stamp(&path);
         let animated = OnceCell::new();
-        Some(Item { id, meta, edited, from_editor: false, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
+        Some(Item { id, meta, edited, outside_query: false, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
     }
     fn animated(&self) -> bool {
         !self.edited && self.meta["kind"] != "video" && *self.animated.get_or_init(|| moving(Path::new(field(&self.meta, "original"))))
@@ -400,7 +400,18 @@ impl Library {
             self.details = false;
         }
         self.restore_editor = true;
-        self.returning = if self.query.text.is_empty() && self.filters.iter().all(String::is_empty) { String::new() } else { id };
+        self.keep_visible();
+    }
+
+    fn keep_visible(&mut self) {
+        self.completing = false;
+        self.submit_query = None;
+        self.returning.clear();
+        if (!self.query.text.is_empty() || self.filters.iter().any(|f| !f.is_empty()))
+            && let Some(item) = &self.selected
+        {
+            self.returning = field(item, "id").to_owned();
+        }
     }
 
     pub(super) fn take_editor_scroll(&mut self) -> bool {
@@ -449,8 +460,15 @@ impl Library {
         self.visible.clear();
         for (i, item) in self.items.iter_mut().enumerate() {
             let matches = self.filters.iter().enumerate().all(|(i, f)| f.is_empty() || item.values(i).contains(&f.as_str()));
-            if item.from_editor || !matches && item.id() == self.returning {
-                item.day = if item.edited { "Just edited" } else { "From editor" }.into();
+            if item.outside_query || !matches && item.id() == self.returning {
+                item.day = if item.edited {
+                    "Just edited"
+                } else if item.meta["source"] == "join" {
+                    "Just joined"
+                } else {
+                    "From editor"
+                }
+                .into();
                 self.visible.insert(0, i);
             } else if matches {
                 self.visible.push(i);
@@ -988,7 +1006,7 @@ impl Window {
                             && let Ok(meta) = ask(json!({"ask":"history.show","id":returning}))
                             && let Some(mut item) = Item::load(&root, meta)
                         {
-                            item.from_editor = true;
+                            item.outside_query = true;
                             entries.push(item);
                         }
                         return Ok(entries);

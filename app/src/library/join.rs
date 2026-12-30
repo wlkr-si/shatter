@@ -7,6 +7,11 @@ struct Plan {
     delay_ms: u64,
 }
 
+struct Order {
+    pictures: Vec<Picture>,
+    frame: usize,
+}
+
 struct Gap {
     at: usize,
     choices: Vec<Picture>,
@@ -47,6 +52,8 @@ impl Gap {
 
 pub(super) struct Join {
     plan: Plan,
+    undo: Vec<Order>,
+    redo: Vec<Order>,
     gap: Option<Gap>,
     active: Option<Arc<Plan>>,
     pending: Option<Arc<line::Pending>>,
@@ -59,6 +66,34 @@ pub(super) struct Join {
 }
 
 impl Join {
+    fn remember(&mut self) {
+        if self.undo.len() == 64 {
+            self.undo.remove(0);
+        }
+        self.undo.push(Order { pictures: self.plan.pictures.clone(), frame: self.frame });
+        self.redo.clear();
+        self.next_frame = None;
+    }
+
+    fn state(&self) -> String {
+        let mut value = json!({
+            "mode": self.plan.mode,
+            "ids": self.plan.pictures.iter().map(|p| &p.id).collect::<Vec<_>>(),
+            "ready": !self.applying && matches!(self.preview, Some(Ok(_))),
+            "undo": !self.undo.is_empty(),
+            "redo": !self.redo.is_empty(),
+        });
+        if self.plan.mode == "gif" {
+            value["frame"] = json!(self.frame + 1);
+            value["delay_ms"] = json!(self.plan.delay_ms);
+            value["playing"] = json!(self.next_frame.is_some());
+        }
+        if let Some(Err(why)) = &self.preview {
+            value["problem"] = json!(why);
+        }
+        value.to_string()
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.images.borrow().iter().all(|image| image.is_ready() || image.error().is_some())
     }
@@ -103,6 +138,8 @@ pub(super) fn open(s: &mut Window, tx: &mut Tx) {
     let Some(pictures) = l.picked_pictures() else { return s.fail(SELECTION_CHANGED.into()) };
     l.join = Some(Join {
         plan: Plan { pictures, mode: "vertical", delay_ms: 800 },
+        undo: Vec::new(),
+        redo: Vec::new(),
         gap: None,
         active: None,
         pending: None,
@@ -167,7 +204,9 @@ fn request(s: &mut Window, dry: bool) {
                     j.next_frame = None;
                     j.gap = gap;
                     j.preview = Some(Err(why));
-                    s.failed_at("join-error");
+                    if !dry {
+                        s.failed_at("join-error");
+                    }
                     find_match(s);
                 }
                 Ok(reply) if dry => {
@@ -189,7 +228,7 @@ fn request(s: &mut Window, dry: bool) {
                     l.select_in_order(vec![l.anchor.clone()]);
                     l.selected = Some(reply);
                     l.details = false;
-                    l.reveal_import();
+                    l.keep_visible();
                     s.search();
                 }
             }
@@ -277,10 +316,27 @@ pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
         cancel(s, tx);
         return true;
     }
-    if !s.library.join.as_ref().is_some_and(|j| j.timing().is_some()) || event.mods.cmd || event.mods.alt || event.mods.ctrl || tx.text_focused() {
+    if event.mods.alt || event.mods.ctrl || tx.text_focused() {
         return false;
     }
+    if event.key == Key::Command('z') {
+        if !tx.key_repeat() {
+            restore_order(s, tx, event.mods.shift);
+        }
+        return true;
+    }
+    if event.mods.cmd {
+        return false;
+    }
+    let Some(j) = s.library.join.as_ref().filter(|j| j.timing().is_some()) else { return false };
     match &event.key {
+        Key::Backspace | Key::Delete => {
+            if !tx.key_repeat() && j.plan.pictures.len() > 2 {
+                let id = j.plan.pictures[j.frame].id.clone();
+                remove(s, tx, &id);
+            }
+            return true;
+        }
         Key::Left | Key::Right => step(s, tx, event.key == Key::Right),
         Key::Text(t) if t == " " => {
             if !tx.key_repeat() {
@@ -294,9 +350,31 @@ pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn preview_key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
-    matches!(&event.key, Key::Text(t) if t == " ")
-        && tx.focused().is_some_and(|id| matches!(id, "join-gif" | "join-play") || id.starts_with("join-delay-") || id.starts_with("join-frame-"))
-        && key(s, event, tx)
+    if !matches!(&event.key, Key::Text(t) if t == " ") || event.mods.cmd || event.mods.alt || event.mods.ctrl {
+        return false;
+    }
+    if !s.library.join.as_ref().is_some_and(|j| j.plan.mode == "gif") || tx.text_focused() {
+        return false;
+    }
+    if tx.focused().is_some_and(|id| matches!(id, "join-apply" | "join-cancel")) {
+        return false;
+    }
+    key(s, event, tx);
+    true
+}
+
+fn restore_order(s: &mut Window, tx: &mut Tx, redo: bool) {
+    let Some(j) = s.library.join.as_mut().filter(|j| !j.applying) else { return };
+    let (from, to) = if redo { (&mut j.redo, &mut j.undo) } else { (&mut j.undo, &mut j.redo) };
+    let Some(mut old) = from.pop() else { return };
+    std::mem::swap(&mut j.plan.pictures, &mut old.pictures);
+    std::mem::swap(&mut j.frame, &mut old.frame);
+    to.push(old);
+    j.next_frame = None;
+    let id = &j.plan.pictures[j.frame].id;
+    tx.scroll_into_view(format!("join-rows/{id}"));
+    tx.focus_when_shown(if j.plan.mode == "gif" { format!("join-frame-{id}") } else { format!("join-{}", j.plan.mode) }, tx.by_keys());
+    request(s, true);
 }
 
 fn reorder(s: &mut Window, tx: &mut Tx, id: &str, up: bool) {
@@ -307,10 +385,10 @@ fn reorder(s: &mut Window, tx: &mut Tx, id: &str, up: bool) {
     if from == to {
         return;
     }
-    pictures.swap(from, to);
-    j.next_frame = None;
+    j.remember();
+    j.plan.pictures.swap(from, to);
     j.frame = to;
-    let direction = if to > 0 && (up || to + 1 == pictures.len()) { "up" } else { "down" };
+    let direction = if to > 0 && (up || to + 1 == j.plan.pictures.len()) { "up" } else { "down" };
     tx.focus_when_shown(format!("join-{direction}-{id}"), tx.by_keys());
     tx.scroll_into_view(format!("join-rows/{id}"));
     request(s, true);
@@ -322,20 +400,52 @@ fn insert(s: &mut Window, tx: &mut Tx, choice: &Picture) {
     }
     let Some(j) = s.library.join.as_mut().filter(|j| !j.applying && j.active.is_none()) else { return };
     let Some(gap) = j.gap.as_ref().filter(|gap| gap.choices.contains(choice)) else { return };
-    j.plan.pictures.insert(gap.at, choice.clone());
+    let at = gap.at;
+    j.remember();
+    j.plan.pictures.insert(at, choice.clone());
+    j.frame = at;
     tx.focus_when_shown(format!("join-remove-{}", choice.id), tx.by_keys());
     tx.scroll_into_view(format!("join-rows/{}", choice.id));
     request(s, true);
 }
 
 fn remove(s: &mut Window, tx: &mut Tx, id: &str) {
-    let Some(j) = s.library.join.as_mut().filter(|j| !j.applying && j.plan.mode == "stitch" && j.plan.pictures.len() > 2) else { return };
+    let Some(j) = s.library.join.as_mut().filter(|j| !j.applying && j.plan.pictures.len() > 2) else { return };
     let Some(at) = j.plan.pictures.iter().position(|p| p.id == id) else { return };
+    j.remember();
     j.plan.pictures.remove(at);
+    j.frame = (j.frame - usize::from(at < j.frame)).min(j.plan.pictures.len() - 1);
     let next = &j.plan.pictures[at.min(j.plan.pictures.len() - 1)].id;
-    tx.focus_when_shown(if j.plan.pictures.len() > 2 { format!("join-remove-{next}") } else { "join-stitch".into() }, tx.by_keys());
+    tx.focus_when_shown(if j.plan.pictures.len() > 2 { format!("join-remove-{next}") } else { format!("join-{}", j.plan.mode) }, tx.by_keys());
     tx.scroll_into_view(format!("join-rows/{next}"));
     request(s, true);
+}
+
+fn caption(k: Look, l: &Library, j: &Join, item: Option<&Item>, title: &str) -> El {
+    let line = |text: &str| k.label(text, k.ink, 13., 500.).min_w(0.).truncate_middle();
+    let stamp = || {
+        let item = item?;
+        let repeated =
+            j.plan.pictures.iter().any(|p| p.id != item.id() && l.index(&p.id).is_some_and(|i| name(&l.items[i].meta) == name(&item.meta)));
+        if repeated {
+            let at = DateTime::parse_from_rfc3339(field(&item.meta, "at")).ok()?.with_timezone(&Local);
+            return Some((title, at.format("%H:%M:%S%.3f").to_string()));
+        }
+        let (base, time) = title.rsplit_once(" at ")?;
+        let clock = time.rsplit_once('.').map_or(time, |(value, ext)| if ext.chars().all(char::is_alphabetic) { value } else { time });
+        (clock.starts_with(|c: char| c.is_ascii_digit()) && clock.contains(['.', ':'])).then(|| (base, clock.to_owned()))
+    };
+    if let Some((base, clock)) = stamp() {
+        col()
+            .min_w(0.)
+            .grow(1.)
+            .gap(2.)
+            .help(title.to_owned())
+            .child(line(base).w_full())
+            .child(k.label(&clock, k.soft, 12., 400.).w_full().truncate_middle())
+    } else {
+        line(title).grow(1.).help_when_truncated(title.to_owned())
+    }
 }
 
 fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
@@ -391,10 +501,7 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
         .font(k.text(13., 500.).mono())
         .w(if j.plan.pictures.len() > 99 { 26. } else { 18. } * k.scale)
         .shrink_by(0.);
-    source = source
-        .child(number)
-        .child(thumb)
-        .child(k.label(&title, k.ink, 13., 500.).min_w(0.).grow(1.).truncate_middle().help_when_truncated(title.clone()));
+    source = source.child(number).child(thumb).child(caption(k, l, j, item, &title));
     let mut line = row()
         .key(format!("join-row-{id}"))
         .animate_layout()
@@ -414,19 +521,23 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
         let action = glyph(k, &format!("join-{direction}-{id}"), label, art, move |s, tx| reorder(s, tx, &target, up))
             .label(format!("{label} · {} · {title}", i + 1))
             .tab_always(true)
+            .press_on_return()
             .shrink_by(0.)
             .opacity(if disabled { 0.32 } else { 1. })
             .disabled(disabled);
         line = line.child(action);
     }
-    if j.plan.mode == "stitch" && j.plan.pictures.len() > 2 {
+    if j.plan.pictures.len() > 2 || j.undo.iter().chain(&j.redo).any(|order| order.pictures.len() > 2) {
         let target = id.to_owned();
+        let disabled = j.applying || j.plan.pictures.len() <= 2;
         line = line.child(
             glyph(k, &format!("join-remove-{id}"), "Remove from join", &icons::X, move |s, tx| remove(s, tx, &target))
                 .label(format!("Remove from join · {} · {title}", i + 1))
                 .tab_always(true)
+                .press_on_return()
                 .shrink_by(0.)
-                .disabled(j.applying),
+                .opacity(if disabled { 0.32 } else { 1. })
+                .disabled(disabled),
         );
     }
     line
@@ -672,7 +783,7 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
     let gif = j.plan.mode == "gif";
     let compact = width < 880.;
     let height = if compact { 56. } else { 62. } + k.space();
-    let list_width = ((width - 48.) / 3.).clamp(if j.plan.mode == "stitch" { 280. } else { 248. }, 340.);
+    let list_width = ((width - 48.) / 3.).clamp(280., 340.);
     let controls = picture_choices(
         k,
         "join",
@@ -683,7 +794,6 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
         |s, mode| {
             let Some(j) = s.library.join.as_mut().filter(|j| !j.applying && j.plan.mode != mode) else { return };
             j.plan.mode = mode;
-            j.frame = 0;
             j.next_frame = None;
             request(s, true)
         },
@@ -718,6 +828,18 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
             ))
             .virtual_overscan(0.25, 0.10)
     };
+    let mut title = row().w_full().center_y().gap(4.).child(k.label(&format!("Join {n} pictures"), k.ink, 18., 600.).role("heading").grow(1.));
+    for (redo, key, name, icon, shortcut) in [(false, "join-undo", "Undo", &icons::UNDO2, "⌘Z"), (true, "join-redo", "Redo", &icons::REDO2, "⇧⌘Z")]
+    {
+        let enabled = !j.applying && !(if redo { &j.redo } else { &j.undo }).is_empty();
+        title = title.child(
+            glyph(k, key, name, icon, move |s, tx| restore_order(s, tx, redo))
+                .help_keys([shortcut])
+                .press_on_return()
+                .opacity(if enabled { 1. } else { 0.3 })
+                .disabled(!enabled),
+        );
+    }
     let mut body = col()
         .key("join-view")
         .on_key_preview(preview_key)
@@ -727,7 +849,8 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
         .px(24.)
         .pb(18.)
         .gap(12.)
-        .child(k.label(&format!("Join {n} pictures"), k.ink, 18., 600.).role("heading"))
+        .child(el().key("join-state").label(j.state()).absolute(0., 0.).size(0., 0.).a11y_hidden())
+        .child(title)
         .child(controls);
     if gif {
         body = body.child(frame_time(k, j));

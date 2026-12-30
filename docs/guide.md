@@ -84,15 +84,19 @@ With one picture selected, open **Compare cutout** and choose **Keep cutout** to
 
 ### Join or resize pictures
 
-Select pictures in the order you want. Choose **Join**, then **Top to bottom**, **Side by side** or **Stitch overlaps**. Use the last option for overlapping views of a scrolling page. Move a picture up or down to change its position. Check the assembled page and its dimensions, then choose **Join** to keep it.
+Select pictures in the order you want. Choose **Join**, then **Top to bottom**, **Side by side** or **Stitch overlaps**. Use the last option for overlapping views of a scrolling page.
+
+Move pictures with the up and down arrows. Click **×** to leave one out of the result. Keep at least two pictures. Use **⌘Z** to undo a move, removal or insertion and **⇧⌘Z** to redo it. **Cancel** brings back your original selection.
+
+Check the assembled page and its dimensions, then choose **Join**. Shatter selects the result so you can press **⌘C** straight away. Your originals, search and filters stay in place. If the result falls outside your search, it appears under **Just joined** until you change the search or filters.
 
 ![Five overlapping captures assembled into one tall page](pictures/stitch.webp)
 
-If two pictures don’t line up, Shatter shows them side by side. A suggestion marked **Fits both pictures** overlaps both in order. Choose **Insert** to preview it between them. Use **×** to remove a picture from the join. **Cancel** brings back your original selection.
+If two pictures don’t line up, Shatter shows them side by side. A suggestion marked **Fits both pictures** overlaps both in order. Choose **Insert** to preview it between them.
 
 ![Shatter finds the missing third page between two views of a scrolling page](pictures/repair.webp)
 
-To show a change, select the earlier picture first. Choose **Join → Animated GIF**. Each picture contributes one frame, including its edits. The first sets the canvas size. Choose a frame time, press **Play** and step through the loop with the arrows. Click **Create GIF** when the order and pace feel right.
+To show a change, select the earlier picture first. Choose **Join → Animated GIF**. Each picture contributes one frame, including its edits. The first sets the canvas size. Choose a frame time and press **Space** to play or pause. Step with **←** and **→**. Press **Delete** to leave out the frame on display. The other frames keep their order and timing. Click **Create GIF** when the loop looks right.
 
 ![Two versions of a dashboard set to alternate every 1.2 seconds](pictures/loop.webp)
 

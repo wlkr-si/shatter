@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.19
+
+Use eight pictures of the settings example with different switches on. Search for their shared name. Pick versions 0, 6, 5, 4 and 7. Choose Animated GIF and 0.4 seconds. Move 4 up twice, inspect 5 and press Delete. Undo brought back the exact frame at its former position. Redo kept 0, 4, 6 and 7. The copied GIF matched the export and played those four states at 400 ms each. Space after a move played the loop without repeating the move.
+
+In List, filter by a tag, join three pictures side by side and copy. Four matching originals stayed visible alongside the new 3,600 × 800 picture. Clearing the filter showed all ten items. In a 720 × 500 window, pictures with long timestamped names still showed their seconds.
+
+Leave the middle picture out of a five-part scroll. The removal succeeded and `window status` reported the gap in `join.problem`. Applying was refused until repair. Insert the suggested picture, undo, redo and save. The result matched all 2,880,000 pixels of the original page.
+
 ## What ran in 0.0.18
 
 Select (345, 296) to (1155, 696) on the settings example. Add an arrow and a label, press V and select the label. Pull the lower right corner to (1125, 675). The old selector replaced the shot with a blank 30 × 21 crop. The new 780 × 379 picture kept both marks. Repeat one point inside and outside, try the four sides, drag an arrow tip onto a handle and then resize from a different spot on the same edge.

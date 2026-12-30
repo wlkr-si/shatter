@@ -298,6 +298,8 @@ impl Window {
         {
             self.notice.clear();
         }
+        self.library.completing = false;
+        self.library.active_suggestion = None;
         self.library.large = true;
         self.load_playback();
     }
@@ -967,53 +969,9 @@ impl Window {
                 },
             );
         }
-        let mut request = json!({"ask":if listing {"history.list"} else {"history.search"},"query":query.trim(),"limit":1000});
+        let search = query.clone();
         self.dispatch(
-            move || {
-                if generation != current.load(Ordering::Relaxed) {
-                    return Ok(Vec::new());
-                }
-                let root = line::home().join("captures");
-                let mut entries = Vec::new();
-                let mut cursors = BTreeSet::new();
-                let mut answer = ask(request.clone())?;
-                std::thread::scope(|scope| loop {
-                    if generation != current.load(Ordering::Relaxed) {
-                        return Ok(Vec::new());
-                    }
-                    let Value::Array(batch) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
-                    let before = field(&answer, "next_before");
-                    let next = if !before.is_empty() {
-                        if batch.last().is_none_or(|item| field(item, "id") != before)
-                            || !cursors.insert(before.to_owned())
-                            || listing && request["before"].as_str().is_some_and(|last| last <= before)
-                        {
-                            return Err("Cannot continue the capture list.".into());
-                        }
-                        request["before"] = json!(before);
-                        let more = request.clone();
-                        let deadline = line::deadline();
-                        Some(scope.spawn(move || line::with_deadline(deadline, || ask(more))))
-                    } else {
-                        None
-                    };
-                    drop(answer);
-                    entries.extend(batch.into_iter().take_while(|_| generation == current.load(Ordering::Relaxed)).filter_map(|meta| Item::load(&root, meta)));
-                    let Some(next) = next else {
-                        if !listing
-                            && !returning.is_empty()
-                            && !entries.iter().any(|item| item.id() == returning)
-                            && let Ok(meta) = ask(json!({"ask":"history.show","id":returning}))
-                            && let Some(mut item) = Item::load(&root, meta)
-                        {
-                            item.outside_query = true;
-                            entries.push(item);
-                        }
-                        return Ok(entries);
-                    };
-                    answer = next.join().map_err(|_| "Cannot continue the capture list.")??;
-                })
-            },
+            move || load_items(&search, &returning, false, || generation == current.load(Ordering::Relaxed)),
             move |s, result| {
                 if generation == s.library.generation.load(Ordering::Relaxed) && s.page == "Library" {
                     let items = match result {
@@ -1074,6 +1032,56 @@ pub(crate) fn display_text(value: &str) -> String {
 
 pub(super) fn library_text(value: &str) -> String {
     safe_text(value, 8192)
+}
+
+fn load_items(query: &str, returning: &str, pictures_only: bool, active: impl Fn() -> bool) -> Reply<Vec<Item>> {
+    let listing = query.trim().is_empty();
+    let mut request = json!({"ask":if listing {"history.list"} else {"history.search"},"query":query.trim(),"limit":1000});
+    if !active() {
+        return Ok(Vec::new());
+    }
+    let root = line::home().join("captures");
+    let mut entries = Vec::new();
+    let mut cursors = BTreeSet::new();
+    let mut answer = ask(request.clone())?;
+    std::thread::scope(|scope| loop {
+        if !active() {
+            return Ok(Vec::new());
+        }
+        let Value::Array(batch) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
+        let before = field(&answer, "next_before");
+        let next = if !before.is_empty() {
+            if batch.last().is_none_or(|item| field(item, "id") != before)
+                || !cursors.insert(before.to_owned())
+                || listing && request["before"].as_str().is_some_and(|last| last <= before)
+            {
+                return Err("Cannot continue the capture list.".into());
+            }
+            request["before"] = json!(before);
+            let more = request.clone();
+            let deadline = line::deadline();
+            Some(scope.spawn(move || line::with_deadline(deadline, || ask(more))))
+        } else {
+            None
+        };
+        drop(answer);
+        entries.extend(
+            batch.into_iter().take_while(|_| active()).filter(|meta| !pictures_only || meta["kind"] != "video").filter_map(|meta| Item::load(&root, meta)),
+        );
+        let Some(next) = next else {
+            if !listing
+                && !returning.is_empty()
+                && !entries.iter().any(|item| item.id() == returning)
+                && let Ok(meta) = ask(json!({"ask":"history.show","id":returning}))
+                && let Some(mut item) = Item::load(&root, meta)
+            {
+                item.outside_query = true;
+                entries.push(item);
+            }
+            return Ok(entries);
+        };
+        answer = next.join().map_err(|_| "Cannot continue the capture list.")??;
+    })
 }
 
 fn safe_text(value: &str, limit: usize) -> String {

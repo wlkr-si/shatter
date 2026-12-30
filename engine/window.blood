@@ -39,6 +39,16 @@ priv struct Comparison {
 }
 
 @derive(std.Json)
+priv struct JoinPicker {
+    action: str
+    scope: str
+    loading: bool
+    id: str
+    index: u64
+    count: u64
+}
+
+@derive(std.Json)
 priv struct JoinState {
     mode: str
     ids: Vec<str>
@@ -48,6 +58,7 @@ priv struct JoinState {
     frame: u64 = 0
     delay_ms: u64 = 0
     playing: bool = false
+    @std.Json(omit_empty: true) picker: Option<JoinPicker> = .None
     @std.Json(omit_empty: true) problem: str = ""
 }
 

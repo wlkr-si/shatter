@@ -1,3 +1,4 @@
+mod choose;
 use super::*;
 
 #[derive(Clone, PartialEq)]
@@ -26,23 +27,17 @@ impl Gap {
         if at == 0 || at >= plan.pictures.len() || pair[1].as_u64()? != (at + 1) as u64 {
             return None;
         }
-        let before = l.index(&plan.pictures[at - 1].id)?;
-        let after = l.index(&plan.pictures[at].id)?;
-        let frame = &l.items[before];
+        let everywhere = l.index(&plan.pictures[at - 1].id).is_none() || l.index(&plan.pictures[at].id).is_none();
+        let before = choose::position(l, &plan.pictures[at - 1].id, everywhere)?;
+        let after = choose::position(l, &plan.pictures[at].id, everywhere)?;
+        let frame = choose::item(l, &plan.pictures[at - 1].id)?;
         let mut choices = Vec::new();
         if plan.pictures.len() < 128 {
-            let present: BTreeSet<_> = plan.pictures.iter().map(|p| p.id.as_str()).collect();
-            for &i in &l.visible {
-                let item = &l.items[i];
-                let version = field(&item.meta, "image_version");
-                if version.is_empty() || item.modified.is_none() || present.contains(item.id()) || item.meta["kind"] == "video" {
-                    continue;
-                }
+            for (i, item) in choose::options(l, plan, everywhere) {
                 if !item.edited && !frame.edited && (item.meta["w"] != frame.meta["w"] || item.meta["h"] != frame.meta["h"]) {
                     continue;
                 }
-                let distance = i.abs_diff(before) + i.abs_diff(after);
-                choices.push((distance, Picture { id: item.id().to_owned(), version: version.to_owned() }));
+                choices.push((i.abs_diff(before) + i.abs_diff(after), choose::source(item)));
             }
             choices.sort_by_key(|(distance, _)| *distance);
         }
@@ -55,6 +50,8 @@ pub(super) struct Join {
     undo: Vec<Order>,
     redo: Vec<Order>,
     gap: Option<Gap>,
+    choosing: Option<choose::Picker>,
+    catalogue: Option<choose::Catalogue>,
     active: Option<Arc<Plan>>,
     pending: Option<Arc<line::Pending>>,
     preview: Option<Reply<Value>>,
@@ -83,8 +80,12 @@ impl Join {
             "undo": !self.undo.is_empty(),
             "redo": !self.redo.is_empty(),
         });
+        value["frame"] = json!(self.frame + 1);
+        if let Some(picker) = &self.choosing {
+            value["ready"] = json!(false);
+            value["picker"] = picker.state();
+        }
         if self.plan.mode == "gif" {
-            value["frame"] = json!(self.frame + 1);
             value["delay_ms"] = json!(self.plan.delay_ms);
             value["playing"] = json!(self.next_frame.is_some());
         }
@@ -99,7 +100,7 @@ impl Join {
     }
 
     fn timing(&self) -> Option<Duration> {
-        if self.plan.mode != "gif" || self.applying {
+        if self.plan.mode != "gif" || self.applying || self.choosing.is_some() {
             return None;
         }
         let delay = self.preview.as_ref()?.as_ref().ok()?["delay_ms"].as_u64()?;
@@ -141,6 +142,8 @@ pub(super) fn open(s: &mut Window, tx: &mut Tx) {
         undo: Vec::new(),
         redo: Vec::new(),
         gap: None,
+        choosing: None,
+        catalogue: None,
         active: None,
         pending: None,
         preview: None,
@@ -156,7 +159,7 @@ pub(super) fn open(s: &mut Window, tx: &mut Tx) {
 
 fn request(s: &mut Window, dry: bool) {
     let Some(j) = &mut s.library.join else { return };
-    if j.applying || !dry && !matches!(j.preview, Some(Ok(_))) {
+    if j.applying || !dry && (j.choosing.is_some() || !matches!(j.preview, Some(Ok(_)))) {
         return;
     }
     if dry {
@@ -312,6 +315,9 @@ fn step(s: &mut Window, tx: &mut Tx, next: bool) {
 }
 
 pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.library.join.as_ref().is_some_and(|j| j.choosing.is_some()) {
+        return choose::key(s, event, tx);
+    }
     if event.key == Key::Escape {
         cancel(s, tx);
         return true;
@@ -327,6 +333,26 @@ pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.mods.cmd {
         return false;
+    }
+    if matches!(&event.key, Key::Text(t) if t == "r") {
+        if !tx.key_repeat() {
+            choose::open(s, tx, false);
+        }
+        return true;
+    }
+    if matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End) {
+        let Some(j) = s.library.join.as_mut().filter(|j| !j.applying) else { return false };
+        let last = j.plan.pictures.len() - 1;
+        let at = match event.key {
+            Key::Up => j.frame.saturating_sub(1),
+            Key::Down => (j.frame + 1).min(last),
+            Key::Home => 0,
+            _ => last,
+        };
+        j.next_frame = None;
+        j.show_frame(at, tx);
+        tx.focus_when_shown(format!("join-frame-{}", j.plan.pictures[at].id), true);
+        return true;
     }
     let Some(j) = s.library.join.as_ref().filter(|j| j.timing().is_some()) else { return false };
     match &event.key {
@@ -373,7 +399,7 @@ fn restore_order(s: &mut Window, tx: &mut Tx, redo: bool) {
     j.next_frame = None;
     let id = &j.plan.pictures[j.frame].id;
     tx.scroll_into_view(format!("join-rows/{id}"));
-    tx.focus_when_shown(if j.plan.mode == "gif" { format!("join-frame-{id}") } else { format!("join-{}", j.plan.mode) }, tx.by_keys());
+    tx.focus_when_shown(format!("join-frame-{id}"), tx.by_keys());
     request(s, true);
 }
 
@@ -395,7 +421,7 @@ fn reorder(s: &mut Window, tx: &mut Tx, id: &str, up: bool) {
 }
 
 fn insert(s: &mut Window, tx: &mut Tx, choice: &Picture) {
-    if s.library.unchanged_picture(choice).is_none() {
+    if choose::unchanged(&s.library, choice).is_none() {
         return s.fail(SELECTION_CHANGED.into());
     }
     let Some(j) = s.library.join.as_mut().filter(|j| !j.applying && j.active.is_none()) else { return };
@@ -426,10 +452,11 @@ fn caption(k: Look, l: &Library, j: &Join, item: Option<&Item>, title: &str) -> 
     let stamp = || {
         let item = item?;
         let repeated =
-            j.plan.pictures.iter().any(|p| p.id != item.id() && l.index(&p.id).is_some_and(|i| name(&l.items[i].meta) == name(&item.meta)));
-        if repeated {
+            j.plan.pictures.iter().any(|p| p.id != item.id() && choose::item(l, &p.id).is_some_and(|other| name(&other.meta) == name(&item.meta)));
+        if repeated || field(&item.meta, "name") != name(&item.meta) {
             let at = DateTime::parse_from_rfc3339(field(&item.meta, "at")).ok()?.with_timezone(&Local);
-            return Some((title, at.format("%H:%M:%S%.3f").to_string()));
+            let pattern = if j.choosing.is_some() { "%b %-d  %H:%M:%S%.3f" } else { "%H:%M:%S%.3f" };
+            return Some((title, at.format(pattern).to_string()));
         }
         let (base, time) = title.rsplit_once(" at ")?;
         let clock = time.rsplit_once('.').map_or(time, |(value, ext)| if ext.chars().all(char::is_alphabetic) { value } else { time });
@@ -453,10 +480,10 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
     let Some(j) = &l.join else { return el() };
     let Some(source) = j.plan.pictures.get(i) else { return el() };
     let id = source.id.as_str();
-    let item = l.unchanged_picture(source);
+    let item = choose::unchanged(l, source);
     let title = item.map(|item| display_text(name(&item.meta))).unwrap_or_else(|| "Picture changed".into());
     let gif = j.plan.mode == "gif";
-    let current = gif && i == j.frame;
+    let current = i == j.frame;
     let broken = j.gap.as_ref().is_some_and(|g| g.at == i || g.at == i + 1);
     let mut thumb =
         el().size(if compact { 48. } else { 64. }, height - 16.).shrink_by(0.).clip_rounded(4.).fill(k.mat).role("image").label(title.clone());
@@ -465,12 +492,13 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
         thumb = thumb.pixels_fit(image.pixels(), SurfaceFit::Fit);
     }
     let mut source = row().min_w(0.).grow(1.).h_full().center_y().gap(if compact { 5. } else { 8. }).pl(6.).radius(6.);
-    if gif {
+    {
         let target = id.to_owned();
+        let kind = if gif { "Frame" } else { "Picture" };
         source = source
             .key(format!("join-frame-{id}"))
             .role("button")
-            .label(format!("Frame {} · {title}", i + 1))
+            .label(format!("{kind} {} · {title}", i + 1))
             .a11y_selected(current)
             .focusable(true)
             .press_on_return()
@@ -513,7 +541,13 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
         .py(2.)
         .pr(4.)
         .radius(6.)
-        .fill(if broken { k.danger.alpha(0.10) } else { k.focus.alpha(if current { 0.12 } else { 0. }) })
+        .fill(if current {
+            k.focus.alpha(0.12)
+        } else if broken {
+            k.danger.alpha(0.10)
+        } else {
+            k.focus.alpha(0.)
+        })
         .child(source);
     for (direction, label, art, up) in [("up", "Move up", &icons::CHEVRONUP, true), ("down", "Move down", &icons::CHEVRONDOWN, false)] {
         let target = id.to_owned();
@@ -544,7 +578,7 @@ fn picture(s: &Window, k: Look, i: usize, height: f32, compact: bool) -> El {
 }
 
 fn picture_file<'a>(l: &'a Library, source: &Picture) -> Option<&'a Path> {
-    let item = l.unchanged_picture(source)?;
+    let item = choose::unchanged(l, source)?;
     Some(if item.edited { item.path.as_path() } else { Path::new(field(&item.meta, "original")) })
 }
 
@@ -623,7 +657,7 @@ fn candidate(s: &Window, k: Look, i: usize) -> El {
     let l = &s.library;
     let Some(gap) = l.join.as_ref().and_then(|j| j.gap.as_ref()) else { return el() };
     let Some(choice) = gap.choices.get(i) else { return el() };
-    let Some(item) = l.unchanged_picture(choice) else { return k.status(SELECTION_CHANGED, 13.) };
+    let Some(item) = choose::unchanged(l, choice) else { return k.status(SELECTION_CHANGED, 13.) };
     let title = display_text(name(&item.meta));
     let mut tile = el().w(72.).h(48.).clip_rounded(4.).shrink_by(0.).role("image").label(&title);
     if let Some(cache) = &s.cache {
@@ -652,7 +686,7 @@ fn repair(s: &Window, k: Look, j: &Join, gap: &Gap, message: &str) -> El {
     let mut pair = row().w_full().h(height.max(48.)).gap(12.);
     for at in [gap.at - 1, gap.at] {
         let p = &j.plan.pictures[at];
-        let title = s.library.unchanged_picture(p).map_or_else(|| p.id.clone(), |item| display_text(name(&item.meta)));
+        let title = choose::unchanged(&s.library, p).map_or_else(|| p.id.clone(), |item| display_text(name(&item.meta)));
         let mut thumb = el().w_full().grow(1.).min_h(0.).role("image").label(title.clone());
         if let (Some(cache), Some(path)) = (&s.cache, picture_file(&s.library, p)) {
             let image = surface(cache, path, j.viewport[0] / 2., height);
@@ -774,7 +808,7 @@ fn frame_time(k: Look, j: &Join) -> El {
         .w_full()
         .center_y()
         .gap(12.)
-        .child(k.label("Time per frame", k.soft, 13., 500.).shrink_by(0.))
+        .child(k.label("Frame time", k.soft, 13., 500.).shrink_by(0.))
         .child(choices.min_w(0.).grow(1.))
 }
 
@@ -784,6 +818,9 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
     let compact = width < 880.;
     let height = if compact { 56. } else { 62. } + k.space();
     let list_width = ((width - 48.) / 3.).clamp(280., 340.);
+    if let Some(picker) = &j.choosing {
+        return choose::view(s, k, j, picker, list_width, height);
+    }
     let controls = picture_choices(
         k,
         "join",
@@ -829,6 +866,15 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
             .virtual_overscan(0.25, 0.10)
     };
     let mut title = row().w_full().center_y().gap(4.).child(k.label(&format!("Join {n} pictures"), k.ink, 18., 600.).role("heading").grow(1.));
+    if choose::available(&s.library, j) {
+        title = title.child(
+            button(k, "join-replace", "Replace…", false, |s, tx| choose::open(s, tx, false)).help_keys(["R"]).tab_always(true).disabled(j.applying),
+        );
+        if n < 128 {
+            title = title.child(button(k, "join-add", "Add after…", false, |s, tx| choose::open(s, tx, true)).tab_always(true).disabled(j.applying));
+        }
+        title = title.child(el().w(6.));
+    }
     for (redo, key, name, icon, shortcut) in [(false, "join-undo", "Undo", &icons::UNDO2, "⌘Z"), (true, "join-redo", "Redo", &icons::REDO2, "⇧⌘Z")]
     {
         let enabled = !j.applying && !(if redo { &j.redo } else { &j.undo }).is_empty();
@@ -852,10 +898,11 @@ pub(super) fn view(s: &Window, k: Look, j: &Join, width: f32) -> El {
         .child(el().key("join-state").label(j.state()).absolute(0., 0.).size(0., 0.).a11y_hidden())
         .child(title)
         .child(controls);
+    let mut preview = col().min_w(0.).grow(1.).h_full().gap(8.);
     if gif {
-        body = body.child(frame_time(k, j));
+        preview = preview.child(frame_time(k, j));
     }
-    let mut preview = col().min_w(0.).grow(1.).h_full().gap(8.).child(stage(s, k, j));
+    preview = preview.child(stage(s, k, j));
     if gif {
         preview = preview.child(transport(k, j));
     }

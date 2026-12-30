@@ -232,7 +232,7 @@ class Demo:
         for name in ("freehand", "overlay", "markup", "move-arrow"):
             self.ask("metadata", "strip", self.png(name), "--out", guide / f"{name}.png")
         self.ask("image", "thumb", self.png("compare"), "--max", 1120, "--out", guide / "compare.png")
-        for name in ("changes", "redaction", "player", "workflow", "editor", "align", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "repair", "shapes", "finishes", "window", "reveal"):
+        for name in ("changes", "redaction", "player", "workflow", "editor", "align", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "repair", "shapes", "finishes", "window", "reveal", "replace"):
             small = self.output / f"{name}-small.png"
             self.ask("image", "thumb", self.png(name), "--max", 1120, "--out", small)
             self.ask("image", "convert", small, "--quality", 91, "--out", guide / f"{name}.webp")
@@ -275,6 +275,11 @@ class Demo:
             raise RuntimeError("The Library search should find both dashboard revisions.")
         self.shoot("library-search", "library", "press search", "type name:dashboard*",
                    "wait Dashboard before.png", "wait Dashboard after.png")
+        self.shoot("replace", "library", "press search", "type name:dashboard*",
+                   "wait Dashboard before.png", "wait Dashboard after.png",
+                   *(f"press select-{part}" for part in dashboard_pair),
+                   "press join", "press join-gif", "wait-key join-size", "press join-frame-next",
+                   "press join-replace", "wait-key join-confirm")
 
 
 def main():

@@ -96,7 +96,13 @@ With one picture selected, open **Compare cutout** and choose **Keep cutout** to
 
 Select pictures in the order you want. Choose **Join**, then **Top to bottom**, **Side by side** or **Stitch overlaps**. Use the last option for overlapping views of a scrolling page.
 
-Move pictures with the up and down arrows. Click **×** to leave one out of the result. Keep at least two pictures. Use **⌘Z** to undo a move, removal or insertion and **⇧⌘Z** to redo it. **Cancel** brings back your original selection.
+Click a picture to select it. Use the arrows beside it to move it or **×** to leave it out. Keep at least two pictures. **⌘Z** undoes a change and **⇧⌘Z** redoes it. Canceling the join brings back your original selection.
+
+Picked the wrong screenshot? Press **R** or choose **Replace**. Use **Add after** for a missing step. Preview the choices with the arrow keys, then press **Return** to use one or **Escape** to go back. The order, layout and frame time stay in place.
+
+Choose **All pictures** to look outside a search or tag. Shatter does this for you if every match is already in the join. Use **Page Up**, **Page Down**, **Home** or **End** to move through long lists.
+
+![Choosing another screenshot for the second frame of an animation](pictures/replace.webp)
 
 Check the assembled page and its dimensions, then choose **Join**. Shatter selects the result so you can press **⌘C** straight away. Your originals, search and filters stay in place. If the result falls outside your search, it appears under **Just joined** until you change the search or filters.
 

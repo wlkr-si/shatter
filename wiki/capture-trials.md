@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.21
+
+Select four settings screenshots in order 7, 5, 4, 0. Choose Animated GIF and 0.4 seconds. Move the pictures into 0, 4, 5, 7. On picture 5, use Replace to pick 6. Undo, redo, play, then open Replace and cancel. The copied GIF matched the export. Decoding it showed 0, 4, 6, 7 at 400 ms each. Choosing GIF kept the rows under the same pointer positions.
+
+Give pictures 0, 5 and 7 identical names and picture 6 a different name. Search for the shared name and select every result. Switch to Animated GIF. Move the frames into 0, 5, 7. Replace 5 with 6 from All pictures. Choose Add after, switch back to Current results and insert 5. Choose Side by side. The 4,800 × 800 copy matched 0, 6, 5, 7 pixel for pixel. The search and all three matches remained visible.
+
+In a five-part scroll, replace the mistaken third picture, undo and redo. The finished page matched all 2,880,000 pixels. With 50 identically named captures, Page Down, Home and End moved both the selection and preview. In a Library with search suggestions open, opening Preview by a named control or a pointer click took one Escape to return.
+
 ## What ran in 0.0.20
 
 Open [two sample windows](../docs/guide.md#try-shatter-offscreen). Step behind the front window with W, move and click. The result matched the revealed window even when the files had identical bounds. With a new picture written to the same path after preview, confirmation kept the shown frame. Reopening showed the change.

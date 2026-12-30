@@ -1,5 +1,17 @@
 # Shatter guide
 
+## Install Shatter
+
+On an Apple silicon Mac with macOS 15 or later, [download Shatter](https://wlkr.si/shatter), open the disk image and drag Shatter to **Applications**. Eject the disk image and open Shatter from Applications. The broken bone in the menu bar opens the capture menu.
+
+If you use Homebrew, this installs the same app and adds the `shatter` command.
+
+```sh
+brew install --cask wlkr-si/tap/shatter
+```
+
+The [latest release](https://github.com/wlkr-si/shatter/releases/latest) includes notes and checksums. To update, quit Shatter and replace it in Applications, or run `brew upgrade --cask wlkr-si/tap/shatter` if you installed it with Homebrew. Reopen Shatter from Applications.
+
 ## Take a picture
 
 Press **Command–Shift–2**, let go of the keys and drag around what you need. Release the mouse or trackpad to take the picture. You can also choose **Capture Area** in the menu bar or **Capture → Area** in the Library. Shatter keeps the capture in the Library. By default it also copies it and saves a file in Pictures → Shatter. Drag the corner preview into another app, or choose **Edit**, **Copy**, **Pin** or **Close**.

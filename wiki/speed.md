@@ -2,6 +2,12 @@
 
 On 25 December 2026 the installed release at `d9fe212` drew the first selection frame in **77.0 ms**, captured an area in **41.7 ms** and found the oldest of 5,000 captures in **76.5 ms**. Status with that library took **11.1 ms**. All four medians met the goals in [#17](https://github.com/wlkr-si/shatter/issues/17). Individual calls ran longer. The resident still recorded about six interrupt wakeups a second.
 
+## Typing and moving labels in 0.0.12
+
+In the signed release on an M1 Max, the median time to insert a character through the AppKit text field was **1.83 ms**. The 95th percentile was **2.47 ms**. Moving the label through the resident took **0.29 ms** at the median and **0.35 ms** at the 95th percentile.
+
+Open the 1200 × 800 settings example in Adjust, select (110, 172) to (720, 472) and click Text at (218, 232). Set the first letter, then enter the other 45 characters of “Choose a folder for the next group of captures” one at a time with `overlay.act`, `action=type` and `field=true`. Repeat four times. Commit the label, choose Select, press at (240, 243) and send 200 diagonal moves out and back with `brief=true`. Time a fresh local socket from connect to reply for each request and omit the first ten samples of each kind. That leaves 170 insertions and 190 moves. These numbers include command transport and layout. Display refresh and physical keyboard latency are outside the measurement.
+
 ## History at 5,000 and 50,000 captures
 
 On December 26, all 22 commands to list 100 of 5,000 and all 22 to find the oldest finished under 15 ms. All 22 socket searches for the oldest finished under 5 ms. The biggest change in [#57](https://github.com/wlkr-si/shatter/issues/57) was keeping the visible records in capture order so each page could start at its cursor. The folders remain authoritative. See [Search](../docs/architecture.md#search) for the checks on every returned record.

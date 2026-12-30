@@ -405,7 +405,7 @@ static BOOL StartsRightToLeft(NSString *string, NSFont *font) {
   return rtl;
 }
 
-static CGRect Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
+static CGRect Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink, NSDictionary **field) {
   BOOL bubble = [m[@"kind"] isEqual:@"callout"];
   BOOL revised = Revised(m);
   BOOL automatic = revised && !bubble && !m[@"fill"] && !m[@"outline"] && !m[@"colors"];
@@ -454,6 +454,10 @@ static CGRect Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink)
   if (!r.size.width) r.size.width = ceil(fit.size.width + 2 * pad + 1);
   CGFloat height = ceil(fit.size.height + pad * (automatic ? 1.15 : 1.5));
   if (!r.size.height || (revised && r.size.height < height)) r.size.height = height;
+  CGRect content = CGRectInset(r, pad, 0);
+  content.origin.y = round(CGRectGetMidY(r) - ceil(fit.size.height) / 2);
+  content.size.height = ceil(fit.size.height) + 1;
+  if (field) *field = @{@"content":[NSValue valueWithRect:content],@"attributes":attributes};
   if (!c) return r;
   if (plate) {
     CGRect bounds = bubble ? CGRectUnion(r, (CGRect){ReadPoint(m[@"tip"]),{1,1}}) : r;
@@ -481,9 +485,6 @@ static CGRect Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink)
     }
     [p fill];
   }
-  CGRect content = CGRectInset(r, pad, 0);
-  content.origin.y = round(CGRectGetMidY(r) - ceil(fit.size.height) / 2);
-  content.size.height = ceil(fit.size.height) + 1;
   if (m[@"colors"]) CGContextBeginTransparencyLayerWithRect(c, CGRectInset(content,-size,-size), NULL);
   [text drawWithRect:content options:options];
   if (m[@"colors"]) {
@@ -727,6 +728,17 @@ static CGFloat MarkerOpacity(NSDictionary *mark) {
   return Number(mark, @"opacity", opacity);
 }
 
+static NSRect EmojiBox(NSDictionary *mark, CGFloat size, NSDictionary **attributes) {
+  NSFont *font = [NSFont fontWithName:@"Apple Color Emoji" size:size] ?: [NSFont systemFontOfSize:size];
+  NSDictionary *style = @{NSFontAttributeName:font};
+  NSSize fit = [mark[@"text"] sizeWithAttributes:style];
+  NSRect r = ShatterRect(mark);
+  r.origin.y += (size-fit.height)/2;
+  r.size = fit;
+  if (attributes) *attributes = style;
+  return r;
+}
+
 static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError error) {
   NSString *kind = m[@"kind"];
   CGRect r = ShatterRect(m);
@@ -795,12 +807,11 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
     if (m[@"points"]) Freehand(m, width);
     else CGContextFillRect(c, r);
   } else if (emoji) {
-    NSFont *font = [NSFont fontWithName:@"Apple Color Emoji" size:size] ?: [NSFont systemFontOfSize:size];
-    NSDictionary *attrs = @{NSFontAttributeName:font};
-    NSSize fit = [m[@"text"] sizeWithAttributes:attrs];
-    [m[@"text"] drawAtPoint:NSMakePoint(r.origin.x, r.origin.y + (size - fit.height)/2) withAttributes:attrs];
+    NSDictionary *attrs;
+    NSRect content = EmojiBox(m,size,&attrs);
+    [m[@"text"] drawAtPoint:content.origin withAttributes:attrs];
   } else if (label) {
-    Label(c, m, size, ink);
+    Label(c, m, size, ink, NULL);
   } else if (step) {
     Disc(c, r.origin, size, m, ink);
   } else if (cursor) {
@@ -965,6 +976,20 @@ CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *ma
   CGImageRef result = error ? NULL : CGBitmapContextCreateImage(c);
   CGContextRelease(c);
   return result;
+}
+
+NSDictionary *ShatterDraftField(NSDictionary *mark) {
+  CGFloat size = [mark[@"size"] doubleValue];
+  if ([mark[@"kind"] isEqual:@"emoji"]) {
+    NSDictionary *attributes;
+    NSRect content = EmojiBox(mark,size,&attributes);
+    content.size.width += 1;
+    content.size.height += 1;
+    return @{@"content":[NSValue valueWithRect:content],@"attributes":attributes};
+  }
+  NSDictionary *field;
+  Label(NULL,mark,size,ShatterColor(mark[@"color"]),&field);
+  return field;
 }
 
 void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
@@ -1601,8 +1626,10 @@ void ShatterOpenRender(void) {
   ShatterRegister(@"render.measure", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSMutableDictionary *sizes = [NSMutableDictionary dictionary];
     for (NSDictionary *mark in input[@"marks"]) {
-      if (![mark[@"kind"] isEqual:@"text"] && ![mark[@"kind"] isEqual:@"callout"]) continue;
-      CGRect bounds = Label(NULL, mark, [mark[@"size"] doubleValue], ShatterColor(mark[@"color"]));
+      BOOL emoji = [mark[@"kind"] isEqual:@"emoji"];
+      if (!emoji && ![mark[@"kind"] isEqual:@"text"] && ![mark[@"kind"] isEqual:@"callout"]) continue;
+      CGFloat size = [mark[@"size"] doubleValue];
+      CGRect bounds = emoji ? EmojiBox(mark,size,NULL) : Label(NULL,mark,size,ShatterColor(mark[@"color"]),NULL);
       if ([input[@"bodies"] boolValue]) {
         sizes[mark[@"id"]] = @{@"w":@(bounds.size.width), @"h":@(bounds.size.height)};
         continue;
@@ -1611,6 +1638,7 @@ void ShatterOpenRender(void) {
         bounds = CGRectUnion(bounds, (CGRect){ReadPoint(mark[@"tip"]), {1,1}});
       CGRect r = ShatterRect(mark);
       CGFloat x = CGRectGetMidX(r), y = CGRectGetMidY(r);
+      if (emoji) { x = r.origin.x + size/2; y = r.origin.y + size/2; }
       CGAffineTransform t = CGAffineTransformMakeTranslation(x, y);
       t = CGAffineTransformRotate(t, [mark[@"rotate"] doubleValue] * M_PI / 180);
       bounds = CGRectApplyAffineTransform(bounds, CGAffineTransformTranslate(t, -x, -y));

@@ -564,7 +564,7 @@ pub fn expand_canvas(mut doc: EditDocument, w: u64, h: u64, labels: str) fails {
     for m in doc.marks {
         if (m.get("hidden") ?? .Null).as_bool() ?? false { continue }
         let kind = mark_text(m, "kind")
-        if kind == "text" || kind == "callout" {
+        if kind == "text" || kind == "callout" || kind == "emoji" {
             let size = sizes.get(mark_text(m,"id")) ?? .Null
             if !size.is_object() { fail EditError { code: "failed", message: "Could not measure the label." } }
             let label = fields_from(size, "label")?

@@ -2,7 +2,8 @@ namespace shatter
 
 priv fn Selection.brush(s: Selection) -> str {
     if s.mode != "capture" { return "" }
-    let tool = if s.selected > 0 { s.strokes[s.selected-1].kind.clone() }
+    let tool = if s.editing > 0 { s.draft.kind.clone() }
+        else if s.selected > 0 { s.strokes[s.selected-1].kind.clone() }
         else if s.next_tool.is_empty() { s.tool.clone() } else { s.next_tool.clone() }
     match tool {
         "arrow" | "line" | "pen" | "rect" | "ellipse" | "oval" | "marker" | "text" | "callout" | "step" => tool,
@@ -36,6 +37,14 @@ pub fn Selection.set_style(mut s: Selection, color: str, weight: str) -> str {
     if color.is_empty() && weight.is_empty() { return "Choose a color or weight." }
     if !weight.is_empty() && weight != "thin" && weight != "regular" && weight != "bold" { return "Choose thin, regular or bold." }
     if tool == "marker" && !weight.is_empty() { return "Drag the highlighter to set its size." }
+    if s.editing > 0 {
+        if !color.is_empty() {
+            if brush_color(tool, color).is_empty() { return "Use red, amber, yellow, green, blue, black, white, default or #RRGGBB." }
+            s.draft.ink = if color == "default" { "" } else { color.clone() }
+        }
+        if !weight.is_empty() { s.draft.weight = if weight == "regular" { "" } else { weight.clone() } }
+        return ""
+    }
     if s.selected > 0 {
         let i = s.selected-1
         let prior = s.strokes[i].pose()
@@ -67,13 +76,15 @@ priv fn style_draft(mut s: Selection) {
 pub fn Selection.style(s: Selection) -> str {
     let tool = s.brush()
     if tool.is_empty() { return "{}" }
-    let selected = if s.selected > 0 { s.strokes[s.selected-1].ink.clone() }
+    let selected = if s.editing > 0 { s.draft.ink.clone() }
+        else if s.selected > 0 { s.strokes[s.selected-1].ink.clone() }
         else if tool == "marker" { s.highlighter.clone() } else { s.ink.clone() }
     let color = brush_color(tool, if selected.is_empty() { "default" } else { selected })
     let style = std.json.object()
     style.push("color", .Str { value: color })
     if tool != "marker" {
-        let weight = if s.selected > 0 { s.strokes[s.selected-1].weight.clone() } else { s.weight.clone() }
+        let weight = if s.editing > 0 { s.draft.weight.clone() }
+            else if s.selected > 0 { s.strokes[s.selected-1].weight.clone() } else { s.weight.clone() }
         style.push("weight", .Str { value: if weight.is_empty() { "regular" } else { weight } })
     }
     if s.panel == "style" {

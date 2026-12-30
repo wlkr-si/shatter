@@ -10,7 +10,7 @@ Drop a file into the Library to edit a copy. Compare two versions, put them side
 
 ## Install
 
-Shatter is alpha, version 0.0.11. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
+Shatter is alpha, version 0.0.12. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
 
 ```sh
 git clone https://github.com/wlkr-si/shatter && cd shatter

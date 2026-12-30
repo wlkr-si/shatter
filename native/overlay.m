@@ -50,6 +50,8 @@ static NSRect DesktopRect(NSRect r) {
   return r;
 }
 
+@class SHPickView;
+
 @interface SHFrozen : NSObject {
   uint8_t _swatch[4];
   NSPoint _samplePosition;
@@ -75,6 +77,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSDictionary *pendingMove;
 @property NSMutableArray *pendingSamples;
 @property NSMutableArray *inputTrace;
+@property SHPickView *fieldView;
 - (void)redraw;
 - (void)emitInput:(NSDictionary *)input;
 - (void)flushPointer;
@@ -94,6 +97,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSArray *regionHandles;
 @property BOOL trackDraft;
 @property BOOL pending;
+@property NSUInteger replacing;
 @property NSValue *barPointer;
 @property NSString *pressedTool;
 @property NSString *focusedTool;
@@ -106,6 +110,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSArray *drawn;
 @end
 
+static NSDictionary *DraftInfo(SHPickView *view);
 static NSArray *Buttons(SHFrozen *f, NSRect screen);
 static NSString *ButtonAt(NSArray *buttons, NSPoint point);
 static SHFrozen *frozen;
@@ -317,6 +322,7 @@ static NSUInteger displayGeneration;
   NSMutableDictionary *reply = [@{@"open":@YES, @"front":(_panels.count ? @YES : @NO), @"selection":_selection,
     @"rect":_selection[@"rect"] ?: @{}, @"scale":@(_scale),
     @"session":_token, @"revision":@(_revision), @"purpose":_purpose, @"after_select":_afterSelect} mutableCopy];
+  if (_fieldView) reply[@"field"] = DraftInfo(_fieldView);
   if (_drawMS > 0) reply[@"draw_ms"] = @(_drawMS);
   if (_source) {
     reply[@"file_scale"] = @((NSInteger)_scale);
@@ -840,7 +846,13 @@ static void DrawMarks(SHFrozen *f, NSRect r, NSBezierPath *mask, BOOL editingTex
   if (NSIsEmptyRect(r) || !f.marks.count) return;
   CGFloat scale = [f scaleFor:r];
   if (scale < 1) return;
-  NSArray *done = f.pending ? [f.marks subarrayWithRange:NSMakeRange(0,f.marks.count-1)] : f.marks;
+  BOOL last = f.pending && (!f.replacing || f.replacing == f.marks.count);
+  NSArray *done = last ? [f.marks subarrayWithRange:NSMakeRange(0,f.marks.count-1)] : f.marks;
+  if (editingText && f.replacing && !last) {
+    NSMutableArray *rest = [done mutableCopy];
+    [rest removeObjectAtIndex:f.replacing-1];
+    done = rest;
+  }
   BOOL sameMask = (!mask && !f.previewMask) || (mask && f.previewMask && CGPathEqualToPath(mask.CGPath,f.previewMask.CGPath));
   if (!NSEqualRects(f.previewRect,r) || !sameMask || ![done isEqual:f.drawn]) {
     CGImageRef crop = SelectedImage(f,r,mask);
@@ -856,7 +868,7 @@ static void DrawMarks(SHFrozen *f, NSRect r, NSBezierPath *mask, BOOL editingTex
   CGContextRef c = NSGraphicsContext.currentContext.CGContext;
   CGContextClipToRect(c,r);
   Paint((__bridge CGImageRef)f.preview,r);
-  if (f.pending && !editingText) {
+  if (last && !editingText) {
     if (mask) [mask addClip];
     CGContextTranslateCTM(c,r.origin.x,r.origin.y);
     CGContextScaleCTM(c,1/scale,1/scale);
@@ -1193,6 +1205,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
         NSArray *next = DrawingChoice(s[@"next_tool"]);
         if (next) size = [NSString stringWithFormat:@"%@   %@",next[1],size];
       }
+      if ([s[@"notice"] length]) size = s[@"notice"];
       CGFloat w = ceil([size sizeWithAttributes:Type(13)].width) + 20;
       CGFloat x = Fit(floor(NSMidX(r)-w/2), w, NSMinX(screen)+4, NSMaxX(screen)-4);
       CGFloat y = NSMinY(r) - 36;
@@ -1320,10 +1333,20 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 }
 @end
 
-@class SHPickView;
-
 @interface SHTextDraft : NSTextView
+@property BOOL showsWords;
+@property NSTextStorage *draftStorage;
 @property (weak) SHPickView *owner;
+@end
+
+@interface SHDraftLayout : NSLayoutManager
+@end
+
+@implementation SHDraftLayout
+- (void)drawGlyphsForGlyphRange:(NSRange)range atPoint:(NSPoint)point {
+  SHTextDraft *editor = (SHTextDraft *)self.firstTextView;
+  if (editor.showsWords || editor.hasMarkedText) [super drawGlyphsForGlyphRange:range atPoint:point];
+}
 @end
 
 @interface SHPickView : NSView <NSTextViewDelegate>
@@ -1334,26 +1357,35 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 @property NSRect desktop;
 @property (weak) SHFrozen *frameSource;
 @property SHTextDraft *textEditor;
+@property NSClipView *textClip;
+@property NSDictionary *laidOutDraft;
+@property NSUInteger editing;
 @property NSString *sentText;
 @property NSUndoManager *textUndo;
 - (void)sendKey:(NSString *)key shift:(BOOL)shift;
 - (void)updateTextEditor:(BOOL)syncText;
 - (void)removeTextEditor;
 - (void)publishText;
+- (void)refreshComposition;
 @end
 
 @implementation SHTextDraft
 - (void)keyDown:(NSEvent *)event {
   if (event.isARepeat && (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 53)) return;
-  if (event.keyCode == 53) {
+  if (event.keyCode == 53 && !self.hasMarkedText) {
     [self.owner sendKey:@"escape" shift:NO];
     return;
   }
   [super keyDown:event];
 }
+- (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)replacement {
+  [super setMarkedText:text selectedRange:selection replacementRange:replacement];
+  [self.owner refreshComposition];
+}
 - (void)unmarkText {
   [super unmarkText];
   [self.owner publishText];
+  [self.owner refreshComposition];
 }
 @end
 
@@ -1373,7 +1405,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 - (void)drawRect:(NSRect)dirty {
   if (!_frameSource) return;
   CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext, -_desktop.origin.x, -_desktop.origin.y);
-  DrawSelection(_frameSource, _desktop, _textEditor != nil);
+  DrawSelection(_frameSource, _desktop, _textEditor.showsWords || _textEditor.hasMarkedText);
+  if ((_textEditor.showsWords && _frameSource.pending) || _textEditor.hasMarkedText)
+    Plate(NSOffsetRect(NSInsetRect(_textClip.frame,-8,-6),_desktop.origin.x,_desktop.origin.y));
   if (_frameSource.eventTime && !_frameSource.drawMS)
     _frameSource.drawMS = (NSProcessInfo.processInfo.systemUptime - _frameSource.eventTime) * 1000;
 }
@@ -1408,20 +1442,99 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   _textEditor.delegate = nil;
   [_textEditor.inputContext discardMarkedText];
   if (self.window.firstResponder == _textEditor) [self.window makeFirstResponder:self];
-  [_textEditor removeFromSuperview];
+  _textClip.documentView = nil;
+  [_textClip removeFromSuperview];
+  _textClip = nil;
+  _laidOutDraft = nil;
   _textEditor = nil;
   _sentText = nil;
   _textUndo = nil;
 }
 - (void)sizeTextEditor {
-  NSTextContainer *container = _textEditor.textContainer;
-  [_textEditor.layoutManager ensureLayoutForTextContainer:container];
-  NSRect used = [_textEditor.layoutManager usedRectForTextContainer:container];
-  NSPoint at = _textEditor.frame.origin;
-  NSRect area = NSIntersectionRect(_desktop,Box(_frameSource.selection[@"rect"]));
-  [_textEditor setFrameSize:NSMakeSize(
-    MAX(1,MIN(NSMaxX(area)-_desktop.origin.x-at.x,ceil(NSMaxX(used))+4)),
-    MAX(1,MIN(NSMaxY(area)-_desktop.origin.y-at.y,ceil(NSMaxY(used))+ceil(_textEditor.font.pointSize)+2)))];
+  SHFrozen *f = _frameSource;
+  NSDictionary *draft = f.selection[@"draft"];
+  NSDictionary *layout = draft[@"layout"];
+  if ([_laidOutDraft isEqual:draft] && !_textEditor.hasMarkedText) return;
+  _laidOutDraft = draft;
+  CGFloat scale = MAX(1,[f scaleFor:f.extent]);
+  BOOL problem = [layout[@"problem"] length] > 0;
+  NSDictionary *mark = f.replacing ? f.marks[f.replacing-1] : f.marks.lastObject;
+  NSDictionary *field = f.pending && !problem ? ShatterDraftField(mark) : nil;
+  NSDictionary *attributes = field[@"attributes"];
+  NSRect area = NSIntersectionRect(_desktop,Box(f.selection[@"rect"]));
+  NSRect content = [field[@"content"] rectValue];
+  if (field) {
+    content.origin.x = f.extent.origin.x + content.origin.x/scale;
+    content.origin.y = f.extent.origin.y + content.origin.y/scale;
+  } else {
+    NSRect body = Box(layout[@"body"]);
+    CGFloat size = MAX(14,[layout[@"size"] doubleValue]);
+    if (problem) {
+      NSRect room = NSInsetRect(_desktop,12,12);
+      NSRect bar = BarBounds(Buttons(f,_desktop));
+      CGFloat width = MIN(NSWidth(room),MAX(290,size*18));
+      CGFloat height = MIN(NSHeight(room),MAX(72,size*5));
+      CGFloat above = NSMinY(area)-52-height, below = NSMaxY(area)+52;
+      if (!NSIsEmptyRect(bar)) {
+        if (NSMidY(bar) < NSMidY(area)) above = MIN(above,NSMinY(bar)-16-height);
+        else below = MAX(below,NSMaxY(bar)+16);
+      }
+      CGFloat y = above >= NSMinY(room) ? above : below+height <= NSMaxY(room) ? below : NSMidY(area)-height/2;
+      content = NSMakeRect(Fit(NSMidX(area)-width/2,width,NSMinX(room),NSMaxX(room)),
+        Fit(y,height,NSMinY(room),NSMaxY(room)),width*scale,height*scale);
+    } else {
+      CGFloat width = MAX(size,NSWidth(body)), height = MAX(size*1.4,NSHeight(body));
+      content = NSMakeRect(Fit([draft[@"x"] doubleValue],width,NSMinX(area),NSMaxX(area)),
+        Fit([draft[@"y"] doubleValue],height,NSMinY(area),NSMaxY(area)),width*scale,height*scale);
+    }
+    attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:size*scale weight:NSFontWeightMedium],
+      NSForegroundColorAttributeName:NSColor.whiteColor};
+  }
+  if (!_textEditor.hasMarkedText) {
+    NSFont *font = attributes[NSFontAttributeName];
+    if (![_textEditor.font isEqual:font]) _textEditor.font = font;
+    NSColor *ink = attributes[NSForegroundColorAttributeName] ?: NSColor.whiteColor;
+    if (![_textEditor.textColor isEqual:ink]) _textEditor.textColor = ink;
+    NSParagraphStyle *style = attributes[NSParagraphStyleAttributeName] ?: NSParagraphStyle.defaultParagraphStyle;
+    if (![_textEditor.defaultParagraphStyle isEqual:style]) {
+      _textEditor.defaultParagraphStyle = style;
+      [_textEditor.textStorage addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0,_textEditor.string.length)];
+    }
+    _textEditor.typingAttributes = attributes;
+  }
+  BOOL composing = _textEditor.hasMarkedText;
+  _textEditor.showsWords = !field;
+  _textClip.drawsBackground = composing;
+  if (composing) {
+    NSColor *ink = [_textEditor.textColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    _textClip.backgroundColor = ink.brightnessComponent < .6 ? NSColor.whiteColor : [NSColor colorWithWhite:.06 alpha:1];
+  }
+  NSSize box = NSMakeSize(MAX(1,NSWidth(content)),MAX(1,NSHeight(content)));
+  if (composing && !problem) {
+    CGFloat available = MAX(1,NSWidth(_desktop)-24)*scale;
+    box.width = MIN(available,MAX(box.width,ceil(_textEditor.textStorage.size.width)+4*scale));
+  }
+  _textEditor.textContainer.containerSize = NSMakeSize(box.width,1000000);
+  [_textEditor.layoutManager ensureLayoutForTextContainer:_textEditor.textContainer];
+  NSRect used = [_textEditor.layoutManager usedRectForTextContainer:_textEditor.textContainer];
+  if (composing && !problem) {
+    NSRect room = NSInsetRect(_desktop,12,12);
+    box.height = MAX(1,MIN(NSHeight(room)*scale,MAX(box.height,ceil(NSMaxY(used))+2*scale)));
+    NSRect within = NSContainsRect(room,area) && box.width/scale <= NSWidth(area) && box.height/scale <= NSHeight(area) ? area : room;
+    content.origin.x = Fit(content.origin.x,box.width/scale,NSMinX(within),NSMaxX(within));
+    content.origin.y = Fit(content.origin.y,box.height/scale,NSMinY(within),NSMaxY(within));
+  } else if (problem) {
+    CGFloat height = MIN(box.height,MAX(ceil(NSMaxY(used))+scale*2,scale*20));
+    if (content.origin.y < NSMinY(area)) content.origin.y += (box.height-height)/scale;
+    box.height = height;
+  }
+  box.width += 2*scale;
+  _textClip.frame = NSMakeRect(content.origin.x-_desktop.origin.x,content.origin.y-_desktop.origin.y,box.width/scale,box.height/scale);
+  [_textClip setBoundsSize:box];
+  _textEditor.frame = NSMakeRect(0,0,box.width,MAX(box.height,ceil(NSMaxY(used))+1));
+  if (problem || composing) [_textEditor scrollRangeToVisible:_textEditor.selectedRange];
+  else [_textClip scrollToPoint:NSZeroPoint];
+  _textEditor.needsDisplay = YES;
 }
 - (void)updateTextEditor:(BOOL)syncText {
   NSDictionary *draft = _frameSource.selection[@"draft"];
@@ -1430,14 +1543,18 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     [self removeTextEditor];
     return;
   }
-  at = NSMakePoint(at.x-_desktop.origin.x,at.y-_desktop.origin.y);
-  if (_textEditor && !NSEqualPoints(at,_textEditor.frame.origin)) [self removeTextEditor];
   NSString *text = draft[@"text"] ?: @"";
+  NSUInteger editing = [_frameSource.selection[@"editing"] unsignedIntegerValue];
+  if (_textEditor && _editing != editing) [self removeTextEditor];
+  _editing = editing;
   if (!_textEditor) {
-    NSRect area = Box(_frameSource.selection[@"rect"]);
-    CGFloat scale = MAX(1,[_frameSource scaleFor:_frameSource.extent]);
-    CGFloat unit = MAX(2,round(MIN(area.size.width,area.size.height)*scale/200));
-    _textEditor = [[SHTextDraft alloc] initWithFrame:(NSRect){at,{1,1}}];
+    NSTextStorage *storage = [NSTextStorage new];
+    SHDraftLayout *manager = [SHDraftLayout new];
+    NSTextContainer *container = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(1,1)];
+    [storage addLayoutManager:manager];
+    [manager addTextContainer:container];
+    _textEditor = [[SHTextDraft alloc] initWithFrame:NSMakeRect(0,0,1,1) textContainer:container];
+    _textEditor.draftStorage = storage;
     _textEditor.owner = self;
     _textEditor.accessibilityLabel = @"Selection text";
     _textEditor.delegate = self;
@@ -1447,40 +1564,44 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     _textUndo = [NSUndoManager new];
     _textEditor.automaticTextCompletionEnabled = NO;
     _textEditor.textContainerInset = NSZeroSize;
-    _textEditor.textContainer.lineFragmentPadding = 0;
-    _textEditor.textContainer.widthTracksTextView = NO;
-    _textEditor.textContainer.heightTracksTextView = NO;
-    _textEditor.textContainer.containerSize = NSMakeSize(100000,100000);
-    CGFloat size = [draft[@"kind"] isEqual:@"emoji"] ? MAX(unit*14/scale,36) : MAX(unit*7/scale,18);
-    _textEditor.font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
-    _textEditor.textColor = [NSColor colorWithSRGBRed:1 green:0.231 blue:0.188 alpha:1];
+    container.lineFragmentPadding = 0;
+    container.widthTracksTextView = NO;
+    container.heightTracksTextView = NO;
     _textEditor.insertionPointColor = [NSColor colorWithSRGBRed:0.2 green:0.95 blue:0.51 alpha:1];
+    _textEditor.selectedTextAttributes = @{NSBackgroundColorAttributeName:[NSColor.selectedTextBackgroundColor colorWithAlphaComponent:.48]};
     _textEditor.string = text;
     _sentText = [text copy];
-    [self addSubview:_textEditor];
-    [self.window makeFirstResponder:_textEditor];
-    [_textEditor setSelectedRange:NSMakeRange(text.length,0)];
-    [self sizeTextEditor];
+    _textClip = [[NSClipView alloc] initWithFrame:NSMakeRect(0,0,1,1)];
+    _textClip.documentView = _textEditor;
+    [self addSubview:_textClip];
+    if (self.window) [self.window makeFirstResponder:_textEditor];
+    [_textEditor setSelectedRange:editing ? NSMakeRange(0,text.length) : NSMakeRange(text.length,0)];
   } else if (syncText && ![_textEditor.string isEqual:text]) {
     [_textEditor.inputContext discardMarkedText];
     _textEditor.string = text;
     [_textUndo removeAllActions];
     _sentText = [text copy];
     [_textEditor setSelectedRange:NSMakeRange(text.length,0)];
-    [self sizeTextEditor];
   }
+  [self sizeTextEditor];
+}
+- (void)refreshComposition {
+  if (!_textEditor || !_frameSource) return;
+  _laidOutDraft = nil;
+  [self sizeTextEditor];
+  self.needsDisplay = YES;
 }
 - (void)publishText {
   if (!_frameSource || !_textEditor || _textEditor.hasMarkedText) return;
   NSString *text = _textEditor.string;
   if ([_sentText isEqual:text]) return;
   _sentText = [text copy];
-  ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"type",@"text":text,@"replace":@YES});
+  [_frameSource emitInput:@{@"session":_frameSource.token,@"action":@"type",@"text":text,@"replace":@YES}];
 }
 - (NSUndoManager *)undoManagerForTextView:(NSTextView *)view { return _textUndo; }
 - (void)textDidChange:(NSNotification *)notification {
   ShatterCallback(^{
-    [self sizeTextEditor];
+    self.needsDisplay = YES;
     [self publishText];
   });
 }
@@ -1593,6 +1714,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     @"control":ShatterModifier(e,NSEventModifierFlagControl),
     @"command":ShatterModifier(e,NSEventModifierFlagCommand)} mutableCopy];
   if (button) input[@"button"] = button;
+  if (left && [action isEqual:@"down"] && e.clickCount == 2) input[@"double"] = @YES;
   if ([action isEqual:@"move"]) {
     NSDictionary *prior = frame.pendingMove;
     if (prior && (prior[@"button"] || button)) {
@@ -1980,7 +2102,21 @@ static NSDictionary *PickPicture(NSString *out, NSDictionary *group, id __strong
       NSRect screen = Box(display[@"rect"]);
       [NSGraphicsContext saveGraphicsState];
       NSRectClip(screen);
-      DrawSelection(frozen,screen,NO);
+      SHPickView *view = frozen.fieldView;
+      BOOL field = view.textEditor.showsWords && frozen.pending;
+      DrawSelection(frozen,screen,field);
+      if (field) {
+        NSClipView *clip = view.textClip;
+        SHTextDraft *editor = view.textEditor;
+        NSRect box = NSOffsetRect(clip.frame,view.desktop.origin.x,view.desktop.origin.y);
+        Plate(NSInsetRect(box,-8,-6));
+        NSRectClip(box);
+        CGContextTranslateCTM(c,NSMinX(box),NSMinY(box));
+        CGContextScaleCTM(c,NSWidth(box)/NSWidth(clip.bounds),NSHeight(box)/NSHeight(clip.bounds));
+        CGContextTranslateCTM(c,-NSMinX(clip.bounds),-NSMinY(clip.bounds));
+        NSRange range = [editor.layoutManager glyphRangeForTextContainer:editor.textContainer];
+        [editor.layoutManager drawGlyphsForGlyphRange:range atPoint:editor.textContainerOrigin];
+      }
       [NSGraphicsContext restoreGraphicsState];
     }
     [NSGraphicsContext restoreGraphicsState];
@@ -2009,6 +2145,72 @@ static BOOL Current(NSDictionary *input, ShatterError error) {
     return NO;
   }
   return YES;
+}
+
+static NSArray<NSNumber *> *CharacterBoundaries(NSString *text) {
+  NSMutableArray *stops = [NSMutableArray arrayWithObject:@0];
+  [text enumerateSubstringsInRange:NSMakeRange(0,text.length)
+    options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
+    usingBlock:^(NSString *value, NSRange range, NSRange enclosing, BOOL *stop) {
+      [stops addObject:@(NSMaxRange(range))];
+    }];
+  return stops;
+}
+
+static NSDictionary *DraftInfo(SHPickView *view) {
+  SHTextDraft *editor = view.textEditor;
+  if (!editor) return nil;
+  NSRange selection = editor.selectedRange;
+  NSArray *stops = CharacterBoundaries(editor.string);
+  NSUInteger start = [stops indexOfObject:@(selection.location)];
+  NSUInteger end = [stops indexOfObject:@(NSMaxRange(selection))];
+  return @{@"bounds":Coordinates(view.textClip.frame),@"range":@[@(start),@(end)],
+    @"characters":@(stops.count-1),@"can_undo":@(view.textUndo.canUndo)};
+}
+
+static NSDictionary *TraceField(NSDictionary *input, ShatterError error) {
+  if (!Current(input,error)) return nil;
+  SHFrozen *frame = frozen;
+  if (!frame.source || frame.panels.count || frame.inputTrace || frame.pendingMove)
+    return ShatterFail(error,@"busy",@"Open a picture in the background first.");
+  SHPickView *view = frame.fieldView;
+  SHTextDraft *editor = view.textEditor;
+  if (!editor) return ShatterFail(error,@"usage",@"Place text, a callout or an emoji first.");
+  NSString *text = input[@"text"];
+  NSRange range = editor.selectedRange;
+  if ([input[@"replace"] boolValue]) range = NSMakeRange(0,editor.string.length);
+  if (input[@"range"]) {
+    NSArray *stops = CharacterBoundaries(editor.string);
+    NSUInteger start = [input[@"range"][0] unsignedIntegerValue], end = [input[@"range"][1] unsignedIntegerValue];
+    if (start > end || end >= stops.count) return ShatterFail(error,@"usage",@"Keep the range inside the current text.");
+    range.location = [stops[start] unsignedIntegerValue];
+    range.length = [stops[end] unsignedIntegerValue]-range.location;
+  }
+  NSString *expected = [editor.string stringByReplacingCharactersInRange:range withString:text];
+  if ([expected lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 4096)
+    return ShatterFail(error,@"usage",@"Use up to 4096 bytes for a label.");
+  if ([input[@"dry"] boolValue]) return @{@"dry":@YES,@"changed":@NO};
+  NSMutableArray *events = [NSMutableArray array];
+  frame.inputTrace = events;
+  NSDictionary *composition = nil;
+  @try {
+    [editor setSelectedRange:range];
+    if ([input[@"compose"] boolValue]) {
+      [editor setMarkedText:text selectedRange:NSMakeRange(text.length,0) replacementRange:range];
+      [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+      NSRect used = [editor.layoutManager usedRectForTextContainer:editor.textContainer];
+      composition = @{@"marked":@(editor.hasMarkedText),@"field":Coordinates(view.textClip.bounds),
+        @"used":Coordinates(used),@"changes_before_commit":@(events.count)};
+      [editor unmarkText];
+    } else if (text.length || range.length) [editor insertText:text replacementRange:range];
+  } @finally {
+    frame.inputTrace = nil;
+  }
+  if (![editor.string isEqual:expected]) {
+    [view updateTextEditor:YES];
+    return ShatterFail(error,@"failed",@"The text field could not apply that edit.");
+  }
+  return composition ? @{@"events":events,@"composition":composition} : @{@"events":events};
 }
 
 static NSDictionary *TracePointer(NSDictionary *input, ShatterError error) {
@@ -2044,13 +2246,15 @@ static NSDictionary *TracePointer(NSDictionary *input, ShatterError error) {
   NSMutableArray *events = [NSMutableArray array];
   frame.inputTrace = events;
   @try {
-    for (NSUInteger i = 0; i < points.count; i++) {
+    NSUInteger clicks = [input[@"double"] boolValue] ? 2 : 1;
+    for (NSUInteger index = 0; index < points.count * clicks; index++) {
       @autoreleasepool {
+        NSUInteger i = index % points.count;
         NSEventType type = !i ? NSEventTypeLeftMouseDown : i+1 == points.count ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDragged;
         NSPoint screen = NSMakePoint([points[i][0] doubleValue],top-[points[i][1] doubleValue]);
         NSEvent *event = [NSEvent mouseEventWithType:type location:[panel convertPointFromScreen:screen]
           modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:panel.windowNumber
-          context:nil eventNumber:i clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+          context:nil eventNumber:index clickCount:1+index/points.count pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
         if (!i) [view mouseDown:event];
         else if (i+1 == points.count) [view mouseUp:event];
         else [view mouseDragged:event];
@@ -2221,6 +2425,9 @@ void ShatterOpenOverlay(void) {
   ShatterRegisterMain(@"overlay.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return frozen ? [frozen state:input] : @{@"open":@NO,@"display_generation":@(displayGeneration)};
   });
+  ShatterRegisterMain(@"overlay.field", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return TraceField(input,error);
+  });
   ShatterRegisterMain(@"overlay.trace", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return TracePointer(input,error);
   });
@@ -2266,11 +2473,21 @@ void ShatterOpenOverlay(void) {
       NSPoint at = NSMakePoint([model[@"x"] doubleValue],[model[@"y"] doubleValue]);
       frozen.hoverRun = [model[@"mode"] isEqual:@"ruler"] && [model[@"hovering"] boolValue] && NSPointInRect(at,frozen.bounds) ? [frozen runAt:at] : nil;
       frozen.pending = [input[@"pending"] boolValue];
+      frozen.replacing = [input[@"replacing"] unsignedIntegerValue];
       if (!frozen.marks.count) { frozen.preview = nil; frozen.drawn = nil; frozen.previewMask = nil; }
       frozen.revision++;
       for (NSPanel *panel in frozen.panels) {
         SHPickView *view = (SHPickView *)panel.contentView.subviews.lastObject;
         [view updateTextEditor:syncText];
+      }
+      if (frozen.source && !frozen.panels.count && IsLabelDraft(model[@"draft"]) && ![model[@"dragging"] boolValue] && !frozen.fieldView) {
+        frozen.fieldView = [[SHPickView alloc] initWithFrame:(NSRect){NSZeroPoint,frozen.bounds.size}];
+        frozen.fieldView.desktop = frozen.bounds;
+        frozen.fieldView.frameSource = frozen;
+      }
+      if (frozen.fieldView) {
+        [frozen.fieldView updateTextEditor:syncText];
+        if (!frozen.fieldView.textEditor) frozen.fieldView = nil;
       }
       [frozen redraw];
     }

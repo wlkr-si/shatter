@@ -76,7 +76,8 @@ impl Rotation {
     pub fn new(m: &Value, b: Bounds) -> Self {
         let center = match kind(m) {
             _ if m["points"].is_array() => b.center(),
-            "cut" | "line" | "arrow" | "emoji" | "pen" | "marker" => b.center(),
+            "cut" | "line" | "arrow" | "pen" | "marker" => b.center(),
+            "emoji" => [n(m, "x") + n(m, "size") / 2., n(m, "y") + n(m, "size") / 2.],
             "magnify" => [n(&m["to"], "x"), n(&m["to"], "y")],
             _ => [n(m, "x") + n(m, "w") / 2., n(m, "y") + n(m, "h") / 2.],
         };
@@ -524,7 +525,14 @@ pub fn resize(m: &Value, b: Bounds, index: usize, p: Point) -> Value {
         "line" | "arrow" => return if index == 0 { json!({"x":x,"y":y}) } else { json!({"x2":x,"y2":y}) },
         "step" => return json!({"size":(2.*(x-n(m,"x")).abs().max((y-n(m,"y")).abs())).max(4.)}),
         "cut" => return strip(m["x"].is_number(), if index == 0 { b.1 } else { b.0 }, p),
-        "emoji" => return json!({"size":(x-b.0[0]).abs().max((y-b.0[1]).abs()).max(4.)}),
+        "emoji" => {
+            let [w, h] = [b.1[0] - b.0[0], b.1[1] - b.0[1]];
+            let ratio = ((x - b.0[0]) * w + (y - b.0[1]) * h) / (w * w + h * h).max(1.);
+            let old = n(m, "size").max(1.);
+            let size = (ratio * old).round().clamp(4., 8192.);
+            let top = b.0[1] + (h - old) * size / old / 2.;
+            return json!({"size":size,"y":top});
+        }
         "cursor" => return json!({"size":(y-b.0[1]).abs().max(4.)}),
         _ => {}
     }
@@ -651,9 +659,12 @@ impl Frame {
     }
     pub fn bounds(self, e: &Editor, m: &Value) -> Bounds {
         let mut b = bounds(m);
-        if matches!(kind(m), "text" | "callout") {
+        if matches!(kind(m), "text" | "callout" | "emoji") {
             let size = &e.label_sizes[field(m, "id")];
             if size.is_object() {
+                if kind(m) == "emoji" {
+                    b.0[1] += (n(m, "size") - n(size, "h")) / 2.;
+                }
                 b.1 = [b.0[0] + n(size, "w"), b.0[1] + n(size, "h")];
             }
         } else if kind(m) == "cut" {

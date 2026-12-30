@@ -16,6 +16,10 @@ Press **A** before or during the drag. When you let go, the selection stays open
 
 ![The Mark up menu over a dashboard](pictures/markup.png)
 
+Press **T** and click to write. For a callout, press **Shift–T** and drag from the words to the point you want to show. Press **Shift–Return** for a new line, **Return** to place the words or **Escape** to cancel the edit. Press **Shift–S** for numbered steps.
+
+To fix a typo, press **V** and double-click the words. You can also select a label and press **T**. Type to replace it or click inside to change one word. The label stays in its layer and a callout keeps pointing to the same spot.
+
 Press **V** and drag a mark to move it. You can also hold **Option** and drag it while drawing. Pull an end to redirect an arrow. Press the **comma** key to change the selected mark’s color or weight. The highlighter remembers its own color.
 
 ![An arrow selected by its endpoints with the color and weight controls open](pictures/move-arrow.png)
@@ -266,6 +270,27 @@ tools/dev down
 ```
 
 Use `--after-select adjust` to pause on release. Run `tools/dev overlay shot selection.png` to see the selection, then `tools/dev overlay press return` to finish. With a file open, `overlay close` cancels without keeping a picture.
+
+To try a correction, start the private app again and use a background picture. The first Return places the callout. The next edit changes one word without moving the tip.
+
+```sh
+tools/dev up --no-keys
+tools/dev overlay open examples/dashboard.png --after-select adjust
+tools/dev overlay trace '[[27,102],[1173,770]]'
+tools/dev overlay tool callout
+tools/dev overlay trace '[[693,415],[912,504]]'
+tools/dev overlay type 'Peak day' --field
+tools/dev overlay key return
+tools/dev overlay tool select
+tools/dev overlay trace '[[719,429],[719,429]]' --double
+tools/dev overlay type 'Busiest' --range 0 4
+tools/dev overlay key return
+tools/dev overlay shot corrected.png
+tools/dev overlay press return
+tools/dev down
+```
+
+Use `overlay edit-text 1` to reopen the first label by number. The range counts characters from zero and stops before the second position. An emoji made of several joined symbols counts as one character. Use `overlay type '通知' --compose` to check the field while composing and then commit the text.
 
 ## macOS screen access
 

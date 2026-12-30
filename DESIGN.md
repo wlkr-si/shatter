@@ -138,7 +138,7 @@ Highlight the frontmost window at the pointer, including floating panels. When c
 
 Keep the initial drag fast. A tool chosen before the release keeps the selection on screen, ready to draw. Keep the familiar tools in reach and put the rest in **Mark up**. Show the selected mark’s handles on the picture and its color and weight on the plate. Keep the highlighter’s color separate from the pen.
 
-Use the same names for drawing tools in the selector and editor. Keep Arrow and Step active between marks. Label the three crop shapes and show transparent pixels on a quiet checkerboard. Use **1** for actual size and **Command–0** for Fit. Show typed labels on the picture before committing them. Keep the whole label as one undo step. Keep the text visible as it grows near an edge and preserve the draft if it needs more room.
+Use the same names for drawing tools in the selector and editor. Keep Arrow and Step active between marks. Label the three crop shapes and show transparent pixels on a quiet checkerboard. Use **1** for actual size and **Command–0** for Fit. Show typed labels on the picture before committing them. Keep the whole label as one undo step. Keep the text visible as it grows near an edge. Keep a callout’s tip on its subject. If the words cannot fit, show the draft beside the selection until it fits. Double-clicking a label selects its words for replacement. Escape cancels that change and leaves the selection in place.
 
 Outline each selected mark and highlight its row in Layers. Show the count, shared colors and alignment controls together. Keep the final column for even spacing. Turn the alignment axes with the view. Leave room around the selection for resize handles. Place the size label outside that space.
 

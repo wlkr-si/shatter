@@ -86,7 +86,7 @@ priv fn visible_reading(item: shatter.Capture, prior: shatter.EditDocument, priv
 priv fn label_sizes(doc: shatter.EditDocument) -> str needs { World } {
     let labels = doc.marks.filter { mark =>
         let kind = shatter.mark_text(mark, "kind")
-        kind == "text" || kind == "callout"
+        kind == "text" || kind == "callout" || kind == "emoji"
     }
     if labels.is_empty() { return "{}" }
     shatter.native.call("render.measure", "{\"bodies\":true,\"marks\":${std.json.encode(labels)}}")

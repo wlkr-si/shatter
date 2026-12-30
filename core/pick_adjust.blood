@@ -1,7 +1,8 @@
 namespace shatter
 
-@derive(std.Json, Eq)
+@derive(std.Json)
 pub struct PickPose {
+    @std.Json(omit_empty: true) pub layout: Option<PickLabel> = .None
     pub x: i64, pub y: i64, pub x2: i64, pub y2: i64
     @std.Json(omit_empty: true) pub ink: str = ""
     @std.Json(omit_empty: true) pub weight: str = ""
@@ -13,10 +14,29 @@ pub struct PickChange {
     pub area: u64 = 0
     @std.Json(omit_empty: true) pub restore: Option<PickStroke> = .None
     @std.Json(omit_empty: true) pub pose: Option<PickPose> = .None
+    pub replace: bool = false
 }
 
 pub fn PickStroke.pose(m: PickStroke) -> PickPose {
-    PickPose { x: m.x, y: m.y, x2: m.x2, y2: m.y2, ink: m.ink.clone(), weight: m.weight.clone() }
+    PickPose { x: m.x, y: m.y, x2: m.x2, y2: m.y2, ink: m.ink.clone(), weight: m.weight.clone(), layout: m.layout.clone() }
+}
+
+priv fn PickStroke.shift_label(mut m: PickStroke, dx: i64, dy: i64) {
+    if dx == 0 && dy == 0 { return }
+    let .Some(prior) = m.layout else { return }
+    let next = prior.clone()
+    next.body.x += dx
+    next.body.y += dy
+    if next.shape == "rectangle" && next.problem.is_empty() {
+        let b = next.body
+        let a = next.area
+        let margin = if m.kind == "step" { 2 } else { 1 }
+        if b.x >= a.x + margin && b.y >= a.y + margin && b.x+b.w+margin <= a.x+a.w && b.y+b.h+margin <= a.y+a.h {
+            next.at = PickPoint { x: m.x, y: m.y }
+            next.origin = next.at
+        }
+    }
+    m.layout = .Some(next)
 }
 
 priv fn PickStroke.restore_pose(mut m: PickStroke, prior: PickPose) {
@@ -29,6 +49,7 @@ priv fn PickStroke.restore_pose(mut m: PickStroke, prior: PickPose) {
     m.y = prior.y
     m.x2 = prior.x2
     m.y2 = prior.y2
+    m.layout = prior.layout.clone()
     m.ink = prior.ink.clone()
     m.weight = prior.weight.clone()
 }
@@ -40,7 +61,11 @@ priv fn Selection.remember(mut s: Selection, change: PickChange) {
 }
 
 pub fn Selection.revised(mut s: Selection, index: u64, prior: PickPose) {
-    if s.strokes[index].pose() != prior { s.remember(PickChange { index, pose: .Some(prior.clone()) }) }
+    let m = s.strokes[index]
+    let changed = m.x != prior.x || m.y != prior.y || m.x2 != prior.x2 || m.y2 != prior.y2 ||
+        m.ink != prior.ink || m.weight != prior.weight
+    if !changed && m.layout is .Some(now) && prior.layout is .Some(was) { changed = now.dx != was.dx || now.dy != was.dy }
+    if changed { s.remember(PickChange { index, pose: .Some(prior.clone()) }) }
 }
 
 pub fn Selection.append_stroke(mut s: Selection, stroke: PickStroke) {
@@ -49,11 +74,28 @@ pub fn Selection.append_stroke(mut s: Selection, stroke: PickStroke) {
     s.strokes.push(stroke.clone())
 }
 
+pub fn Selection.replace_label(mut s: Selection) {
+    let index = s.editing - 1
+    if index >= s.strokes.len() || !s.draft.visible() { return }
+    let prior = s.strokes[index]
+    if prior.text == s.draft.text && prior.ink == s.draft.ink && prior.weight == s.draft.weight { return }
+    let change = PickChange { index, restore: .Some(prior.clone()), replace: true }
+    s.remember(change)
+    s.strokes[index] = s.draft.clone()
+}
+
 priv fn reverse_pick(mut strokes: Vec<PickStroke>, change: PickChange) -> Option<PickChange> {
     let index = change.index
     let inverse = PickChange { index, area: change.area }
     if change.restore is .Some(mark) {
-        strokes.insert(index, mark.clone()) catch { NotFound {} => return .None }
+        if change.replace {
+            if index >= strokes.len() { return .None }
+            inverse.restore = .Some(strokes[index].clone())
+            inverse.replace = true
+            strokes[index] = mark.clone()
+        } else {
+            strokes.insert(index, mark.clone()) catch { NotFound {} => return .None }
+        }
     } else if change.pose is .Some(pose) {
         if index >= strokes.len() { return .None }
         inverse.pose = .Some(strokes[index].pose())
@@ -66,6 +108,11 @@ priv fn reverse_pick(mut strokes: Vec<PickStroke>, change: PickChange) -> Option
 }
 
 pub fn Selection.rewind(mut s: Selection, redo: bool) -> str {
+    if s.editing > 0 {
+        if redo { return "Finish editing the label first." }
+        s.cancel_label()
+        return ""
+    }
     if !redo && !s.draft.kind.is_empty() {
         if s.draft.visible() { s.undone.push(PickChange { index: s.strokes.len(), restore: .Some(s.draft.clone()) }) }
         s.draft = PickStroke {}
@@ -127,6 +174,13 @@ priv fn PickStroke.anchor_only(m: PickStroke) -> bool {
 }
 
 priv fn PickStroke.limits(m: PickStroke) -> PickBox {
+    if m.layout is .Some(layout) {
+        let box = layout.body
+        if m.kind != "callout" { return box }
+        let x = std.num.min(box.x, m.x2)
+        let y = std.num.min(box.y, m.y2)
+        return PickBox { x, y, w: std.num.max(box.x + box.w, m.x2) - x, h: std.num.max(box.y + box.h, m.y2) - y }
+    }
     if m.anchor_only() { return PickBox { x: m.x, y: m.y } }
     let x = std.num.min(m.x, m.x2)
     let y = std.num.min(m.y, m.y2)
@@ -143,13 +197,14 @@ priv fn PickStroke.limits(m: PickStroke) -> PickBox {
 
 priv fn PickStroke.translate(mut m: PickStroke, dx: i64, dy: i64, r: PickBox) {
     let b = m.limits()
-    let inset = if m.anchor_only() { 1 } else { 0 }
+    let inset = if m.anchor_only() && m.layout.is_none() { 1 } else { 0 }
     let mx = std.num.clamp(dx, std.num.min(0, r.x-b.x), std.num.max(0, r.x+r.w-b.x-b.w-inset))
     let my = std.num.clamp(dy, std.num.min(0, r.y-b.y), std.num.max(0, r.y+r.h-b.y-b.h-inset))
     m.x += mx
     m.y += my
     m.x2 += mx
     m.y2 += my
+    m.shift_label(mx,my)
     for p in mut m.points { p.x += mx; p.y += my }
 }
 
@@ -168,9 +223,8 @@ pub fn Selection.guides(s: Selection) -> str {
     let handles = m.handles()
     if !handles.is_empty() { return "{\"points\":${std.json.encode(handles)}}" }
     let box = m.limits()
-    let margin = if m.kind == "step" { 21 } else { 4 }
-    if m.kind == "step" { box.w = 0; box.h = 0 }
-    if m.label() {
+    let margin = if m.kind == "step" && m.layout.is_none() { 21 } else { 4 }
+    if m.label() && m.layout.is_none() {
         box.w = std.num.max<i64>(24, std.text.char_count(m.text).to_i64()*11)
         box.h = 27
     }

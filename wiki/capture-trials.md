@@ -2,6 +2,19 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.12
+
+- On the settings example, drag from (110, 172) to (720, 472) in Adjust. Place text ten points from the right edge. Drag a callout toward (557, 344) and put step 1 four points from the left edge. Check the words and circle in the saved 610 × 300 picture. Repeat at 2× on a smaller area with two lines of text.
+- In Select, double-click the words, type a correction and press Return. Select the callout and press **T**. Try a different color and weight and press Escape. Repeat and apply. Undo and redo each change. The step remains the third mark, and the tip stays at the same point.
+- Place a cover over the right half of a label. Reopen the left half and copy before pressing Return. The named clipboard and export agreed on all 183,000 pixels. All 9,699 covered pixels were opaque black.
+- Change the first of two labels to match the second. Click the second label with Text. Its words are selected and its typing undo history is empty. Correct a callout, right-click a separate arrow and undo. The arrow came back without losing the correction.
+- Use the [offscreen text field](../docs/guide.md#try-shatter-offscreen) to replace a joined emoji and type just before a period. Compose Japanese text in a one-letter label and in a new 2× callout. Both marked runs fit their fields before commit. No intermediate changes reached the drawing. These checks used the AppKit text system with a background picture. A live input source and its candidate window still need a hands-on pass.
+- Draw an L-shaped outline and place a label at the inner edge. Nudge down and then right with Shift. Save at each position, after Undo and after Redo. The files differed at 516 pixels between positions. Each restored file matched all 264,060 pixels of the corresponding position.
+- Put three emoji near a corner. Turn the area into an ellipse. All three survived the export. In the editor, pull the lower-right grip of the row 15 points to the right and 7 down. The size changed from 36 to 40. In a separate 208 × 19 strip, a step fit at 15 pixels. In an eight-pixel strip the selector asked for more room and accepted the same mark after enlarging the selection.
+- Repeat the [floating panel checks](#what-ran-in-009) and the overlapping windows, thin strips and freehand outline below. The panel, compact strip, window behind and drag across the edge each matched the expected crop exactly.
+
+The signed release ran the full guide in 144 commands. Its 20 generated pictures matched the development pass. Across the guide and eight focused runs, 1,300 samples showed no desktop windows or activations.
+
 ## What ran in 0.0.11
 
 - Start with the [floating panels](#what-ran-in-009). Put another window behind the small panel and try **W**, **Shift–W** and **Return**. Include a second panel with identical bounds, a transparent panel and a control. The cycle visits each visible rectangle once. A one-point drift keeps the chosen window. Dragging across the edge still draws a new rectangle. Try **Command** on release, add a second window and confirm.

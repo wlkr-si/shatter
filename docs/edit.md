@@ -283,6 +283,8 @@ Use `window scroll 200 layer-list` to scroll the layer list separately. Put `--c
 
 ### Draw and edit
 
+To change words before capture, double-click them with Select or use `overlay edit-text N`. Return applies a change to the existing mark. Escape leaves the original in place. A text field has its own typing undo history. After Return, one Undo restores the previous words, style and position. A row of emoji is measured and resized as a whole.
+
 Draw with Pen, Marker or Freeform from the first press through release. Returning to the starting point keeps the loop. A new stroke can start over a previous one. Choose Select to move a mark. Shatter keeps long strokes within 4,096 points by thinning earlier points as the stroke grows.
 
 Text and Callout preview the pending words on the picture. Return, changing tools, switching pages and copying the picture finish a label. Escape discards the draft. Choosing another layer commits the change first. Each label is one edit. When text is selected in the field, Command–C copies that selection.

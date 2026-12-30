@@ -88,7 +88,15 @@ priv fn alignment_axis(mark: Map<str, std.json.Value>, labels: std.json.Value, x
     } else if kind == "emoji" || kind == "cursor" {
         w = if kind == "cursor" { size * 0.65 } else { size }
         h = size
-        if kind == "emoji" { px = x + size / 2.0; py = y + size / 2.0 }
+        if kind == "emoji" {
+            px = x + size / 2.0
+            py = y + size / 2.0
+            if (try labels.get(mark_text(mark, "id"))) is .Ok(body) {
+                w = (body.get("w") ?? .Null).as_f64() ?? size
+                h = (body.get("h") ?? .Null).as_f64() ?? size
+                y += (size - h) / 2.0
+            }
+        }
     } else if kind == "magnify" {
         let to = mark.get("to") ?? .Null
         px = (to.get("x") ?? .Null).as_f64() ?? 0.0

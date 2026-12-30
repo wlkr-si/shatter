@@ -19,7 +19,7 @@ priv struct SharedRows {
     span: i64
 }
 
-@derive(Copy, std.Json)
+@derive(std.Json)
 priv struct PairDetail {
     index: u64
     bar: i64

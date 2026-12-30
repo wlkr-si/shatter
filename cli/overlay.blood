@@ -36,6 +36,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 flags.push(",\"pasteboard\":${shatter.quote(board)}")
             }
             "--shift" => flags.push(",\"shift\":true"),
+            "--double" if action == "trace" || action == "down" => flags.push(",\"double\":true"),
             "--brief" if action == "move" => flags.push(",\"brief\":true"),
             "--control" => flags.push(",\"control\":true"),
             "--option" => flags.push(",\"option\":true"),
@@ -54,6 +55,15 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
             "--front" if action == "open" => flags.push(",\"front\":true"),
             "--replace" if action == "type" => flags.push(",\"replace\":true"),
+            "--field" if action == "type" => flags.push(",\"field\":true"),
+            "--compose" if action == "type" => flags.push(",\"compose\":true"),
+            "--range" if action == "type" => {
+                let first = std.num.parse_u64(args.get(i+1) ?? "") ?? 4097
+                let last = std.num.parse_u64(args.get(i+2) ?? "") ?? 4097
+                if last > 4096 || first > last { return usage("Give the start and end of the range in characters.") }
+                flags.push(",\"range\":[$first,$last]")
+                i += 2
+            }
             "--displays" if action == "open" => {
                 i += 1
                 let list = std.json.decode<Vec<shatter.PickBox>>(args.get(i) ?? "") ?? []
@@ -119,9 +129,9 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "sliders" | "toolbar" | "ruler" | "size" | "shape" | "area" | "combine" | "mode" | "format" | "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"$action\":${shatter.quote(values[0])},$flags}"),
         "type" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"type\",\"text\":${shatter.quote(values[0])},$flags}"),
-        "select" if values.len() == 1 => {
+        "select" | "edit-text" if values.len() == 1 => {
             let n = std.num.parse_u64(values[0]) ?? { return usage("Give a mark number or zero to deselect.") }
-            ask("{\"ask\":\"overlay.act\",\"action\":\"select\",\"mark\":$n,$flags}")
+            ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"mark\":$n,$flags}")
         }
         "style" if values.len() == 1 || values.len() == 2 => {
             let first = values[0]

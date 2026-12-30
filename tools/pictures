@@ -214,6 +214,7 @@ class Demo:
         guide.mkdir()
         for name in ("freehand", "overlay", "markup", "move-arrow"):
             self.ask("metadata", "strip", self.png(name), "--out", guide / f"{name}.png")
+        self.ask("image", "thumb", self.png("compare"), "--max", 1120, "--out", guide / "compare.png")
         for name in ("changes", "redaction", "player", "workflow", "editor", "align", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "repair", "shapes", "finishes"):
             small = self.output / f"{name}-small.png"
             self.ask("image", "thumb", self.png(name), "--max", 1120, "--out", small)

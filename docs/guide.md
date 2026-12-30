@@ -70,7 +70,9 @@ In a picture preview, open **Words**. Select lines to copy them, or correct a li
 
 Choose **Make QR code** to turn the text into a code. If you change the text, choose **Make code** to refresh the preview before **Copy QR**. You can also copy the contents of a detected code directly.
 
-Select two pictures and choose **Compare**. Drag the divider to see more of either picture. Choose **Changes** to read what moved or what words changed. Use the arrow keys to step through the changes. **Compare cutout** compares one picture with its extracted foreground.
+Select the **Before** picture first, then **After**, and choose **Compare**. Drag the divider to see more of either picture. **Swap** reverses the two sides.
+
+Choose **Changes** and use the arrow keys to step through the differences. For a report about one change, turn on **This change only**. **Mark up** keeps a numbered comparison in the Library and opens it in the editor. **Export** writes a PNG with the same choice. **Compare cutout** compares one picture with its extracted foreground.
 
 ![Divider across the old and new versions of a sample dashboard](pictures/compare.png)
 
@@ -103,6 +105,8 @@ For an exact canvas, use `shatter resize first.png second.png --width 800 --heig
 To check a page against a named reference, use `shatter compare approved.png current.png --check --skip 1100 0 100 80 --area chart 400 200 400 200 --out diff.png --json`. This ignores a clock in the top right. The result gives `pass:true` when at least one pixel was compared and none differed beyond the tolerance. Read `pass` even when the command succeeds. The optional output marks the differences. Omit `--check` for a preview, boxes and word changes. These options also work with `since ID`.
 
 Repeat `--area NAME X Y W H` to count changes in up to 32 rectangles, in pixels from the top left. Each changed area gets its own count, even where areas overlap. The overall comparison still covers the whole picture except skipped boxes. With `shatter wait current.png --area chart 400 200 400 200 --area footer 800 600 400 200 --change --timeout 10`, only changes in those areas count. Use `--still 1` in place of `--change` to wait for a full second of quiet in both.
+
+Run `shatter compare before.png after.png --explain --json` to list changes. Count from 1. To keep just the second change, use `shatter compare before.png after.png --change 2 --keep --json`. The returned ID opens in the editor. Use `--out report.png` to write a file. With `--change`, the report highlights only that change and the pixel totals still cover the whole comparison.
 
 ## Mark up and finish a picture
 

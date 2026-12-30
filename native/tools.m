@@ -176,11 +176,11 @@ static void DrawComparisonStrip(CGContextRef strip, CGImageRef image, size_t row
   CGContextDrawImage(strip, CGRectMake(0, (CGFloat)height + row - h, w, h), image);
 }
 
-typedef struct { size_t x, y, right, bottom; } Extent;
+typedef struct { size_t x, y, right, bottom, pixels; } Extent;
 
 static Extent ClipArea(NSDictionary *box, size_t w, size_t h) {
   size_t x = MIN(w, [box[@"x"] unsignedIntegerValue]), y = MIN(h, [box[@"y"] unsignedIntegerValue]);
-  return (Extent){x, y, x + MIN(w-x, [box[@"w"] unsignedIntegerValue]), y + MIN(h-y, [box[@"h"] unsignedIntegerValue])};
+  return (Extent){x, y, x + MIN(w-x, [box[@"w"] unsignedIntegerValue]), y + MIN(h-y, [box[@"h"] unsignedIntegerValue]), 0};
 }
 
 static void MaskArea(uint8_t *mask, size_t w, Extent r, uint8_t value) {
@@ -320,20 +320,23 @@ static BOOL SoftEdge(const uint32_t *p, int stride, uint32_t target, int radius)
 }
 
 static void IncludePixel(Extent *box, size_t x, size_t y) {
-  if (!box->right) *box = (Extent){x,y,x+1,y+1};
+  if (!box->right) *box = (Extent){x,y,x+1,y+1,0};
   else {
     box->x = MIN(box->x,x);
     box->right = MAX(box->right,x+1);
     box->bottom = y+1;
   }
+  box->pixels++;
 }
 
-static NSArray *ChangedTiles(NSData *cells) {
+static NSArray *ChangedTiles(NSData *cells, NSMutableArray *counts) {
   const Extent *bounds = cells.bytes;
   NSMutableArray *tiles = [NSMutableArray array];
   for (size_t i = 0; i < cells.length/sizeof(Extent); i++) {
     Extent r = bounds[i];
-    if (r.right) [tiles addObject:PixelBox(CGRectMake(r.x,r.y,r.right-r.x,r.bottom-r.y))];
+    if (!r.right) continue;
+    [tiles addObject:PixelBox(CGRectMake(r.x,r.y,r.right-r.x,r.bottom-r.y))];
+    if (counts) [counts addObject:@(r.pixels)];
   }
   return tiles;
 }
@@ -412,8 +415,10 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
   int brightness = 0;
   for (int i = 0; i < 3; i++) brightness += ((const uint8_t *)b)[i] - ((const uint8_t *)a)[i];
   if (small) CGContextRelease(small);
+  NSMutableArray *counts = [NSMutableArray array];
+  NSArray *tiles = ChangedTiles(cells,counts);
   return @{@"brightness":@(brightness), @"motion":PixelBox(from), @"dx":@(delta.dx), @"dy":@(delta.dy), @"scaled":@(scaled),
-           @"smoothed":@(soft), @"residual":@(residual), @"largest":@(largest), @"tiles":ChangedTiles(cells)};
+           @"smoothed":@(soft), @"residual":@(residual), @"largest":@(largest), @"tiles":tiles, @"tile_pixels":counts};
 }
 
 static void ComparisonTitle(CGContextRef c, NSString *title, CGFloat x, CGFloat y, CGFloat size, BOOL bright) {
@@ -642,7 +647,7 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
                                     @"equal": @((BOOL)(changed == 0)), @"similarity": @(count ? 1.0 - (double)changed/count : 1.0),
                                     @"w": @(w), @"h": @(h)} mutableCopy];
   if (alignment) [result addEntriesFromDictionary:alignment];
-  else result[@"tiles"] = ChangedTiles(cells);
+  else result[@"tiles"] = ChangedTiles(cells,nil);
   if (explain || (check && (aw != bw || ah != bh))) {
     result[@"left_size"] = @[@(aw), @(ah)];
     result[@"right_size"] = @[@(bw), @(bh)];

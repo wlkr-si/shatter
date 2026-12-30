@@ -117,7 +117,7 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
     while i < args.len() {
         let option = args[i]
         i += 1
-        if option == "--check" || option == "--explain" {
+        if option == "--check" || option == "--explain" || option == "--keep" {
             let flag = option[2..option.len()]
             if shatter.flag(request, flag) { return usage("Use $option only once.") }
             request = shatter.put(request, flag, "true")
@@ -140,7 +140,7 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
             }
             "--out" => { request = shatter.put_text(request, key, absolute(value)) }
             "--view" => { request = shatter.put_text(request, key, value) }
-            "--max" | "--tolerance" | "--divider" => {
+            "--max" | "--tolerance" | "--divider" | "--change" => {
                 let number = std.num.parse_u64(value) ?? return usage("Give a whole number for $option.")
                 request = shatter.put(request, key, "$number")
             }

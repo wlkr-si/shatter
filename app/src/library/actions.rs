@@ -15,7 +15,7 @@ impl Window {
         let l = &mut self.library;
         let ids = if action == "restore" {
             l.undo.clone()
-        } else if action == "copy" {
+        } else if matches!(action, "copy" | "compare") {
             l.pick_order.clone()
         } else {
             l.visible.iter().map(|&i| l.items[i].id()).filter(|id| l.picks.contains(*id)).map(str::to_owned).collect()

@@ -1083,6 +1083,7 @@ pub fn name(v: &Value) -> &str {
         filename.strip_prefix("Shatter-").and_then(|rest| rest.strip_prefix(id)).is_some_and(|suffix| matches!(suffix, "" | ".png" | ".mp4"))
             || matches!(source, "region" | "file-region" | "window" | "screen" | "display" | "all") && filename.strip_suffix(".png") == Some(source)
             || source == "overlay" && filename == "Selection.png"
+            || source == "compare" && filename == "Comparison.png"
             || matches!(source, "record" | "sample") && filename.starts_with("record-") && filename.ends_with(".mp4");
     if !filename.trim().is_empty() && !generated {
         return filename;
@@ -1091,6 +1092,7 @@ pub fn name(v: &Value) -> &str {
         "region" | "file-region" | "overlay" => "Area",
         "screen" | "display" | "all" => "Screen",
         "window" => "Window",
+        "compare" => "Comparison",
         _ if v["kind"] == "video" => "Recording",
         _ => "Picture",
     })

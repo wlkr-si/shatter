@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.16
+
+Use the settings example as Before. For After, use the on style of the first switch on the middle row and change the clock from 9:41 to 9:47. Import After first. Select Before and After in that order. In 0.0.15, Changes exported the exact reverse of the requested pair. Now both views follow selection order. Swap in each view and compare both exports with the explicit command in each direction. Both matched pixel for pixel.
+
+In Changes press Right to reach the 64 × 38 switch. Check This change only. Go to Divider and back to Changes, then swap twice. Both the selected change and the checkbox survived. The single-change export and the image opened by Mark up were both 2505 × 951. Each matched a comparison that skipped the clock at (360, 650), 410 × 60. An arrow survived closing and reopening. Undo restored the clean report. The edited card kept the title Comparison.
+
+A changed source blocked Mark up. An invalid number, duplicate option, conflicting destination and a dry run left the Library alone. The two copies of an identical dashboard produced a no-differences report. The controls fit at 720 × 500 in both themes. Fast presses by key and by coordinate both opened Compare. Seven signed runs and 145 guide commands recorded 1,475 observations with no visible window or activation.
+
 ## What ran in 0.0.15
 
 On the dashboard, draw from (40, 200) to (412, 380), add (788, 200) to (1160, 380), and press Return. Open that picture in the 1120 × 760 editor at Fit. Press T at (416, 403) and enter “Sales per order”. In 0.0.14 the label existed in the layer list and changed zero pixels. Now it paints 3,386 pixels. Draw an arrow from (228, 440) to (663, 407). The shaft crosses every column of the 376-pixel gap. The label alone and both marks together matched exports on a named offscreen pasteboard. Undo to the bare image left all gap channels at zero. Both cards matched the selected source pixels exactly.

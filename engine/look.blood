@@ -183,13 +183,22 @@ pub fn look(request: str) -> str needs { World } {
     checked_look(revision, input, result)
 }
 
+priv fn explain_comparison(request: str) -> bool {
+    shatter.flag(request, "explain") || shatter.flag(request, "keep") || !shatter.field(request, "change").is_null()
+}
+
 priv fn compare_issue(request: str) -> str {
-    for key in ["check", "explain"] {
+    for key in ["check", "explain", "keep"] {
         let value = shatter.field(request, key)
         if !value.is_null() && !value.is_bool() { return "Set $key to true or false." }
     }
     let mode = shatter.field(request, "view")
-    if shatter.flag(request, "explain") && !mode.is_null() { return "Choose --explain or a comparison view." }
+    if explain_comparison(request) && !mode.is_null() { return "Choose a numbered comparison or a comparison view." }
+    if shatter.flag(request, "keep") && !shatter.field(request, "out").is_null() { return "Choose --keep for the Library or --out for a PNG." }
+    let change = shatter.field(request, "change")
+    if !change.is_null() && ((change.as_u64() ?? 0) < 1 || (change.as_u64() ?? 0) > 64) {
+        return "Choose a change number from 1 to 64."
+    }
     if !mode.is_null() {
         let choice = mode.as_str() ?? ""
         if choice != "changes" && choice != "overlay" && choice != "side" && choice != "mask" && choice != "reveal" {
@@ -460,6 +469,7 @@ priv fn explain_changes(result: str, left: str, right: str, read: bool) -> str n
         changes.push(PictureChange { kind: "moved", left: moved, right: moved_box(moved, dx, dy), summary: motion_summary(dx, dy) })
     }
     let areas = shatter.changed_areas(remainder)
+    let counts = std.json.decode<Vec<u64>>(shatter.field(result, "tile_pixels").encode()) ?? []
     let truncated = changes.len() + areas.len() > 64
     let theme = false
     for area in areas {
@@ -470,6 +480,12 @@ priv fn explain_changes(result: str, left: str, right: str, read: bool) -> str n
                 let shifted = moved_box(area, dx, dy)
                 if shifted.x >= 0 && shifted.y >= 0 && shifted.x + shifted.w <= last.w && shifted.y + shifted.h <= last.h { shifted } else { area }
             } else { area }
+        let pixels: u64 = 0
+        if counts.len() == tiles.len() {
+            for i in 0..tiles.len() {
+                if change_intersects(area, tiles[i]) { pixels += counts[i] }
+            }
+        }
         let kind = "area"
         let summary = "Area changed"
         if area.w <= 3 && area.h >= 8 && area.h <= 90 {
@@ -477,7 +493,7 @@ priv fn explain_changes(result: str, left: str, right: str, read: bool) -> str n
             summary = "Thin vertical line changed"
         } else if option_count(result, "largest", 0) <= 12 && residual > 0 {
             summary = "Small pixel differences"
-        } else if !band.valid() && areas.len() == 1 && residual * 100 > (area.w * area.h).to_u64() * 82 {
+        } else if pixels * 100 > (area.w * area.h).to_u64() * 82 {
             let brightness = shatter.field(result, "brightness").as_i64() ?? 0
             kind = "color"
             theme = area == base && first == last && brightness.abs() > 300
@@ -517,19 +533,26 @@ priv fn compare_pictures(request: str, sources: Vec<SourceRevision>) -> str need
     let reply = comparison_reply(request, path)
     let keep = false
     defer { if !keep { discard_preview(reply) } }
-    let lock = state_lock()?
-    defer { std.sys.Fs.close(move lock) ?? () }
-    let issue = check_sources(sources)
-    if !issue.is_empty() { return issue }
-    if !picture_unchanged(left, before) || !picture_unchanged(right, after) {
-        return shatter.refuse("conflict", "A picture changed during comparison. Try again.")
+    {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let issue = check_sources(sources)
+        if !issue.is_empty() { return issue }
+        if !picture_unchanged(left, before) || !picture_unchanged(right, after) {
+            return shatter.refuse("conflict", "A picture changed during comparison. Try again.")
+        }
+        if !shatter.text(reply, "error").is_empty() { return reply.clone() }
+        if !out.is_empty() {
+            let published = move_copy(path, out)
+            let code = shatter.text(published, "code")
+            if code == "conflict" { return shatter.refuse(code, "Choose a new output file.") }
+            if !code.is_empty() { return shatter.refuse(code, "Could not publish the comparison.") }
+        }
     }
-    if !shatter.text(reply, "error").is_empty() { return reply.clone() }
-    if !out.is_empty() {
-        let published = move_copy(path, out)
-        let code = shatter.text(published, "code")
-        if code == "conflict" { return shatter.refuse(code, "Choose a new output file.") }
-        if !code.is_empty() { return shatter.refuse(code, "Could not publish the comparison.") }
+    if shatter.flag(request, "keep") {
+        let item = ingest(path, r#"{"source":"compare","name":"Comparison.png"}"#, sources)
+        if !shatter.text(item, "error").is_empty() { return item }
+        return shatter.put(item, "comparison", reply)
     }
     keep = true
     reply.clone()
@@ -545,7 +568,8 @@ priv fn comparison_reply(request: str, path: str) -> str needs { World } {
     let skip = std.json.decode<Vec<shatter.PickBox>>(shatter.field(request, "skip").encode()) ?? []
     let out = shatter.text(request, "out")
     let mode = shatter.field(request, "view").as_str() ?? "changes"
-    let explain = shatter.flag(request, "explain")
+    let explain = explain_comparison(request)
+    let report = !out.is_empty() || shatter.flag(request, "keep")
     let check = shatter.flag(request, "check") || explain
     let tolerance = option_count(request, "tolerance", 0)
     let job = "{\"left\":${shatter.quote(left)},\"right\":${shatter.quote(right)},\"skip\":${std.json.encode(skip)},\"tolerance\":$tolerance,\"view\":${shatter.quote(mode)}}"
@@ -569,9 +593,18 @@ priv fn comparison_reply(request: str, path: str) -> str needs { World } {
             let read = !shatter.flag(request, "check") && skip.is_empty() && !edited_comparison(left) && !edited_comparison(right)
             details = explain_changes(result, left, right, read)
             if !shatter.text(details, "error").is_empty() { return details }
-            if !out.is_empty() {
-                let report = shatter.put(shatter.put_text(job, "out", path), "report", details)
-                let saved = shatter.native.call("image.compare", report)
+            let selected = option_count(request, "change", 0)
+            if selected > 0 {
+                let changes = shatter.field(details, "changes")
+                let .Ok(item) = try changes.at(selected - 1) else { return shatter.refuse("not-found", "This comparison has no change $selected.") }
+                details = shatter.put(details, "changes", "[${item.encode()}]")
+                details = shatter.put(details, "selected_change", "$selected")
+                details = shatter.put(details, "change_count", "${changes.len()}")
+                details = shatter.without_fields(details, ["truncated"])
+            }
+            if report {
+                let numbered = shatter.put(shatter.put_text(job, "out", path), "report", details)
+                let saved = shatter.native.call("image.compare", numbered)
                 if !shatter.text(saved, "error").is_empty() { return saved }
             }
         }
@@ -580,7 +613,7 @@ priv fn comparison_reply(request: str, path: str) -> str needs { World } {
         let same_size = shatter.field(result, "left_size").encode() == shatter.field(result, "right_size").encode()
         let pass = same_size && pixels > 0 && different == 0
         let summary = "{\"pass\":$pass,\"different\":$different,\"pixels\":$pixels,\"changed\":${!out.is_empty()}}"
-        if explain { summary = shatter.copy_fields(summary, details, ["changes", "alignment", "smoothed", "residual", "ocr", "truncated", "note"]) }
+        if explain { summary = shatter.copy_fields(summary, details, ["changes", "alignment", "smoothed", "residual", "ocr", "truncated", "note", "selected_change", "change_count"]) }
         summary = shatter.copy_fields(summary, result, ["left_size", "right_size", "areas"])
         if pixels == 0 { summary = shatter.put_text(summary, "reason", "No pixels were compared.") }
         if !out.is_empty() { summary = shatter.put_text(summary, "out", out) }

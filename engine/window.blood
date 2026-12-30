@@ -30,6 +30,15 @@ priv struct EditorImage { id: str, pixels: Vec<f64>, rect: Vec<f64>, viewport: V
 priv struct Screen { page: str, revision: u64, width: u64, height: u64, parts: Vec<Part>, image: Option<EditorImage> = .None }
 
 @derive(std.Json)
+priv struct Comparison {
+    before: str = ""
+    after: str = ""
+    view: str = "divider"
+    change: u64 = 0
+    only: bool = false
+}
+
+@derive(std.Json)
 priv struct Window {
     open: bool
     page: str = ""
@@ -44,6 +53,7 @@ priv struct Window {
     @std.Json(omit_empty: true) alert: str = ""
     @std.Json(omit_empty: true) alert_id: str = ""
     @std.Json(omit_empty: true) image: Option<EditorImage> = .None
+    @std.Json(omit_empty: true) comparison: Option<Comparison> = .None
     changed: bool = false
 }
 
@@ -677,6 +687,23 @@ priv fn Screen.editor_id(s: Screen) -> str {
     ""
 }
 
+priv fn Screen.comparison(s: Screen) -> Option<Comparison> {
+    if s.page != "library" || !s.parts.any({ p => p.key == "compare-view" }) { return .None }
+    let pair = Comparison {}
+    for part in s.parts {
+        let key = part.key
+        if key.starts_with("compare-before-") { pair.before = key[15..].clone() }
+        else if key.starts_with("compare-after-") { pair.after = key[14..].clone() }
+        else if key == "compare-divider-view" { pair.view = "changes" }
+        else if key.starts_with("compare-only-") || key.starts_with("compare-all-") {
+            pair.only = key.starts_with("compare-only-")
+            let start = if pair.only { 13 } else { 12 }
+            pair.change = std.num.parse_u64(key[start..]) ?? 0
+        }
+    }
+    if pair.before.is_empty() || pair.after.is_empty() { .None } else { .Some(pair) }
+}
+
 priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowError } {
     let door = window_door()
     let app = bundle_of()
@@ -701,7 +728,8 @@ priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowErro
     let ready = s.parts.any({ p => p.key == "window-ready" })
     let offscreen = s.parts.any({ p => p.key == "window-offscreen" })
     let id = s.editor_id()
-    Window { open: true, id, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id, image: s.image }
+    let comparison = s.comparison()
+    Window { open: true, id, comparison, page: s.page, width: s.width, height: s.height, door, app, running: true, offscreen, busy: !ready && s.parts.any({ p => p.key == "working" }), alert, alert_id, image: s.image }
 }
 
 priv fn page_named(page: str) -> str fails { WindowError } {

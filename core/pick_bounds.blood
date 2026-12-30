@@ -49,8 +49,11 @@ priv fn Selection.area_handles(s: Selection) -> Vec<AreaHandle> {
     let r = s.rect
     let b = s.bounds
     let handles: Vec<AreaHandle> = []
-    if !s.fixed || s.size.valid() || !r.valid() || s.mode != "capture" || s.tool != "select" || s.selected != 0 { return handles }
+    if !s.fixed || s.size.valid() || !r.valid() || s.mode != "capture" || s.tool != "select" || s.grab.is_some() { return handles }
     let compact = r.w < 22 || r.h < 22
+    let selected = s.selected > 0 && s.selected <= s.strokes.len()
+    let over_mark = selected && !grip_at(s.strokes[s.selected-1],s.x,s.y).is_empty()
+    let straight = !compact && s.shape == "rectangle"
     let distance = 51i64
     let nearest = 0u64
     for dy in [-1i64, 0, 1] {
@@ -58,9 +61,17 @@ priv fn Selection.area_handles(s: Selection) -> Vec<AreaHandle> {
             if dx == 0 && dy == 0 || compact && dx != 0 && dy != 0 { continue }
             let x = grip_position(r.x, r.w, dx, b.x, b.x + b.w)
             let y = grip_position(r.y, r.h, dy, b.y, b.y + b.h)
-            let mx = span(x, s.x)
-            let my = span(y, s.y)
-            if mx <= 5 && my <= 5 && mx * mx + my * my < distance {
+            let along_x = straight && dx == 0 && s.x > r.x + 5 && s.x < r.x + r.w - 5
+            let along_y = straight && dy == 0 && s.y > r.y + 5 && s.y < r.y + r.h - 5
+            let mx = if along_x { 0 } else { span(x, s.x) }
+            let my = if along_y { 0 } else { span(y, s.y) }
+            let near = !over_mark && !s.space && mx <= 5 && my <= 5
+            if selected && !grip_at(s.strokes[s.selected-1],x,y).is_empty() {
+                if !near { continue }
+                if along_x { x = s.x }
+                if along_y { y = s.y }
+            }
+            if near && mx * mx + my * my < distance {
                 nearest = handles.len()
                 distance = mx * mx + my * my
             }

@@ -14,6 +14,7 @@ pub struct PickChange {
     pub area: u64 = 0
     @std.Json(omit_empty: true) pub restore: Option<PickStroke> = .None
     @std.Json(omit_empty: true) pub pose: Option<PickPose> = .None
+    @std.Json(omit_empty: true) pub boundary: Option<PickArea> = .None
     pub replace: bool = false
 }
 
@@ -107,6 +108,59 @@ priv fn reverse_pick(mut strokes: Vec<PickStroke>, change: PickChange) -> Option
     .Some(inverse)
 }
 
+priv fn PickArea.region_change(area: PickArea, replace: bool, slot: u64, reuse_outline: bool) -> PickChange {
+    let saved = PickArea { rect: area.rect, shape: area.shape.clone(), size: area.size, untrimmed: area.untrimmed }
+    if !reuse_outline {
+        saved.outline = area.outline.clone()
+        saved.points = area.points.clone()
+    }
+    saved.strokes = if replace { area.strokes.clone() } else { [m.clone() for m in area.strokes if m.label() || m.kind == "step"] }
+    PickChange { index: 0, area: slot, boundary: .Some(saved), replace }
+}
+
+pub fn Selection.remember_region(mut s: Selection, prior: PickArea) {
+    if s.mode != "capture" || !prior.rect.valid() || !s.fixed { return }
+    let replaced = prior.strokes.len() != s.strokes.len()
+    if !replaced && s.rect == prior.rect && s.shape == prior.shape && s.points == prior.points { return }
+    let reuse = s.shape == "freehand" && prior.shape == s.shape && s.outline.is_some()
+    s.remember(prior.region_change(replaced, 0, reuse))
+    if replaced { s.number_steps() }
+}
+
+priv fn Selection.reverse_region(mut s: Selection, change: PickChange, prior: PickArea) -> Option<PickChange> {
+    if change.area > s.areas.len() { return .None }
+    let active = change.area == 0
+    let current = if active { s.current_region() } else { s.areas[change.area-1].clone() }
+    let reuse = prior.shape == "freehand" && prior.points.is_empty()
+    let inverse = current.region_change(change.replace, change.area, reuse)
+    let restored = prior.clone()
+    if reuse {
+        let .Some(base) = current.outline else { return .None }
+        restored.points = base.project(prior.rect)
+        restored.outline = .Some(base.clone())
+    }
+    if !change.replace {
+        let i = 0u64
+        for mark in mut current.strokes {
+            if !mark.label() && mark.kind != "step" { continue }
+            if i >= prior.strokes.len() { return .None }
+            mark = prior.strokes[i].clone()
+            i += 1
+        }
+        if i != prior.strokes.len() { return .None }
+        restored.strokes = move current.strokes
+    }
+    if active {
+        s.restore_region(restored)
+        s.redraw_freehand = false
+        s.snapped = false
+        s.window = .None
+        s.tool = "select"
+    } else { s.areas[change.area-1] = move restored }
+    s.number_steps()
+    .Some(inverse)
+}
+
 pub fn Selection.rewind(mut s: Selection, redo: bool) -> str {
     if s.editing > 0 {
         if redo { return "Finish editing the label first." }
@@ -118,18 +172,19 @@ pub fn Selection.rewind(mut s: Selection, redo: bool) -> str {
         s.draft = PickStroke {}
         return ""
     }
-    if redo && (s.undone.is_empty() || s.draft.visible()) { return "There are no marks to redo." }
+    if redo && (s.undone.is_empty() || s.draft.visible()) { return "There is nothing to redo." }
     let change = if redo {
-        s.undone.pop() ?? { return "There are no marks to redo." }
+        s.undone.pop() ?? { return "There is nothing to redo." }
     } else if !s.history.is_empty() {
-        s.history.pop() ?? { return "There are no marks to undo." }
+        s.history.pop() ?? { return "There is nothing to undo." }
     } else if !s.strokes.is_empty() { PickChange { index: s.strokes.len()-1 } }
-    else { return "There are no marks to undo." }
-    let inverse: Option<PickChange> = if change.area == 0 { reverse_pick(mut s.strokes, change) }
+    else { return "There is nothing to undo." }
+    let inverse: Option<PickChange> = if change.boundary is .Some(prior) { s.reverse_region(change, prior) }
+        else if change.area == 0 { reverse_pick(mut s.strokes, change) }
         else if change.area <= s.areas.len() { reverse_pick(mut s.areas[change.area-1].strokes, change) }
         else { .None }
     let .Some(next) = inverse else { return "That mark has changed." }
-    if !change.replace && change.pose.is_none() { s.number_steps() }
+    if !change.replace && change.pose.is_none() && change.boundary.is_none() { s.number_steps() }
     if redo { s.history.push(next) } else { s.undone.push(next) }
     s.draft = PickStroke {}
     s.selected = if change.area == 0 && change.pose.is_some() { change.index + 1 } else { 0 }

@@ -7,6 +7,8 @@ pub struct PickArea {
     pub points: Vec<PickPoint> = []
     pub strokes: Vec<PickStroke> = []
     @std.Json(omit_empty: true) pub outline: Option<PickOutline> = .None
+    @std.Json(omit_empty: true) pub size: Option<PickBox> = .None
+    @std.Json(omit_empty: true) pub untrimmed: Option<PickBox> = .None
 }
 
 pub fn PickBox.union(a: PickBox, b: PickBox) -> PickBox {
@@ -47,6 +49,15 @@ pub fn Selection.area(s: Selection) -> PickArea {
     PickArea { rect: s.rect, shape: s.shape.clone(), points: s.points.clone(), strokes }
 }
 
+pub fn Selection.current_region(s: Selection) -> PickArea {
+    if !s.fixed { return PickArea {} }
+    let area = s.area()
+    if s.size.valid() { area.size = .Some(s.size) }
+    if s.trimmed == s.rect && s.untrimmed.valid() { area.untrimmed = .Some(s.untrimmed) }
+    area.outline = s.outline.clone()
+    area
+}
+
 pub fn Selection.ordered_areas(s: Selection) -> Vec<PickArea> {
     let areas = s.areas.clone()
     if s.fixed || s.window.is_some() || areas.is_empty() {
@@ -58,8 +69,7 @@ pub fn Selection.ordered_areas(s: Selection) -> Vec<PickArea> {
 priv fn Selection.keep_area(mut s: Selection) -> str {
     if !s.label_warning().is_empty() { return "Enlarge this area or adjust its marks first." }
     s.commit_stroke()
-    let area = s.area()
-    area.outline = s.outline.clone()
+    let area = s.current_region()
     let n = s.active_area
     s.areas.insert(n-1, area) catch { NotFound {} => return "Choose an area first." }
     s.reassign_strokes(0,n)
@@ -79,16 +89,8 @@ priv fn Selection.take_area(mut s: Selection, n: u64) -> str {
     s.reassign_strokes(n,0)
     s.active_area = n
     s.redraw_freehand = false
-    s.rect = previous.rect
-    s.shape = previous.shape
-    s.outline = previous.outline
-    s.points = previous.points
-    s.strokes = previous.strokes
-    s.fixed = true
-    s.size = PickBox {}
+    s.restore_region(previous)
     s.window = .None
-    s.untrimmed = PickBox {}
-    s.trimmed = PickBox {}
     s.more = false
     s.next_tool = ""
     if s.aspect { s.ratio = s.rect }
@@ -124,6 +126,7 @@ pub fn Selection.change_area(mut s: Selection, key: str) -> str {
             if key == "freehand" && s.fixed {
                 s.redraw_freehand = true
             } else if key != s.shape {
+                let prior = s.current_region()
                 if key == "freehand" {
                     s.rect = PickBox {}
                     s.fixed = false
@@ -132,6 +135,7 @@ pub fn Selection.change_area(mut s: Selection, key: str) -> str {
                 s.shape = key.clone()
                 s.outline = .None
                 s.points.clear()
+                s.remember_region(prior)
             }
             s.more = false
         }

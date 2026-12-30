@@ -319,7 +319,9 @@ static NSUInteger displayGeneration;
 
 - (NSDictionary *)state:(NSDictionary *)input {
   NSPoint p = NSMakePoint([_selection[@"x"] doubleValue], [_selection[@"y"] doubleValue]);
-  BOOL partial = _trackDraft && [input[@"action"] isEqual:@"move"] && (!input[@"button"] || [input[@"button"] isEqual:@"left"]);
+  BOOL move = [input[@"action"] isEqual:@"move"] && (!input[@"button"] || [input[@"button"] isEqual:@"left"]);
+  BOOL partial = _trackDraft && move;
+  BOOL motion = move && [_selection[@"dragging"] boolValue];
   BOOL brief = [input[@"event"] isEqual:@"overlay.input"] || (partial && [_selection[@"dragging"] boolValue]);
   NSMutableDictionary *reply = [@{@"open":@YES, @"front":(_panels.count ? @YES : @NO), @"selection":_selection,
     @"rect":_selection[@"rect"] ?: @{}, @"scale":@(_scale),
@@ -333,11 +335,13 @@ static NSUInteger displayGeneration;
   }
   reply[@"selection_scale"] = @((NSInteger)MAX(1,[self scaleFor:_extent]));
   if (_displays) reply[@"displays"] = _displays;
-  if (partial) {
+  if (partial || motion) {
     NSMutableDictionary *draft = [_selection mutableCopy];
-    [draft removeObjectsForKeys:@[@"strokes",@"points",@"history",@"undone"]];
+    [draft removeObjectsForKeys:@[@"history",@"undone",@"before_drag"]];
+    if (partial) [draft removeObjectsForKeys:@[@"strokes",@"points"]];
     reply[@"selection"] = draft;
-    reply[@"draft_only"] = @YES;
+    reply[@"draft_only"] = @(partial);
+    reply[@"motion_only"] = @(motion);
   } else if (!brief) reply[@"marks"] = _marks ?: @[];
   reply[@"extent"] = Coordinates(_extent);
   reply[@"shape"] = _selection[@"shape"] ?: @"rectangle";
@@ -2471,10 +2475,13 @@ void ShatterOpenOverlay(void) {
       return ShatterFail(error, @"usage", @"Supply a selection within the frozen picture.");
     }
     BOOL partial = [input[@"draft_only"] boolValue];
-    if (partial) {
-      if (!frozen.trackDraft) return ShatterFail(error,@"conflict",@"The selection changed. Read the current overlay state.");
+    BOOL motion = [input[@"motion_only"] boolValue];
+    if (partial || motion) {
+      if ((partial && !frozen.trackDraft) || (motion && ![frozen.selection[@"dragging"] boolValue]))
+        return ShatterFail(error,@"conflict",@"The selection changed. Read the current overlay state.");
       NSMutableDictionary *merged = [model mutableCopy];
-      for (NSString *key in @[@"strokes",@"points",@"history",@"undone"]) merged[key] = frozen.selection[key];
+      for (NSString *key in @[@"history",@"undone",@"before_drag"]) merged[key] = frozen.selection[key];
+      if (partial) for (NSString *key in @[@"strokes",@"points"]) merged[key] = frozen.selection[key];
       model = merged;
     }
     BOOL changed = ![model isEqual:frozen.selection];

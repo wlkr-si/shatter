@@ -58,7 +58,7 @@ pub struct PickStroke {
     pub path: str = ""
 }
 
-@derive(Copy, std.Json)
+@derive(Copy, std.Json, Eq)
 pub struct PickPoint { pub x: i64, pub y: i64 }
 
 @derive(std.Json)
@@ -72,6 +72,7 @@ pub fn Selection.use_size(mut s: Selection, size: PickBox) -> str {
     if !size.valid() || size.w > s.bounds.w || size.h > s.bounds.h { return "Choose a positive size that fits the picture." }
     let problem = s.choose("select")
     if !problem.is_empty() { return problem }
+    let prior = s.current_region()
     if s.shape == "freehand" {
         s.shape = "rectangle"
         s.outline = .None
@@ -82,11 +83,15 @@ pub fn Selection.use_size(mut s: Selection, size: PickBox) -> str {
     s.size = PickBox { w: size.w, h: size.h }
     s.rect = slide(s.size, x, y, s.bounds)
     s.fixed = true
+    s.remember_region(prior)
     s.more = false
     ""
 }
 
 priv fn Selection.shift_outline(mut s: Selection, old: PickBox) {
+    if s.shape == "freehand" && s.outline.is_none() && s.rect != old && old.valid() {
+        s.outline = .Some(PickOutline { rect: old, points: s.points.clone() })
+    }
     let dx = s.rect.x - old.x
     let dy = s.rect.y - old.y
     for p in mut s.points {
@@ -104,20 +109,26 @@ priv fn has_outline(points: Vec<PickPoint>) -> bool {
     points.any { c => (b.x-a.x)*(c.y-a.y) != (b.y-a.y)*(c.x-a.x) }
 }
 
+pub fn PickOutline.project(base: PickOutline, box: PickBox) -> Vec<PickPoint> {
+    let r = base.rect
+    let points: Vec<PickPoint> = []
+    if !r.valid() || !box.valid() { return points }
+    for p in base.points {
+        points.push(PickPoint {
+            x: box.x + ((p.x - r.x) * box.w + r.w / 2) / r.w
+            y: box.y + ((p.y - r.y) * box.h + r.h / 2) / r.h
+        })
+    }
+    points
+}
+
 priv fn Selection.resize_outline(mut s: Selection, old: PickBox) {
     if s.shape != "freehand" || s.rect == old || !old.valid() { return }
     let box = s.rect
     if !box.valid() { s.rect = old; return }
     if s.outline.is_none() { s.outline = .Some(PickOutline { rect: old, points: s.points.clone() }) }
     if s.outline is .Some(base) {
-        let r = base.rect
-        let points: Vec<PickPoint> = []
-        for p in base.points {
-            points.push(PickPoint {
-                x: box.x + ((p.x - r.x) * box.w + r.w / 2) / r.w
-                y: box.y + ((p.y - r.y) * box.h + r.h / 2) / r.h
-            })
-        }
+        let points = base.project(box)
         if has_outline(points) { s.points = move points }
         else { s.rect = old }
     }
@@ -514,12 +525,22 @@ priv fn Selection.area_at(s: Selection, inside: bool) -> u64 {
 priv fn Selection.restore_pick(mut s: Selection) {
     let prior = move s.before_drag
     s.before_drag = PickArea {}
+    s.restore_region(prior)
+}
+
+pub fn Selection.restore_region(mut s: Selection, prior: PickArea) {
     s.pending_replace = false
     s.rect = prior.rect
     s.fixed = s.rect.valid()
-    if s.fixed { s.shape = prior.shape }
-    s.points = prior.points
-    s.strokes = prior.strokes
+    s.untrimmed = prior.untrimmed ?? PickBox {}
+    s.trimmed = if s.untrimmed.valid() { s.rect } else { PickBox {} }
+    if s.fixed {
+        s.shape = prior.shape.clone()
+        s.size = prior.size ?? PickBox {}
+    }
+    s.points = prior.points.clone()
+    s.strokes = prior.strokes.clone()
+    s.outline = prior.outline.clone()
 }
 
 pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: PickBox, mods: PickModifiers, after_select: str, file: bool) -> bool {
@@ -532,8 +553,9 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
     let finish = s.point(action, x, y, target, mods, after_select, file)
     if action == "up" && s.before_drag.rect.valid() {
         if !s.fixed { s.restore_pick(); return false }
-        if !s.start.valid() && s.strokes.is_empty() { s.forget_strokes(); s.number_steps() }
+        let prior = move s.before_drag
         s.before_drag = PickArea {}
+        s.remember_region(prior)
     }
     if action == "up" && s.fixed && !s.dragging && !s.next_tool.is_empty() && s.mode == "capture" {
         let next = s.next_tool.clone()
@@ -572,7 +594,7 @@ priv fn Selection.point(mut s: Selection, action: str, x: i64, y: i64, snap: Pic
         return false
     }
     if action == "down" && s.redraw_freehand && s.fixed && !s.dragging {
-        s.before_drag = s.area()
+        s.before_drag = s.current_region()
         s.trace("down")
         return false
     }
@@ -637,7 +659,8 @@ priv fn Selection.point(mut s: Selection, action: str, x: i64, y: i64, snap: Pic
         return false
     }
     if action == "down" && !s.dragging && s.fixed {
-        s.before_drag = s.area()
+        if edge { s.selected = 0 }
+        s.before_drag = s.current_region()
         if !inside && !edge && !s.space && !s.size.valid() &&
             (!snap.valid() || !s.areas.is_empty() || !s.strokes.is_empty() || s.shape == "freehand") {
             s.pending_replace = true
@@ -781,6 +804,7 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
                 return true
             }
             let old = s.rect
+            let prior = if s.dragging { PickArea {} } else { s.current_region() }
             if mods.control || mods.option {
                 if s.dragging || s.size.valid() || mods.control && mods.option { return false }
                 let b = s.bounds
@@ -799,6 +823,7 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
                 s.shift_outline(old)
             }
             if !s.dragging || s.shape != "freehand" { s.fixed = true }
+            s.remember_region(prior)
         }
         _ => return false,
     }

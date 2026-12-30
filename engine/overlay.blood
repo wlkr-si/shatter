@@ -13,6 +13,7 @@ priv struct PickState {
     session: str
     revision: u64
     draft_only: bool = false
+    motion_only: bool = false
     selection_scale: i64 = 1
     file_scale: i64 = 0
     file_size: shatter.PickBox = shatter.PickBox {}
@@ -366,14 +367,15 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
         state.selection.bar_down.is_none() && shatter.pick_button("left", state.options.get("overlay_buttons") ?? .Null) == "primary"
     let brief = shatter.text(request,"action") == "move" && shatter.flag(request,"brief")
     let update = "{\"session\":${shatter.quote(state.session)},\"revision\":${state.revision},\"input_event\":$input_event,\"native_text\":$native_text"
-    update.push(",\"draft_only\":${state.draft_only},\"track_draft\":$track_draft,\"brief\":$brief")
+    update.push(",\"draft_only\":${state.draft_only},\"motion_only\":${state.motion_only},\"track_draft\":$track_draft,\"brief\":$brief")
     let clip_marks = state.selection.areas.is_empty() || state.selection.combine == "separate"
     update.push(",\"clip_marks\":$clip_marks,\"marks\":$marks,\"pending\":${state.selection.draft.visible()},\"replacing\":${state.selection.replacing()},\"extent\":${std.json.encode(extent)}")
     let value = ""
     if state.selection.selected > 0 {
         let guides = state.selection.guides()
         update.push(",\"guides\":$guides")
-    } else if state.selection.fixed && state.selection.mode == "capture" {
+    }
+    if state.selection.fixed && state.selection.mode == "capture" {
         let handles = state.selection.region_handles()
         if handles != "[]" { update.push(",\"region_handles\":$handles") }
     }
@@ -888,6 +890,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             state.selection.size.valid() || !state.selection.strokes.is_empty() || state.selection.draft.visible() {
             return shatter.refuse("usage", "Select an unlocked rectangle before adding marks.")
         }
+        let prior = state.selection.current_region()
         if state.selection.trimmed == state.selection.rect && state.selection.untrimmed.valid() {
             state.selection.rect = state.selection.untrimmed
             state.selection.untrimmed = shatter.PickBox {}
@@ -899,6 +902,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             state.selection.rect = inside
             state.selection.trimmed = inside
         }
+        state.selection.remember_region(prior)
         state.selection.more = false
     } else if action == "key" && (key == "last" || key == "l") {
         let problem = restore_area(mut state, marking)

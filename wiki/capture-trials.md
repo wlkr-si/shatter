@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.18
+
+Select (345, 296) to (1155, 696) on the settings example. Add an arrow and a label, press V and select the label. Pull the lower right corner to (1125, 675). The old selector replaced the shot with a blank 30 × 21 crop. The new 780 × 379 picture kept both marks. Repeat one point inside and outside, try the four sides, drag an arrow tip onto a handle and then resize from a different spot on the same edge.
+
+Draw a new selection by accident. Undo brought back the prior area and marks. Two more undos removed the label and arrow in turn. Redo restored each. Fit the switches with Q, resize with Control–Shift–Down, click Undo and press Q again. The 775 × 264 fitted content returned to its original 827 × 298 frame. Repeat with two areas and revisit the first.
+
+On a 721-point freehand outline, resize 24 times, undo 24 times and redo 24 times. Every vertex matched at each stop. The median pointer move through the resident took 3.74 ms on an M1 Max. Eight signed trials and 145 guide commands recorded 1,092 observations with no visible window or activation.
+
 ## What ran in 0.0.17
 
 Import the settings example and then the dashboard. Put unrelated text on a named pasteboard. Use `tray press copy-last --pasteboard NAME`, add a label, replace the pasteboard text and use `keys press copy-last --pasteboard NAME`. Move the label and copy again. All four PNG and four TIFF reads matched their 1200 × 800 exports pixel for pixel. A joined selection with an arrow and a label matched too. The dry run, hidden menu item and invalid options left the text alone. An empty Library returned `not-found`.

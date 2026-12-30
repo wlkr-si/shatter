@@ -34,13 +34,13 @@ For an irregular shape, press **F** before dragging. Trace the outline and let g
 
 ![Freehand selection around three bars in the example chart](pictures/freehand.png)
 
-Hold **Command** as you release to adjust the outline. Drag inside to move it or pull a white handle to resize it. A thin strip has four handles spaced away from its center, so you can still grab it. **Control** and the arrow keys adjust the lower right. **Option** and the arrow keys adjust the upper left. Hold **Shift** for ten points at a time. Press **Delete** during a drag to cancel that change. If the toolbar is in the way, press **Backslash** to hide or show it.
+Hold **Command** as you release to adjust the outline. Press **V** and drag inside to move it. Pull a white handle or any side of a rectangle to resize, even with a mark selected. A thin strip has four handles spaced away from its center, so you can still grab it. **Control** and the arrow keys adjust the lower right. **Option** and the arrow keys adjust the upper left. Hold **Shift** for ten points at a time. Press **Delete** during a drag to cancel that change. If the toolbar is in the way, press **Backslash** to hide or show it.
 
 To capture two parts of the screen, hold **Command** as you finish the first. Press **+** and draw the second. Press **V** and click inside either area to adjust it. Use **1** through **9** to reach an area hidden behind another. The number beside the dimensions shows which area is active. Press **−** to remove that area.
 
 Press **J** to keep the areas together with transparent gaps. In the editor, draw an arrow between areas or put a label in a gap. Step numbers follow the order you drew them in. Press **K** to make separate pictures in the order you selected the areas. Steps start at 1 in each picture. Press **Return** to finish.
 
-To redraw an existing selection by hand, press **F** and trace the new outline. **Escape** or **Delete** during the drag restores the previous selection and marks.
+To redraw an existing selection by hand, press **F** and trace the new outline. **Escape** or **Delete** during the drag restores the previous selection and marks. After release, **Command–Z** brings them back. This also works if you start a new rectangle by accident.
 
 Press **L** in the next selection to bring the areas back for adjustment. **Capture Last Area** repeats a single or joined selection, including its solid covers and pixelation. Use **L** for separate pictures. Adding a label, arrow or step in the editor leaves the selection available. If you crop the picture or change a cover, undo that edit or select again. Check the covers before sharing if the content moved.
 

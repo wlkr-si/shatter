@@ -73,3 +73,4 @@
 - 2026-12-29 In 0.0.17, use Copy Last Capture from the menu or an optional shortcut. Copy and Edit pick the same newest picture or recording. [Capture trials](capture-trials.md)
 - 2026-12-29 In 0.0.18, resize an area with a mark selected. Drag any side of a rectangle. Undo restores the previous selection and its marks after an accidental redraw. [Capture trials](capture-trials.md)
 - 2026-12-29 In 0.0.19, leave a picture out of any join and undo or redo changes to the order. Animated GIF keeps its timing. Copy the selected result without losing a Library search or tag filter. Read the current order and any overlap problem with `window status`. See [capture trials](capture-trials.md).
+- 2026-12-29 In 0.0.20, pick a window from the menu or Library. W reveals what’s behind a panel. Click for the window or draw around the detail you want in Area. Still capture leaves the Library in place. [Capture trials](capture-trials.md)

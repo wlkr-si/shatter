@@ -18,17 +18,32 @@ static NSDictionary *Coordinates(NSRect r) {
   return @{@"x": @(r.origin.x), @"y": @(r.origin.y), @"w": @(r.size.width), @"h": @(r.size.height)};
 }
 
-static void SelectionTargets(NSArray *windows, NSRect bounds, NSMutableArray *targets, NSMutableArray *controls) {
+static void SelectionTargets(NSArray *windows, NSRect bounds, NSMutableArray *targets, NSMutableArray *controls, BOOL live) {
   if (![windows isKindOfClass:NSArray.class]) return;
   for (NSDictionary *item in windows) {
     if (![item isKindOfClass:NSDictionary.class]) continue;
     if (item[@"onscreen"] && ![item[@"onscreen"] isEqual:@YES]) continue;
     if (item[@"layer"] && (!Coordinate(item[@"layer"]) || !ShatterWindowLevel([item[@"layer"] integerValue]))) continue;
     if (item[@"alpha"] && (!Coordinate(item[@"alpha"]) || [item[@"alpha"] doubleValue] <= 0)) continue;
-    NSRect rect = NSIntersectionRect(bounds, NSIntegralRect(Box(item[@"bounds"] ?: item)));
+    NSRect frame = NSIntegralRect(Box(item[@"bounds"] ?: item));
+    NSRect rect = NSIntersectionRect(bounds,frame);
     if (NSIsEmptyRect(rect)) continue;
-    NSMutableArray *list = [item[@"kind"] isEqual:@"control"] ? controls : targets;
-    [list addObject:[NSValue valueWithRect:rect]];
+    if ([item[@"kind"] isEqual:@"control"]) {
+      [controls addObject:[NSValue valueWithRect:rect]];
+      continue;
+    }
+    NSMutableDictionary *target = [@{@"rect":Coordinates(rect), @"slot":@(targets.count + 1)} mutableCopy];
+    if (!NSEqualRects(rect,frame)) target[@"frame"] = Coordinates(frame);
+    for (NSString *key in @[@"app", @"title"]) {
+      if ([item[key] isKindOfClass:NSString.class]) target[key] = item[key];
+    }
+    if (live) {
+      target[@"id"] = item[@"id"];
+      target[@"pid"] = item[@"pid"];
+    } else if ([item[@"image"] isKindOfClass:NSString.class]) {
+      target[@"image"] = item[@"image"];
+    }
+    [targets addObject:target];
   }
 }
 
@@ -67,6 +82,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSArray *controls;
 @property NSDictionary *selection;
 @property NSArray<NSPanel *> *panels;
+@property NSMutableArray<CALayer *> *backings;
 @property NSArray<NSScreen *> *screens;
 @property NSArray *displays;
 @property NSDictionary *options;
@@ -107,6 +123,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSValue *livePointer;
 @property NSRunningApplication *previousApp;
 @property id preview;
+@property NSDictionary *windowFrame;
 @property NSRect previewRect;
 @property NSBezierPath *previewMask;
 @property NSArray *drawn;
@@ -201,6 +218,38 @@ static NSUInteger displayGeneration;
   return YES;
 }
 
+- (BOOL)includeWindow:(NSNumber *)slot {
+  if (![_windowFrame[@"slot"] isEqual:slot]) return NO;
+  CGImageRef image = (__bridge CGImageRef)_image;
+  NSRect dest = [self pixelsFor:Box(_windowFrame[@"frame"])];
+  CGImageRef window = (__bridge CGImageRef)_windowFrame[@"image"];
+  if (NSEqualRects(dest,ImagePixels(image)) && NSEqualRects(dest,ImagePixels(window))) {
+    _image = _windowFrame[@"image"];
+  } else {
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(NULL,w,h,8,0,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!c) return NO;
+    CGContextSetBlendMode(c,kCGBlendModeCopy);
+    CGContextDrawImage(c,CGRectMake(0,0,w,h),image);
+    dest.origin.y = h - NSMaxY(dest);
+    CGContextDrawImage(c,dest,window);
+    CGImageRef updated = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    if (!updated) return NO;
+    _image = CFBridgingRelease(updated);
+  }
+  _pixels = nil;
+  _hasSwatch = NO;
+  _preview = nil;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (CALayer *layer in _backings) layer.contents = _image;
+  [CATransaction commit];
+  return YES;
+}
+
 - (const uint8_t *)sampleX:(NSInteger)x y:(NSInteger)y {
   if (_pixels) {
     x = MAX(0, MIN(x, _pixels.pixelsWide - 1));
@@ -265,11 +314,19 @@ static NSUInteger displayGeneration;
 }
 
 - (NSRect)targetAt:(NSPoint)p control:(BOOL)control {
-  for (NSValue *item in control ? _controls : _targets) {
-    NSRect r = item.rectValue;
+  for (id item in control ? _controls : _targets) {
+    NSRect r = control ? [item rectValue] : ShatterRect(item[@"rect"]);
     if (NSPointInRect(p, r)) return r;
   }
   return control ? NSIntersectionRect(_bounds, [self controlAt:p]) : NSZeroRect;
+}
+
+- (NSArray *)windowsAt:(NSPoint)p {
+  NSMutableArray *matches = [NSMutableArray array];
+  for (NSDictionary *item in _targets) {
+    if (NSPointInRect(p,ShatterRect(item[@"rect"]))) [matches addObject:item];
+  }
+  return matches;
 }
 
 - (NSDictionary *)runAt:(NSPoint)point {
@@ -372,12 +429,9 @@ static NSUInteger displayGeneration;
   if (_guides) reply[@"guides"] = _guides;
   if (!brief && _regionHandles.count) reply[@"region_handles"] = _regionHandles;
   if ([input[@"stack"] boolValue]) {
-    NSMutableArray *stack = [NSMutableArray array];
-    for (NSValue *item in _targets) {
-      NSRect r = item.rectValue;
-      if (NSPointInRect(p,r)) [stack addObject:Coordinates(r)];
-    }
-    reply[@"stack"] = stack;
+    NSArray *matches = [self windowsAt:p];
+    reply[@"stack"] = [matches valueForKey:@"rect"];
+    reply[@"window_candidates"] = matches;
   }
   if (_hoverRun) reply[@"hover"] = _hoverRun;
   if (_picker) {
@@ -395,6 +449,10 @@ static NSUInteger displayGeneration;
     if (![_selection[@"dragging"] boolValue] && [reply[@"mode"] isEqual:@"capture"])
       reply[@"snap"] = Coordinates([self targetAt:p control:[input[@"option"] boolValue]]);
   }
+  NSUInteger slot = [_selection[@"window"][@"slot"] unsignedIntegerValue];
+  if ([_purpose isEqual:@"window"] || (slot && [input[@"action"] isEqual:@"move"])) reply[@"window_candidates"] = [self windowsAt:p];
+  else if (slot && slot <= _targets.count && !reply[@"window_candidates"]) reply[@"window_candidates"] = @[_targets[slot-1]];
+  if (_windowFrame) reply[@"window_preview"] = _windowFrame[@"slot"];
   if (!brief || [reply[@"mode"] isEqual:@"picker"]) {
     NSPoint at = [self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
     NSString *hex = [self colorAt:at];
@@ -979,6 +1037,16 @@ static void DrawAreas(SHFrozen *f, NSRect screen, NSColor *accent, BOOL editingT
   CGFloat dim = [s[@"dim"] ?: @40 doubleValue] / 100;
   [[NSColor colorWithWhite:0 alpha:SHContrast() ? MAX(.54,dim) : dim] setFill];
   [shade fill];
+  NSUInteger slot = [s[@"window"][@"slot"] unsignedIntegerValue];
+  if (!f.windowFrame && slot > 1 && slot <= f.targets.count) {
+    NSRect chosen = Box(s[@"rect"]);
+    NSBezierPath *covers = [NSBezierPath bezierPath];
+    for (NSUInteger i=0; i+1<slot; ++i) {
+      NSRect cover = NSIntersectionRect(chosen,ShatterRect(f.targets[i][@"rect"]));
+      if (!NSIsEmptyRect(cover)) [covers appendBezierPathWithRect:cover];
+    }
+    [covers fill];
+  }
   CGFloat weight = SHContrast() || [s[@"dragging"] boolValue] ? 2 : 1;
   for (NSDictionary *area in areas) {
     NSRect rect = NSIntersectionRect(Box(area[@"rect"]),bounds);
@@ -1197,7 +1265,16 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSPoint p = DisplayPointer(f);
   NSRect badge = measuring ? DrawRuler(f,screen,accent,bar) : NSZeroRect;
   NSString *size = nil;
-  NSCursor *cursor = nil;
+  BOOL choosingWindow = [f.purpose isEqual:@"window"] || [s[@"window"][@"slot"] unsignedIntegerValue] > 0;
+  NSCursor *cursor = choosingWindow ? (NSIsEmptyRect(r) ? NSCursor.arrowCursor : NSCursor.pointingHandCursor) : nil;
+  if (choosingWindow && [f.windowFrame[@"slot"] isEqual:s[@"window"][@"slot"]]) {
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(r);
+    [[NSColor colorWithWhite:.15 alpha:1] setFill];
+    NSRectFill(r);
+    Paint((__bridge CGImageRef)f.windowFrame[@"image"],Box(f.windowFrame[@"frame"]));
+    [NSGraphicsContext restoreGraphicsState];
+  }
   if (picking && buttons.count) DrawSample(f,screen,bar);
   if (!measuring && !picking) {
     DrawAreas(f,screen,accent,editingText);
@@ -1225,12 +1302,23 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
           cursor = [NSCursor frameResizeCursorFromPosition:position inDirections:NSCursorFrameResizeDirectionsAll];
         }
       }
+      NSUInteger slot = [s[@"window"][@"slot"] unsignedIntegerValue];
+      NSDictionary *target = choosingWindow && slot && slot <= f.targets.count ? f.targets[slot-1] : nil;
+      NSRect frame = target[@"frame"] ? Box(target[@"frame"]) : r;
       CGFloat scale = [f scaleFor:r];
-      size = [NSString stringWithFormat:@"%.0f × %.0f", r.size.width*scale, r.size.height*scale];
+      CGFloat width = f.windowFrame ? [f.windowFrame[@"w"] doubleValue] : frame.size.width*scale;
+      CGFloat height = f.windowFrame ? [f.windowFrame[@"h"] doubleValue] : frame.size.height*scale;
+      size = [NSString stringWithFormat:@"%.0f × %.0f", width, height];
       if ([s[@"window"][@"count"] integerValue] > 1)
         size = [NSString stringWithFormat:@"%@ of %@   %@",s[@"window"][@"index"],s[@"window"][@"count"],size];
       else if ([s[@"fixed"] boolValue] && [s[@"areas"] count])
         size = [NSString stringWithFormat:@"%@ of %lu   %@",s[@"active_area"],(unsigned long)[s[@"areas"] count]+1,size];
+      if (target) {
+        NSString *app = target[@"app"], *title = target[@"title"];
+        if (app.length) size = [NSString stringWithFormat:@"%@   %@",app,size];
+        if (title.length && ![title isEqual:app]) size = [NSString stringWithFormat:@"%@   %@",size,title];
+        size = [[size componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+      }
       if ([s[@"redraw_freehand"] boolValue]) size = [@"Freehand   " stringByAppendingString:size];
       if ([s[@"next_tool"] length]) {
         NSArray *next = DrawingChoice(s[@"next_tool"]);
@@ -1238,6 +1326,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       }
       if ([s[@"notice"] length]) size = s[@"notice"];
       CGFloat w = ceil([size sizeWithAttributes:Type(13)].width) + 20;
+      if (choosingWindow) w = MIN(w,MIN(480,NSWidth(screen)-8));
       CGFloat x = Fit(floor(NSMidX(r)-w/2), w, NSMinX(screen)+4, NSMaxX(screen)-4);
       CGFloat y = NSMinY(r) - 36;
       if (y < NSMinY(screen)+4) y = (NSMinY(bar) > NSMaxY(r) || NSHeight(r) < 46 ? NSMaxY(r) : MAX(NSMinY(screen),NSMinY(r)))+10;
@@ -1270,7 +1359,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   }
   if (size && !NSIsEmptyRect(badge)) {
     Plate(badge);
-    [size drawAtPoint:NSMakePoint(NSMinX(badge)+10,NSMinY(badge)+5) withAttributes:Type(13)];
+    if (choosingWindow) [size drawWithRect:NSInsetRect(badge,10,5) options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine attributes:Type(13) context:nil];
+    else [size drawAtPoint:NSMakePoint(NSMinX(badge)+10,NSMinY(badge)+5) withAttributes:Type(13)];
   }
   if (f.barPointer) p = f.barPointer.pointValue;
   NSRect sample = picking ? SamplePlate(f,screen,bar) : NSZeroRect;
@@ -1872,6 +1962,7 @@ static void Present(SHFrozen *f) {
   }
   NSMutableArray *panels = [NSMutableArray array];
   if (!f.eventTime) f.panels = panels;
+  f.backings = [NSMutableArray array];
   NSPanel *key = nil;
   for (NSScreen *display in f.screens ?: NSScreen.screens) {
     NSRect desktop = NSIntersectionRect(DesktopRect(display.frame),f.bounds);
@@ -1902,6 +1993,7 @@ static void Present(SHFrozen *f) {
     back.magnificationFilter = kCAFilterNearest;
     back.minificationFilter = kCAFilterNearest;
     [base.layer addSublayer:back];
+    [f.backings addObject:back];
     SHPickView *view = [[SHPickView alloc] initWithFrame:base.bounds];
     view.desktop = desktop;
     view.accessibilityElement = YES;
@@ -2025,7 +2117,7 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
     f.displays = displays;
   }
   NSMutableArray *targets = [NSMutableArray array], *controls = [NSMutableArray array];
-  SelectionTargets(input[@"windows"],f.bounds,targets,controls);
+  SelectionTargets(input[@"windows"],f.bounds,targets,controls,frame != nil);
   f.targets = targets;
   f.controls = controls;
   f.source = path;
@@ -2045,6 +2137,14 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
   NSRect last = NSIntersectionRect(f.bounds, Box(input[@"last"]));
   f.selection = @{@"bounds":Coordinates(f.bounds),@"rect":Coordinates([f targetAt:p control:NO]),
                   @"x":@(p.x),@"y":@(p.y),@"last":Coordinates(last),@"preset":input[@"preset"] ?: @{}};
+  if ([f.purpose isEqual:@"window"]) {
+    NSArray *stack = [f windowsAt:p];
+    if (stack.count) {
+      NSMutableDictionary *initial = [f.selection mutableCopy];
+      initial[@"window"] = @{@"index":@1, @"count":@(stack.count), @"front":initial[@"rect"], @"slot":stack[0][@"slot"]};
+      f.selection = initial;
+    }
+  }
   f.extent = Box(f.selection[@"rect"]);
   if (![input[@"front"] boolValue] && [input[@"event_time"] isKindOfClass:NSNumber.class]) {
     f.eventTime = [input[@"event_time"] doubleValue];
@@ -2312,6 +2412,10 @@ static NSDictionary *SavePick(NSDictionary *input, NSDictionary *group, BOOL fin
   __block NSError *failure;
   if (!ShatterMain(^{
     if (!Current(input,&failure)) return;
+    if (input[@"include_window"] && ![frozen includeWindow:input[@"include_window"]]) {
+      failure = ShatterRefusal(@"not-found", @"The window preview is no longer available. Select the window again.");
+      return;
+    }
     NSDictionary *part = group && input[@"confirm"] && !input[@"rect"] ? @{@"rect":frozen.selection[@"rect"]} : group;
     NSDictionary *picture = PickPicture(out,part,&image,&failure);
     if (!picture || !finish) { reply = picture; return; }
@@ -2357,6 +2461,53 @@ static NSDictionary *Confirm(NSDictionary *input, NSArray *groups, ShatterError 
   if (!reply) { *error = failure; return nil; }
   reply[@"pictures"] = pictures;
   return reply;
+}
+
+static NSDictionary *WindowPicture(NSDictionary *input, ShatterError error) {
+  NSUInteger slot = [input[@"slot"] unsignedIntegerValue];
+  NSString *out = input[@"out"];
+  __block NSDictionary *target, *cached;
+  __block CGFloat scale = 0;
+  __block NSError *failure;
+  if (!ShatterMain(^{
+    if (!Current(input,&failure)) return;
+    if (!slot || slot > frozen.targets.count) {
+      failure = ShatterRefusal(@"not-found", @"Point at a window first.");
+      return;
+    }
+    target = frozen.targets[slot-1];
+    if (frozen.source) scale = frozen.scale;
+    if ([frozen.windowFrame[@"slot"] isEqual:@(slot)]) cached = frozen.windowFrame;
+  })) return ShatterFail(error, @"failed", @"Could not read the selection.");
+  if (!target) { *error = failure; return nil; }
+  NSMutableDictionary *picture;
+  if (cached) {
+    picture = [cached mutableCopy];
+  } else if (scale) {
+    id image = FileImage(target[@"image"],error);
+    if (!image) return nil;
+    NSRect frame = Box(target[@"frame"] ?: target[@"rect"]);
+    NSRect pixels = ImagePixels((__bridge CGImageRef)image);
+    if (ceil(NSWidth(pixels)/scale) != NSWidth(frame) || ceil(NSHeight(pixels)/scale) != NSHeight(frame))
+      return ShatterFail(error, @"refused", @"Use a picture that matches the window size and display scale.");
+    picture = [Coordinates(frame) mutableCopy];
+    [picture addEntriesFromDictionary:@{@"image":image, @"scale":@(scale), @"w":@(NSWidth(pixels)), @"h":@(NSHeight(pixels))}];
+    for (NSString *key in @[@"app", @"title"]) picture[key] = target[key];
+  } else {
+    picture = [ShatterFreezeWindow(target,error) mutableCopy];
+    if (!picture) return nil;
+  }
+  picture[@"slot"] = @(slot);
+  picture[@"frame"] = target[@"frame"] ?: target[@"rect"];
+  if (!ShatterMain(^{
+    if (!Current(input,&failure)) return;
+    if (out) End(YES);
+    else frozen.windowFrame = [picture copy];
+  })) return ShatterFail(error, @"failed", @"Could not finish the selection.");
+  if (failure) { *error = failure; return nil; }
+  if (out && !ShatterWritePNG((__bridge CGImageRef)picture[@"image"],out,@"Could not encode the window.",@"Choose a new output path.",error)) return nil;
+  [picture removeObjectForKey:@"image"];
+  return picture;
 }
 
 static void InterruptSelection(BOOL restoreFocus) {
@@ -2486,10 +2637,13 @@ void ShatterOpenOverlay(void) {
     }
     BOOL changed = ![model isEqual:frozen.selection];
     if (changed) {
+      if (input[@"include_window"] && ![frozen includeWindow:input[@"include_window"]])
+        return ShatterFail(error, @"not-found", @"The window preview is no longer available. Select the window again.");
       if (![input[@"input_event"] boolValue]) frozen.livePointer = nil;
       BOOL syncText = ![input[@"native_text"] boolValue] &&
         ![frozen.selection[@"draft"][@"text"] isEqual:model[@"draft"][@"text"]];
       frozen.selection = model;
+      if (![frozen.windowFrame[@"slot"] isEqual:model[@"window"][@"slot"]]) frozen.windowFrame = nil;
       frozen.extent = input[@"extent"] ? Box(input[@"extent"]) : r;
       frozen.trackDraft = [input[@"track_draft"] boolValue];
       if (partial) {
@@ -2548,6 +2702,9 @@ void ShatterOpenOverlay(void) {
   });
   ShatterRegister(@"overlay.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return SavePick(input,nil,NO,NO,error);
+  });
+  ShatterRegister(@"overlay.window", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return WindowPicture(input,error);
   });
   ShatterRegisterMain(@"overlay.close", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (frozen && !Current(input,error)) return nil;

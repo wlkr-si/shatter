@@ -5,6 +5,36 @@ pub struct PickWindow {
     pub front: PickBox
     pub index: u64
     pub count: u64
+    pub slot: u64 = 0
+}
+
+@derive(std.Json)
+pub struct WindowCandidate {
+    pub rect: PickBox
+    pub slot: u64
+    pub id: u64 = 0
+    pub pid: u64 = 0
+    pub image: str = ""
+}
+
+pub fn Selection.point_window(mut s: Selection, candidates: Vec<WindowCandidate>, step: str, preview: u64) -> u64 {
+    let count = candidates.len()
+    if count == 0 {
+        s.rect = PickBox {}
+        s.window = .None
+        return 0
+    }
+    let index = 0u64
+    if s.window is .Some(current) && (preview == current.slot || !step.is_empty()) {
+        for i in 0..count {
+            if candidates[i].slot == current.slot { index = i; break }
+        }
+    }
+    if step == "window-next" { index = (index + 1) % count }
+    if step == "window-previous" { index = (index + count - 1) % count }
+    s.rect = candidates[index].rect
+    s.window = .Some(PickWindow { front: candidates[0].rect, slot: candidates[index].slot, index: index + 1, count })
+    index + 1
 }
 
 pub fn Selection.cycle_window(mut s: Selection, candidates: Vec<PickBox>, previous: bool) -> str {

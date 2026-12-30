@@ -25,13 +25,14 @@ priv fn base_keys(stored: std.json.Value) -> str needs { World } {
 
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
-    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "copy-last", "edit-last", "share-last", "", "library", "settings", "quit"] {
+    for name in ["record-stop", "scroll-stop", "region", "window", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "copy-last", "edit-last", "share-last", "", "library", "settings", "quit"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
         }
         let title = match name {
             "region" => "Capture Area",
+            "window" => "Capture Window",
             "screen" => "Capture Screen",
             "last" => "Capture Last Area",
             "record" => "Record Area",
@@ -302,7 +303,7 @@ pub fn desk(name: str, request: str, client: i32) -> str needs { World } {
             }
             if !shatter.field(request, "path").is_null() {
                 let path = shatter.text(request, "path")
-                if (action != "region" && action != "last" && action != "text") || !path.starts_with("/") { return shatter.refuse("usage", "Only region, last and text take an absolute picture path.") }
+                if (action != "region" && action != "window" && action != "last" && action != "text") || !path.starts_with("/") { return shatter.refuse("usage", "Only region, window, last and text take an absolute picture path.") }
                 if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "The sample picture was not found.") }
             }
             if copying { return copy_last(input, client) }
@@ -374,7 +375,7 @@ priv fn desk_action(input: str) -> str needs { World } {
         return workflow(request, shatter.flag(input, "front") && !shatter.flag(input, "synthetic"))
     }
     let front = shatter.flag(input, "front")
-    if name == "region" || name == "record" || name == "text" || name == "scroll" {
+    if name == "region" || name == "window" || name == "record" || name == "text" || name == "scroll" {
         let pick = shatter.put_text(input, "purpose", name)
         return overlay("overlay.open", shatter.put_text(pick, "after_select", "setting"))
     }

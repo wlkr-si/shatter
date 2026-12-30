@@ -46,15 +46,15 @@ pub fn choices(k: Look, prefs: &Value) -> El {
             s.capture_menu = false;
         }
     })
-        .key("capture-menu")
-        .label("Capture")
-        .role("menu")
-        .focus_return("capture")
-        .on_key(key)
-        .w(184. * k.scale.min(2.))
-        .clip_rounded(8.)
-        .anchored("capture", Side::Bottom, Align::End, 6.)
-        .child(light::card(k));
+    .key("capture-menu")
+    .label("Capture")
+    .role("menu")
+    .focus_return("capture")
+    .on_key(key)
+    .w(184. * k.scale.min(2.))
+    .clip_rounded(8.)
+    .anchored("capture", Side::Bottom, Align::End, 6.)
+    .child(light::card(k));
     for (key, name, icon) in CHOICES {
         let chord = prefs[format!("hotkey_{key}")].as_str().filter(|v| !v.is_empty()).map(settings::symbols);
         let title = chord.as_ref().map_or_else(|| name.to_string(), |chord| format!("{name}, {chord}"));
@@ -88,18 +88,20 @@ fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn take(handle: &AppHandle<Window>, kind: &str, front: bool) -> Reply<()> {
-    for _ in 0..60 {
-        if !handle.is_visible() {
-            break;
+fn take(hidden: Option<&AppHandle<Window>>, kind: &str, front: bool) -> Reply<()> {
+    if let Some(handle) = hidden {
+        for _ in 0..60 {
+            if !handle.is_visible() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16))
         }
-        std::thread::sleep(Duration::from_millis(16))
+        if handle.is_visible() {
+            return Err("Could not hide the window.".into());
+        }
+        std::thread::sleep(Duration::from_millis(80));
     }
-    if handle.is_visible() {
-        return Err("Could not hide the window.".into());
-    }
-    std::thread::sleep(Duration::from_millis(80));
-    if matches!(kind, "window" | "screen") {
+    if kind == "screen" {
         ask(json!({"ask":"capture","kind":kind}))?;
         return Ok(());
     }
@@ -135,13 +137,15 @@ impl Window {
         if self.pending > 0 {
             return self.fail("Wait for the current action to finish.".into());
         }
-        let handle = handle.clone();
         let front = self.focused;
-        handle.hide();
+        let hidden = matches!(kind, "record" | "scroll").then(|| handle.clone());
+        if let Some(handle) = &hidden {
+            handle.hide();
+        }
         self.run(
             move || {
-                let result = take(&handle, kind, front);
-                if front {
+                let result = take(hidden.as_ref(), kind, front);
+                if front && let Some(handle) = hidden {
                     handle.show();
                     handle.focus()
                 }

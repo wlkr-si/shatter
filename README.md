@@ -6,11 +6,13 @@ Press **Command–Shift–2** and drag. Press **F** to draw a freehand outline. 
 
 ![Changing an arrow on a dashboard before capturing it](docs/pictures/move-arrow.png)
 
+Need the window behind a floating panel? Point at the panel, press **W** to [reveal the window](docs/guide.md#capture-a-window) and click. You can also drag around just the part you want.
+
 Drop a file into the Library to edit a copy. Compare two versions, put them side by side or turn them into a looping GIF. You can also [drive Shatter by command](skills/shatter/SKILL.md).
 
 ## Install
 
-Shatter is alpha, version 0.0.19. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
+Shatter is alpha, version 0.0.20. It needs an Apple silicon Mac with macOS 15 or later, and is tested on macOS 26 and 27. There is no download yet, so you build it from source with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Xcode 26 or later and [rustup](https://rustup.rs).
 
 ```sh
 git clone https://github.com/wlkr-si/shatter && cd shatter

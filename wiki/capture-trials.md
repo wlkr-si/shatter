@@ -2,6 +2,14 @@
 
 Use the [offscreen walkthrough](../docs/guide.md#try-shatter-offscreen) to drive the real selector and Library on the sample dashboard. In a development session, require `offscreen: true` before driving the window. A hidden or unfocused desktop window can still rearrange other windows in a tiled workspace.
 
+## What ran in 0.0.20
+
+Open [two sample windows](../docs/guide.md#try-shatter-offscreen). Step behind the front window with W, move and click. The result matched the revealed window even when the files had identical bounds. With a new picture written to the same path after preview, confirmation kept the shown frame. Reopening showed the change.
+
+On a 2,000 × 1,251 sample desktop, try a 555 × 820 panel against the right edge, a 750 × 460 panel and a 222 × 36 control strip. In Window, clicks inside saved each panel. One point outside saved the clean background. In Area, W followed by a two-point drift across the front edge kept the background. A drag through the panel saved the exact chart underneath, with or without an intermediate move event. Holding Command allowed an arrow on that chart. On a 2× display, clicking a partly offscreen window kept all 1,200 × 800 pixels.
+
+These trials used signed builds, simulated windows and real selector events. A live click on a third-party panel and the tiling behavior of the installed Library still need an interactive desktop pass.
+
 ## What ran in 0.0.19
 
 Use eight pictures of the settings example with different switches on. Search for their shared name. Pick versions 0, 6, 5, 4 and 7. Choose Animated GIF and 0.4 seconds. Move 4 up twice, inspect 5 and press Delete. Undo brought back the exact frame at its former position. Redo kept 0, 4, 6 and 7. The copied GIF matched the export and played those four states at 400 ms each. Space after a move played the loop without repeating the move.

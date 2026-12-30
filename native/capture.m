@@ -192,7 +192,9 @@ static NSArray *WindowTargets(void) {
     if (![owners[pid] boolValue]) continue;
     CGRect r;
     if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)entry[(id)kCGWindowBounds], &r) || CGRectIsEmpty(r)) continue;
-    [targets addObject:@{@"x":@(r.origin.x), @"y":@(r.origin.y), @"w":@(r.size.width), @"h":@(r.size.height)}];
+    [targets addObject:@{@"x":@(r.origin.x), @"y":@(r.origin.y), @"w":@(r.size.width), @"h":@(r.size.height),
+                         @"id":entry[(id)kCGWindowNumber] ?: @0, @"pid":pid,
+                         @"app":entry[(id)kCGWindowOwnerName] ?: @"", @"title":entry[(id)kCGWindowName] ?: @""}];
   }
   return targets;
 }
@@ -644,7 +646,7 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, B
       if (!ShatterCallback(^{ Take(tile, way, cursor, shadow, frame); }))
         [frame end:NULL error:ShatterRefusal(@"failed", @"Could not take the picture.")];
     }
-    if (freeze) meta[@"windows"] = WindowTargets();
+    if (freeze && meta) meta[@"windows"] = WindowTargets();
     else if (!tried && meta) [meta addEntriesFromDictionary:FrontWindow(bounds)];
     if (dispatch_group_wait(group, limit)) {
       NSError *timeout = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
@@ -824,6 +826,11 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
     return result;
   }
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  if (freeze && window) {
+    [meta addEntriesFromDictionary:@{@"image":CFBridgingRelease(image), @"scale":@(scale), @"pointer":@NO, @"shadow":@NO,
+                                      @"x":@(bounds.origin.x), @"y":@(bounds.origin.y), @"w":@(w), @"h":@(h)}];
+    return meta;
+  }
   if (freeze) {
     return @{@"image":CFBridgingRelease(image), @"scale":@(scale), @"origin_x":@(bounds.origin.x), @"origin_y":@(bounds.origin.y),
              @"windows":meta[@"windows"] ?: @[]};
@@ -845,6 +852,10 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   [meta addEntriesFromDictionary:@{@"path": out, @"out": out, @"changed": @YES, @"scale": @(scale), @"pointer": @(cursor),
                                     @"shadow": @(shadow), @"x": @(bounds.origin.x), @"y": @(bounds.origin.y), @"w": @(w), @"h": @(h)}];
   return meta;
+}
+
+NSDictionary *ShatterFreezeWindow(NSDictionary *target, ShatterError error) {
+  return Capture(@{@"kind":@"window", @"window":target[@"id"], @"pid":target[@"pid"]}, NO, YES, error);
 }
 
 NSDictionary *ShatterFreeze(ShatterError error) {

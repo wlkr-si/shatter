@@ -23,6 +23,8 @@ priv struct PickState {
     front: bool = false
     snap: shatter.PickBox = shatter.PickBox {}
     stack: Vec<shatter.PickBox> = []
+    window_candidates: Vec<shatter.WindowCandidate> = []
+    window_preview: u64 = 0
     pointer_x: Option<i64> = .None
     pointer_y: Option<i64> = .None
 }
@@ -53,12 +55,15 @@ priv fn start_pick(request: str) -> str needs { World } {
     let last = shatter.field(previous, "rect").encode()
     let preset = std.json.encode(std.json.decode<shatter.PickBox>(read_json("${home()}/overlay-size.json") ?? "{}") ?? shatter.PickBox {})
     let purpose = shatter.text(request, "purpose")
-    let purposes: Vec<str> = ["", "region", "record", "text", "scroll"]
+    let purposes: Vec<str> = ["", "region", "window", "record", "text", "scroll"]
     if !purposes.contains(purpose) {
-        return shatter.refuse("usage", "Choose a capture, recording, text or scrolling selection.")
+        return shatter.refuse("usage", "Choose an area, window, recording, text or scrolling selection.")
     }
     let mode = shatter.field(request, "after_select")
-    let after_select = if mode.is_null() || purpose == "scroll" { "" } else {
+    if purpose == "window" && !mode.is_null() && mode.as_str() != .Some("setting") {
+        return shatter.refuse("usage", "Use after-select with a region. A window is captured on click.")
+    }
+    let after_select = if mode.is_null() || purpose == "scroll" || purpose == "window" { "" } else {
         match mode.as_str() ?? "" {
             "setting" => setting_value("after_select").as_str() ?? "capture",
             "capture" => "capture",
@@ -72,6 +77,14 @@ priv fn start_pick(request: str) -> str needs { World } {
         if purpose == "record" || purpose == "scroll" { return shatter.refuse("usage", "Choose a live area for this action.") }
         if !(file.as_str() ?? "").starts_with("/") { return shatter.refuse("usage", "Give the absolute path of a picture.") }
         if !(std.sys.Fs.exists(file.as_str() ?? "") ?? false) { return shatter.refuse("not-found", "The frozen picture was not found.") }
+        if purpose == "window" && shatter.field(input, "windows").len() == 0 {
+            let info = shatter.native.call("image.info", shatter.put("{}", "path", file.encode()))
+            if !shatter.text(info, "error").is_empty() { return info }
+            let scale = std.num.clamp(shatter.field(input, "scale").as_u64() ?? 1, 1, 8)
+            let w = ((shatter.field(info, "w").as_u64() ?? 0) + scale - 1) / scale
+            let h = ((shatter.field(info, "h").as_u64() ?? 0) + scale - 1) / scale
+            input = shatter.put(input, "windows", "[{\"x\":0,\"y\":0,\"w\":$w,\"h\":$h,\"image\":${file.encode()}}]")
+        }
         return shatter.native.call("overlay.open", shatter.put(shatter.put(input, "preset", preset), "options", pick_options()))
     }
     let recording = shatter.text(request, "recording")
@@ -228,6 +241,17 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
 
 priv fn finish_pick(state: PickState, token: str, exit: str, request: str, human: bool) -> str needs { World } {
     if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
+    if state.selection.window is .Some(choice) && choice.slot != 0 {
+        if state.selection.fixed && state.selection.release_dragged {
+            return finish_areas(state, shatter.put(token, "include_window", "${choice.slot}"), exit, request, human)
+        }
+        for target in state.window_candidates {
+            if target.slot == choice.slot {
+                return capture_chosen_window(target, state.file_scale > 0, state.session, state.front, exit, request, token, human)
+            }
+        }
+        return shatter.refuse("not-found", "That window is no longer available.")
+    }
     if !state.selection.extent().valid() { return shatter.refuse("usage", "Select an area before pressing Return.") }
     if !state.selection.label_warning().is_empty() { return shatter.refuse("refused", "Enlarge the selection or adjust the marks first.") }
     let rect = std.json.encode(state.selection.rect)
@@ -271,6 +295,11 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, target: str, front: 
     let input = shatter.put_text(shatter.put_text(meta, "source", "overlay"), "name", "Selection.png")
     let document = area_document(group.areas, marks)
     let receipt = ingest_target(group.out, input, target, [], document)
+    send_pick(receipt, rect, if document.is_empty() { group.out } else { "" }, front, exit, request, lift, human)
+}
+
+priv fn send_pick(record: str, rect: str, fresh: str, front: bool, exit: str, request: str, lift: str, human: bool) -> str needs { World } {
+    let receipt = record.clone()
     if !shatter.text(receipt, "error").is_empty() { return receipt }
     let id = shatter.text(receipt, "id")
     if exit != "return" {
@@ -292,7 +321,7 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, target: str, front: 
         receipt = shatter.put(shatter.put_text(receipt, "action", exit), "result", action)
         if exit == "save" { receipt = shatter.put_text(receipt, "saved", shatter.text(action, "path")) }
     } else if front {
-        let finished = try { finish_still(receipt, "{}", human, if document.is_empty() { group.out } else { "" })? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        let finished = try { finish_still(receipt, "{}", human, fresh)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if !shatter.text(finished, "error").is_empty() {
             let failed = pick_failure(finished, id)
             announce_capture(failed, rect, "")
@@ -343,7 +372,11 @@ priv fn layout_pick_labels(mut s: shatter.Selection, frame: shatter.PickFrame) n
 }
 
 priv fn pick_update(mut state: PickState, current: str, request: str, token: str, copy: bool, close: bool) -> str needs { World } {
-    if state.selection.fixed || state.selection.shape == "freehand" || state.selection.mode != "capture" {
+    let include_window = 0u64
+    if state.selection.fixed && state.selection.window is .Some(choice) { include_window = choice.slot }
+    let isolated = state.selection.window is .Some(item) && item.slot != 0
+    if state.selection.fixed || state.selection.shape == "freehand" || state.selection.mode != "capture" ||
+        isolated && state.selection.shape != "rectangle" {
         state.selection.window = .None
     }
     let extent = state.selection.extent()
@@ -368,6 +401,7 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     let brief = shatter.text(request,"action") == "move" && shatter.flag(request,"brief")
     let update = "{\"session\":${shatter.quote(state.session)},\"revision\":${state.revision},\"input_event\":$input_event,\"native_text\":$native_text"
     update.push(",\"draft_only\":${state.draft_only},\"motion_only\":${state.motion_only},\"track_draft\":$track_draft,\"brief\":$brief")
+    if include_window != 0 { update.push(",\"include_window\":$include_window") }
     let clip_marks = state.selection.areas.is_empty() || state.selection.combine == "separate"
     update.push(",\"clip_marks\":$clip_marks,\"marks\":$marks,\"pending\":${state.selection.draft.visible()},\"replacing\":${state.selection.replacing()},\"extent\":${std.json.encode(extent)}")
     let value = ""
@@ -645,6 +679,7 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
                     if !problem.is_empty() { return shatter.refuse("refused",problem) }
                     state.selection.commit_stroke()
                 }
+                if state.purpose == "window" { return close_pick(token) }
                 if state.selection.mode == "ruler" { action = "remove-line" }
                 else if state.selection.dragging { action = "key"; raw = "delete" }
                 else if state.selection.mode == "capture" && state.selection.remove_mark(x,y) {
@@ -664,6 +699,9 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
     }
     let shape = action == "key" && (!state.selection.fixed && !state.selection.dragging || state.selection.more)
     let key = shatter.pick_key(std.text.ascii_lower_str(raw), if action == "key" { mods } else { shatter.PickModifiers {} }, shape)
+    if state.purpose == "window" {
+        return pick_window(mut state, current, request, token, human, action, key)
+    }
     if marking && action == "key" && state.selection.mode == "capture" && !state.selection.draft.label() {
         let alternate = shatter.pick_alternate(state.options,std.text.ascii_lower_str(raw),mods.shift)
         if !alternate.is_empty() { key = alternate; fit = false }
@@ -854,8 +892,15 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             return reply
         }
         if state.selection.mode == "ruler" && action == "up" { state.selection.set_run(shatter.field(current, "run")) }
+        if action == "move" && !state.selection.dragging && !state.selection.fixed &&
+            state.window_preview != 0 && state.selection.window.is_some() {
+            let _ = state.selection.point_window(state.window_candidates, "", state.window_preview)
+        }
         copy = state.selection.mode == "picker" && (action == "pick" || action == "up" && state.front)
     } else if action == "key" && (key == "window-next" || key == "window-previous") {
+        if marking && can_isolate_window(state) {
+            return pick_window(mut state, current, request, token, human, action, key)
+        }
         let problem = state.selection.cycle_window(state.stack, key == "window-previous")
         if !problem.is_empty() { return shatter.refuse(if state.stack.is_empty() { "not-found" } else { "busy" }, problem) }
     } else if action == "key" && key == "tab" && state.selection.release_gesture(state.after_select) {
@@ -883,6 +928,9 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
         return shatter.refuse("usage", "Switch back to capture mode to edit the area.")
     } else if action == "key" && !state.selection.dragging && state.selection.selected == 0 && (key == "delete" || key == "backspace") {
         return shatter.refuse("usage", "Select a mark to remove it or start a drag to cancel it.")
+    } else if action == "key" && key == "copy" && !mods.shift && !state.selection.dragging &&
+        state.selection.window is .Some(choice) && choice.slot != 0 {
+        return finish_pick(state, token, "copy", request, human)
     } else if action == "key" && (key == "geometry" || raw == "cmd+c" && (!state.selection.fixed || state.selection.dragging || mods.shift || !marking)) {
         copy = true
     } else if marking && fit {

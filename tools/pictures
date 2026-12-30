@@ -209,13 +209,30 @@ class Demo:
         for path in sorted((ROOT / "examples").glob("*.png")):
             self.import_picture(path, "Sales overview.png" if path.stem == "dashboard" else None)
 
+    def pick_window(self):
+        panel = self.output / "chat-window.png"
+        desktop = self.output / "desktop.png"
+        background = ROOT / "examples/dashboard.png"
+        command("magick", "examples/chat.png", "-resize", "666x444", panel)
+        command("magick", background, panel, "-geometry", "+480+274", "-composite", desktop)
+        windows = [
+            dict(x=480, y=274, w=666, h=444, layer=3, app="Chat", title="Print shop", image=str(panel)),
+            dict(x=0, y=0, w=1200, h=800, app="Fieldnote", title="Sales overview", image=str(background)),
+        ]
+        self.ask("overlay", "open", desktop, "--window", "--windows", json.dumps(windows))
+        self.ask("overlay", "move", 895, 482)
+        self.ask("overlay", "shot", self.png("window"))
+        self.ask("overlay", "key", "w")
+        self.ask("overlay", "shot", self.png("reveal"))
+        self.ask("overlay", "close")
+
     def guide_pictures(self):
         guide = self.output / "guide"
         guide.mkdir()
         for name in ("freehand", "overlay", "markup", "move-arrow"):
             self.ask("metadata", "strip", self.png(name), "--out", guide / f"{name}.png")
         self.ask("image", "thumb", self.png("compare"), "--max", 1120, "--out", guide / "compare.png")
-        for name in ("changes", "redaction", "player", "workflow", "editor", "align", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "repair", "shapes", "finishes"):
+        for name in ("changes", "redaction", "player", "workflow", "editor", "align", "words", "settings", "library-list", "library-search", "crop", "loop", "stitch", "repair", "shapes", "finishes", "window", "reveal"):
             small = self.output / f"{name}-small.png"
             self.ask("image", "thumb", self.png(name), "--max", 1120, "--out", small)
             self.ask("image", "convert", small, "--quality", 91, "--out", guide / f"{name}.webp")
@@ -292,6 +309,7 @@ def main():
                 demo.video()
                 demo.more_pictures()
                 demo.library(pair)
+                demo.pick_window()
                 demo.guide_pictures()
             finally:
                 mock.terminate()

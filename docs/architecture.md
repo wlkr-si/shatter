@@ -188,6 +188,12 @@ A fully covered Rune window can keep presenting its last visible frame to Screen
 
 The frozen selector reads visible Mac window bounds in front-to-back order as it requests the display tiles. Standard app windows, floating panels, utility panels and status-level app panels can snap. The menu bar, desktop, invisible windows and Shatter are skipped. This needs no second ScreenCaptureKit window inventory. A direct window capture still uses its ScreenCaptureKit filter.
 
+The Window picker starts on the frontmost target under the pointer. A selection uses the target’s position in the frozen list, so two windows with identical bounds stay distinct. Blood handles cycling, commit, drag and cancellation. A full window request uses the original window ID and owner PID. Only the signed resident asks ScreenCaptureKit for its pixels. In an offscreen rehearsal each target can have a matching local image. A sample cannot target a live window.
+
+W in Window or a rectangular Area reveals one isolated picture. Moving inside the chosen window keeps it selected. Confirming uses the pictured frame. Drawing or adjusting an area places it into the backing at display scale before cropping and marking. A frame that fills the backing at the same resolution can become the backing directly. Ordinary unassisted area drags use the frozen display. A sample without per-window images can still cycle outlines.
+
+The Library stays in place during still capture. The display filter already excludes Shatter. Recording and scrolling capture keep their own handoff.
+
 The selector projects each label or step into the same pixel space and crop outline used by the editor. Blood keeps the preferred click, fitted position, wrap width and hit box together. A change of text, weight, outline or scale triggers a fresh fit. A move inside a rectangle can translate the last box. A callout keeps its tip when the words move to fit. Reopening a mark keeps its layer index and stores a single replacement for Undo.
 
 AppKit draws the label with the export renderer. Its text field owns selection, typing undo and marked input until composition ends. On a background picture, `overlay type --field` and `--compose` use the same field without a desktop window. Switching labels starts a new typing undo history even when both strings are identical.

@@ -24,6 +24,7 @@ void ShatterOpenCapture(void);
 NSError *_Nullable ShatterLiveRestriction(void);
 BOOL ShatterWindowLevel(NSInteger level);
 NSDictionary *_Nullable ShatterFreeze(ShatterError error);
+NSDictionary *_Nullable ShatterFreezeWindow(NSDictionary *target, ShatterError error);
 void ShatterOpenImage(void);
 void ShatterOpenClipboard(void);
 void ShatterFinishClipboard(void);

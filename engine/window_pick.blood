@@ -1,0 +1,85 @@
+namespace shatter.engine
+
+priv fn can_isolate_window(state: PickState) -> bool {
+    let s = state.selection
+    !s.fixed && !s.dragging && !s.size.valid() && s.shape == "rectangle" && s.mode == "capture" &&
+        s.areas.is_empty() && s.strokes.is_empty() && !state.window_candidates.is_empty() &&
+        (state.file_scale == 0 || state.window_candidates.all({ item => !item.image.is_empty() }))
+}
+
+priv fn pick_window(mut state: PickState, current: str, request: str, token: str, human: bool, action: str, key: str) -> str needs { World } {
+    let exit = ""
+    let step = ""
+    if action == "key" {
+        if key == "escape" || key == "esc" { return close_pick(token) }
+        if key == "window-next" || key == "window-previous" {
+            step = key.clone()
+        } else {
+            if state.selection.dragging { return shatter.refuse("busy", "Release the pointer first.") }
+            exit = match key {
+                "enter" | "return" => "return",
+                "cmd+c" => "copy",
+                "save" | "copy" | "edit" | "pin" | "share" => key.clone(),
+                _ => return shatter.refuse("usage", "Point at a window, press W to switch, Return to capture or Escape to cancel."),
+            }
+        }
+    } else if action == "move" || action == "down" || action == "up" {
+        state.selection.x = state.pointer_x ?? return shatter.refuse("usage", "Give a valid pointer position.")
+        state.selection.y = state.pointer_y ?? return shatter.refuse("usage", "Give a valid pointer position.")
+        if action == "down" { state.selection.dragging = true }
+        if action == "up" && state.selection.dragging {
+            state.selection.dragging = false
+            exit = "return"
+        }
+    } else { return shatter.refuse("usage", "Point at a window or press Escape to cancel.") }
+    let index = state.selection.point_window(state.window_candidates, step, state.window_preview)
+    if index == 0 && action == "key" {
+        return shatter.refuse("not-found", "There is no window under the pointer.")
+    }
+    let file = state.file_scale > 0
+    if index == 0 || exit.is_empty() {
+        if index != 0 && !step.is_empty() {
+            let candidate = state.window_candidates[index - 1]
+            let preview = window_picture(candidate, file, token, "")
+            state.selection.notice = if shatter.text(preview, "error").is_empty() { "" } else { "Window unavailable" }
+        } else if index <= 1 { state.selection.notice = "" }
+        return pick_update(mut state, current, request, token, false, false)
+    }
+    let chosen = state.window_candidates[index - 1]
+    capture_chosen_window(chosen, file, state.session, state.front, exit, request, token, human)
+}
+
+priv fn window_picture(chosen: shatter.WindowCandidate, file: bool, token: str, out: str) -> str needs { World } {
+    if file {
+        let image = chosen.image
+        if image.is_empty() { return shatter.refuse("not-found", "This sample window has no picture. Give its image in --windows.") }
+        if !image.starts_with("/") || shatter.guarded_path(image) { return shatter.refuse("usage", "Give the sample window an absolute, accessible image path.") }
+        if !(std.sys.Fs.exists(image) ?? false) { return shatter.refuse("not-found", "The sample window picture was not found.") }
+    } else if chosen.id == 0 || chosen.pid == 0 {
+        return shatter.refuse("not-found", "That window is no longer available.")
+    }
+    let input = shatter.put(token, "slot", "${chosen.slot}")
+    if !out.is_empty() { input = shatter.put_text(input, "out", out) }
+    shatter.native.call("overlay.window", input)
+}
+
+priv fn capture_chosen_window(chosen: shatter.WindowCandidate, file: bool, session: str, front: bool, exit: str, request: str, token: str, human: bool) -> str needs { World } {
+    let out = "${home()}/run/outbox/transfer-window-$session-${std.sys.Clock.now()}.png"
+    defer { std.sys.Fs.remove(out) ?? () }
+    let sources: Vec<SourceRevision> = []
+    if file {
+        let source = source_revision(chosen.image)
+        if !source.id.is_empty() { sources.push(source) }
+    }
+    let frame = window_picture(chosen, file, token, out)
+    if !shatter.text(frame, "error").is_empty() {
+        let _ = close_pick(token)
+        return frame
+    }
+    clear_pick_assets(session)
+    let target = if file { "" } else { shatter.repeat_target(r#"{"kind":"window"}"#, frame) }
+    let meta = shatter.put_text(frame, "source", if file { "file-window" } else { "window" })
+    let record = ingest_target(out, shatter.put_text(meta, "name", if file { "file-window.png" } else { "window.png" }), target, sources)
+    let result = shatter.copy_fields(record, frame, ["window", "pointer", "shadow"])
+    send_pick(result, shatter.field(frame, "frame").encode(), out, front, exit, request, "", human)
+}

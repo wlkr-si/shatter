@@ -8,9 +8,19 @@ Press **Command–Shift–2**, let go of the keys and drag around what you need.
 
 Already copied something else? Choose **Copy Last Capture** in the menu bar to get your newest picture or recording back, including saved edits. You can assign **Copy last capture shortcut** in Settings. The shortcut starts empty.
 
-For a whole window, press **Command–Shift–2** and point at it. Click once when its outline lights up. A floating panel gets its own outline. To capture a window behind it, keep the pointer still and press **W**. Press **Shift–W** to go back. Click or press **Return** to capture the highlighted window. Drag to draw your own area.
-
 Hold **Command** as you release to adjust the selection or mark it up. Press **Return** when it’s ready. To keep selections open by default, set **When I let go** to **Let me adjust it** in Settings.
+
+### Capture a window
+
+Press **Command–Shift–2** and point at a window. A floating panel gets its own outline. Click once to capture it.
+
+![A chat panel outlined over a dashboard](pictures/window.webp)
+
+Want the chart behind the panel? Press **W** to reveal the next window under the pointer. **Shift–W** steps back. Move anywhere inside the revealed window and drag around the chart, or press **Return** for the whole window. **Command–C** copies it.
+
+![The same dashboard with the covered chart revealed](pictures/reveal.webp)
+
+Choose **Capture Window** in the menu bar or **Capture → Window** in the Library to always take a whole window, even if part of it is offscreen. Click the one you want. You can set **Capture window shortcut** in Settings. It starts empty.
 
 ### Point something out
 
@@ -271,6 +281,18 @@ tools/dev down
 Use `tools/dev window show editor --id ID --json` to open a particular capture directly. Replace `ID` with a Library ID or `latest`. The reply includes the ID that opened.
 
 Check for `"offscreen":true` in `window show` or `window status`. For a picture of a particular edit, use `shot result.png --page editor --id ID`. If you navigate with `--do`, the reply gives the ID visible in the Editor at the end. It leaves the ID out on other pages. For the whole Library, use `shot result.png --page library` with either build. The installed app's `window show` opens a desktop window. Use `--front` only when you want to bring it forward.
+
+For two windows that cover the same spot, give each an image. In this example the chat is on top. Pressing W reveals the dashboard. Look for `"window_preview":2` and check the saved picture.
+
+```sh
+tools/dev up --no-keys
+windows=$(printf '[{"x":0,"y":0,"w":1200,"h":800,"image":"%s"},{"x":0,"y":0,"w":1200,"h":800,"image":"%s"}]' "$PWD/examples/chat.png" "$PWD/examples/dashboard.png")
+tools/dev overlay open examples/chat.png --window --windows "$windows" --json
+tools/dev overlay key w --json
+tools/dev overlay trace '[[600,400],[600,400]]' --json
+tools/dev export latest --out revealed.png --json
+tools/dev down
+```
 
 To try the selection tool without capturing your screen, use the sample dashboard. This traces a loop around the three tall bars near the right edge. The release creates the picture in the private Library.
 

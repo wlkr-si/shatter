@@ -66,6 +66,7 @@ const SETTINGS: &[(&str, &str, &str)] = &[
     ("toast_clicks", "Preview click actions", "After capture"),
     ("after_select", "When I let go", "Selection"),
     ("hotkey_region", "Capture area shortcut", "Selection"),
+    ("hotkey_window", "Capture window shortcut", "Selection"),
     ("hotkey_screen", "Capture screen shortcut", "Selection"),
     ("hotkey_last", "Capture last area shortcut", "Selection"),
     ("overlay_buttons", "Selection mouse buttons", "Selection"),

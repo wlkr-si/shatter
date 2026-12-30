@@ -547,8 +547,9 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
     if action == "down" { s.panel = "" }
     let target = snap
     if s.window is .Some(choice) {
-        if !s.fixed && !mods.option && choice.front == snap && s.rect.contains(x, y) { target = s.rect }
-        if action != "move" || s.fixed || mods.option || choice.front != snap || !s.rect.contains(x, y) { s.window = .None }
+        let over = !s.fixed && !mods.option && (choice.slot != 0 || choice.front == snap) && s.rect.contains(x, y)
+        if over { target = s.rect }
+        if choice.slot == 0 && (action != "move" || !over) || choice.slot != 0 && !over && !s.dragging { s.window = .None }
     }
     let finish = s.point(action, x, y, target, mods, after_select, file)
     if action == "up" && s.before_drag.rect.valid() {

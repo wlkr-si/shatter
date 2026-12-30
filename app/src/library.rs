@@ -1099,7 +1099,8 @@ pub fn name(v: &Value) -> &str {
     let source = field(v, "source");
     let generated =
         filename.strip_prefix("Shatter-").and_then(|rest| rest.strip_prefix(id)).is_some_and(|suffix| matches!(suffix, "" | ".png" | ".mp4"))
-            || matches!(source, "region" | "file-region" | "window" | "screen" | "display" | "all") && filename.strip_suffix(".png") == Some(source)
+            || matches!(source, "region" | "file-region" | "window" | "file-window" | "screen" | "display" | "all")
+                && filename.strip_suffix(".png") == Some(source)
             || source == "overlay" && filename == "Selection.png"
             || source == "compare" && filename == "Comparison.png"
             || matches!(source, "record" | "sample") && filename.starts_with("record-") && filename.ends_with(".mp4");
@@ -1109,7 +1110,7 @@ pub fn name(v: &Value) -> &str {
     ["title", "app"].into_iter().map(|key| field(v, key)).find(|x| !x.trim().is_empty()).unwrap_or_else(|| match source {
         "region" | "file-region" | "overlay" => "Area",
         "screen" | "display" | "all" => "Screen",
-        "window" => "Window",
+        "window" | "file-window" => "Window",
         "compare" => "Comparison",
         _ if v["kind"] == "video" => "Recording",
         _ => "Picture",
@@ -1129,6 +1130,7 @@ fn captured(at: &str) -> String {
 fn source(kind: &str) -> String {
     match kind {
         "region" | "file-region" | "overlay" => "Area".into(),
+        "file-window" => "Window".into(),
         "screen" | "display" | "all" => "Screen".into(),
         "record" | "sample" => "Recording".into(),
         "stitch" => "Scroll".into(),

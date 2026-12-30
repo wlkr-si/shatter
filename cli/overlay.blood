@@ -47,6 +47,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 flags.push(",\"button\":${shatter.quote(button)}")
             }
             "--command" if action == "move" || action == "down" || action == "up" || action == "drag" || action == "trace" || action == "click" => flags.push(",\"command\":true"),
+            "--window" if action == "open" => flags.push(",\"purpose\":\"window\""),
             "--after-select" if action == "open" => {
                 i += 1
                 let mode = args.get(i) ?? ""
@@ -219,7 +220,7 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "keys.press" | "tray.press" if values.len() == 1 || values.len() == 2 => {
             if values.len() == 2 {
-                if values[0] != "region" && values[0] != "last" && values[0] != "text" { return usage("Only region, last and text accept a sample file.") }
+                if values[0] != "region" && values[0] != "window" && values[0] != "last" && values[0] != "text" { return usage("Only region, window, last and text accept a sample file.") }
                 request = shatter.put_text(request, "path", absolute(values[1]))
             }
             ask(shatter.put_text(request, "name", values[0]))

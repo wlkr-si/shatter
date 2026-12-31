@@ -66,7 +66,7 @@ Default to the system appearance and offer explicit light and dark modes. A pict
 
 ## Ground
 
-The window stands on [Astral](https://board.wlkr.si/guide.md), light drawn in grains. It is even across the whole window and barely there: black at a glance, with the smallest trace of grain up close. Shane found the first version, 0.0.3, far too strong in the open app on 29 December 2026.
+The window stands on [Astral](https://wlkr.si/prism/look/light.md#astral), light drawn in grains. It is even across the whole window and barely there: black at a glance, with the smallest trace of grain up close. Shane found the first version, 0.0.3, far too strong in the open app on 29 December 2026.
 
 - Judge it in the open window or in a crop at one picture pixel to one screen pixel. A shrunken screenshot blends the grains and looks calmer than the app.
 - Settings has a slider for the grain and one for the highlight, because screens differ. Each fades one picture from nothing at 0 to its strongest at 100. Shane chose the defaults, 43 and 45, with those sliders in the open app. Leave them there.
@@ -77,7 +77,7 @@ The window stands on [Astral](https://board.wlkr.si/guide.md), light drawn in gr
 - Keep text over either one at 4.5 to 1 or better, even at 100.
 - With Increase Contrast, draw neither.
 
-The pictures are in `app/assets/astral`, drawn by `scripts/astral.mjs` in [Prism](https://github.com/wlkr-si/board). Change them there.
+The pictures are in `app/assets/astral`, drawn by `scripts/astral.mjs` in [the Prism pictures repository](https://github.com/wlkr-si/board). Change them there.
 
 ## Typography
 
